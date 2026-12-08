@@ -1,0 +1,562 @@
+// LLM maintained
+// Semantic analysis tests: one test per rule area of
+// .claude/spec/03-glsl-language.md (Semantic analysis).
+#include "test.h"
+#include "front/sema.h"
+#include "front/parse.h"
+#include "front/pp.h"
+
+static diag_t diag;
+static sema_t sema;
+
+// first error message, or "" when there is none
+static str_t first_error(void) {
+    for (int i = 0; i < diag.msgs.len; i++) {
+        if (diag.msgs.items[i].kind == DIAG_ERROR) {
+            return diag.msgs.items[i].msg;
+        }
+    }
+    return STR("");
+}
+
+// lex + pp + parse + sema for a stage, returns the first error or ""
+static str_t compile(stage_t stage, const char* src) {
+    diag_init(&diag, t_arena());
+    token_arr_t raw = { 0 };
+    token_arr_t toks = { 0 };
+    lex_run(t_arena(), &diag, str_from_cstr(src), 0, 0, &raw);
+    pp_run(t_arena(), &diag, &raw, &toks);
+    lex_classify_keywords(&toks);
+    ast_node_t* root = parse_run(t_arena(), &diag, &toks);
+    if (diag.num_errors > 0) {
+        return str_fmt(t_arena(), "parse: %.*s", STR_ARG(first_error()));
+    }
+    sema_run(&sema, t_arena(), &diag, root, stage);
+    return first_error();
+}
+
+static str_t fs(const char* src) {
+    return compile(STAGE_FS, src);
+}
+
+static str_t vs(const char* src) {
+    return compile(STAGE_VS, src);
+}
+
+static str_t cs(const char* src) {
+    return compile(STAGE_CS, src);
+}
+
+// type of the last expression statement in main(), with its folded value:
+// "int = 3", "vec4", or "error: <message>"
+static str_t expr_in(stage_t stage, const char* decls, const char* expr) {
+    str_t src = str_fmt(t_arena(), "%s\nvoid main() {\n%s;\n}\n", decls, expr);
+    str_t err = compile(stage, src.ptr);
+    if (err.len > 0) {
+        return str_fmt(t_arena(), "error: %.*s", STR_ARG(err));
+    }
+    const ast_node_t* body = 0;
+    for (int i = 0; i < sema.root->list.len; i++) {
+        const ast_node_t* n = sema.root->list.items[i];
+        if ((n->kind == AST_FUNC) && str_eq_cstr(n->name, "main") && n->b) {
+            body = n->b;
+        }
+    }
+    const ast_node_t* e = arr_last(&body->list)->a;
+    strbuf_t sb;
+    sb_init(&sb, t_arena());
+    types_put_name(&sb, e->ty);
+    if (e->cval) {
+        sb_puts(&sb, " = ");
+        types_put_const(&sb, e->cval);
+    }
+    return sb_str(&sb);
+}
+
+static str_t expr(const char* decls, const char* e) {
+    return expr_in(STAGE_FS, decls, e);
+}
+
+// member offsets of the first block global: "a=0 b=16 ..."
+static str_t block_offsets(void) {
+    strbuf_t sb;
+    sb_init(&sb, t_arena());
+    for (int i = 0; i < sema.globals.len; i++) {
+        const type_t* t = sema.globals.items[i]->type;
+        if (t->is_block) {
+            for (int m = 0; m < t->num_members; m++) {
+                sb_printf(&sb, "%s%.*s=%d", (m > 0) ? " " : "", STR_ARG(t->members[m].name), t->members[m].offset);
+            }
+            break;
+        }
+    }
+    return sb_str(&sb);
+}
+
+static const sym_t* global_sym(const char* name) {
+    for (int i = 0; i < sema.globals.len; i++) {
+        if (str_eq_cstr(sema.globals.items[i]->name, name)) {
+            return sema.globals.items[i];
+        }
+    }
+    return 0;
+}
+
+static str_t global_type(const char* name) {
+    const sym_t* sym = global_sym(name);
+    return sym ? types_name(t_arena(), sym->type) : STR("<none>");
+}
+
+TEST(sema_literals) {
+    T_EQ_CSTR(expr("", "1"), "int = 1");
+    T_EQ_CSTR(expr("", "1u"), "uint = 1u");
+    T_EQ_CSTR(expr("", "1.5"), "float = 1.5");
+    T_EQ_CSTR(expr("", "2.0lf"), "double = 2.0lf");
+    T_EQ_CSTR(expr("", "0x10"), "int = 16");
+    T_EQ_CSTR(expr("", "010"), "int = 8");
+    T_EQ_CSTR(expr("", "0xFFFFFFFF"), "int = -1");
+    T_EQ_CSTR(expr("", "true"), "bool = true");
+    T_EQ_CSTR(expr("", "0x100000000"), "error: integer literal '0x100000000' does not fit in 32 bits");
+}
+
+TEST(sema_operators) {
+    T_EQ_CSTR(expr("", "1 + 2.0"), "float = 3.0");
+    T_EQ_CSTR(expr("", "7 / 2"), "int = 3");
+    T_EQ_CSTR(expr("", "-7 % 3"), "int = -1");
+    T_EQ_CSTR(expr("", "1u + 1"), "uint = 2u");
+    T_EQ_CSTR(expr("", "1 << 3u"), "int = 8");
+    T_EQ_CSTR(expr("", "-8 >> 1"), "int = -4");
+    T_EQ_CSTR(expr("", "5 & 3"), "int = 1");
+    T_EQ_CSTR(expr("", "~0u"), "uint = 4294967295u");
+    T_EQ_CSTR(expr("", "ivec2(1) + uvec2(1)"), "uvec2 = uvec2(2u, 2u)");
+    T_EQ_CSTR(expr("", "vec3(1.0) * 2"), "vec3 = vec3(2.0, 2.0, 2.0)");
+    T_EQ_CSTR(expr("", "-ivec2(1, 2)"), "ivec2 = ivec2(-1, -2)");
+    T_EQ_CSTR(expr("", "1 < 2.0"), "bool = true");
+    T_EQ_CSTR(expr("", "vec2(1) == vec2(1.0)"), "bool = true");
+    T_EQ_CSTR(expr("", "true ^^ false"), "bool = true");
+    T_EQ_CSTR(expr("", "!true"), "bool = false");
+    T_EQ_CSTR(expr("", "1 / 0"), "int = 2147483647");
+    T_EQ_CSTR(expr("", "true ? 1 : 2.0"), "float = 1.0");
+    T_EQ_CSTR(expr("float a; float b;", "a = b, 2"), "int");
+    // matrices
+    T_EQ_CSTR(expr("", "mat2(1.0) * vec2(1, 2)"), "vec2 = vec2(1.0, 2.0)");
+    T_EQ_CSTR(expr("", "vec2(1, 2) * mat2(2.0)"), "vec2 = vec2(2.0, 4.0)");
+    T_EQ_CSTR(expr("", "mat2(1, 2, 3, 4) * mat2(5, 6, 7, 8)"), "mat2 = mat2(23.0, 34.0, 31.0, 46.0)");
+    T_EQ_CSTR(expr("mat2x3 a; mat4x2 b;", "a * b"), "mat4x3");
+    T_EQ_CSTR(expr("mat3 m;", "m + 1.0"), "mat3");
+    // errors
+    T_EQ_CSTR(expr("", "vec2(1) + vec3(1)"), "error: invalid operands to '+': 'vec2' and 'vec3'");
+    T_EQ_CSTR(expr("", "1.0 % 2.0"), "error: invalid operands to '%': 'float' and 'float'");
+    T_EQ_CSTR(expr("", "true + 1"), "error: invalid operands to '+': 'bool' and 'int'");
+    T_EQ_CSTR(expr("", "1 && true"), "error: invalid operands to '&&': 'int' and 'bool'");
+    T_EQ_CSTR(expr("mat2 m; vec3 v;", "m * v"), "error: invalid operands to '*': 'mat2' and 'vec3'");
+    T_EQ_CSTR(expr("", "1 ? 1 : 2"), "error: condition of '?:' must be a bool, not 'int'");
+    T_EQ_CSTR(expr("", "-true"), "error: invalid operand to '-': 'bool'");
+}
+
+TEST(sema_assignment) {
+    T_EQ_CSTR(expr("float f;", "f = 1"), "float");
+    T_EQ_CSTR(expr("vec3 v;", "v *= mat3(1.0)"), "vec3");
+    T_EQ_CSTR(expr("vec3 v;", "v *= 2"), "vec3");
+    T_EQ_CSTR(expr("int i;", "i = 1.0"), "error: can't convert 'float' to 'int' in assignment");
+    T_EQ_CSTR(expr("float f;", "f += vec2(1)"), "error: invalid operands to '+=': 'float' and 'vec2'");
+    T_EQ_CSTR(expr("int i;", "i += 1.0"), "error: invalid operands to '+=': 'int' and 'float'");
+    T_EQ_CSTR(expr("const int c = 1;", "c = 2"), "error: assignment: can't write to const variable 'c'");
+    T_EQ_CSTR(expr("in vec4 p;", "p = vec4(1)"), "error: assignment: can't write to input 'p'");
+    T_EQ_CSTR(expr("vec2 v;", "v.xx = vec2(1)"), "error: assignment: swizzle with repeated components is not an l-value");
+    T_EQ_CSTR(expr("vec2 v;", "v.yx = vec2(1)"), "vec2");
+    T_EQ_CSTR(expr("", "1 = 2"), "error: assignment needs an l-value");
+    T_EQ_CSTR(expr("int i;", "i++"), "int");
+    T_EQ_CSTR(expr("", "++1"), "error: '++' needs an l-value");
+    T_EQ_CSTR(expr("layout(binding=0) uniform U { float a; } u;", "u.a = 1.0"), "error: assignment: can't write to uniform 'u'");
+    T_EQ_CSTR(expr("layout(binding=0) buffer B { readonly float a; float b; } bb;", "bb.a = 1.0"), "error: assignment: member 'a' is readonly");
+    T_EQ_CSTR(expr("layout(binding=0) buffer B { readonly float a; float b; } bb;", "bb.b = 1.0"), "float");
+    T_EQ_CSTR(expr("layout(binding=0) readonly buffer B { float a; };", "a = 1.0"), "error: assignment: can't write to readonly variable 'a'");
+}
+
+TEST(sema_constructors) {
+    T_EQ_CSTR(expr("", "vec4(1)"), "vec4 = vec4(1.0, 1.0, 1.0, 1.0)");
+    T_EQ_CSTR(expr("", "vec3(vec2(1, 2), 3)"), "vec3 = vec3(1.0, 2.0, 3.0)");
+    T_EQ_CSTR(expr("", "vec2(vec4(1, 2, 3, 4))"), "vec2 = vec2(1.0, 2.0)");
+    T_EQ_CSTR(expr("", "mat2(1, 2, 3, 4)"), "mat2 = mat2(1.0, 2.0, 3.0, 4.0)");
+    T_EQ_CSTR(expr("", "mat2(vec4(1, 2, 3, 4))"), "mat2 = mat2(1.0, 2.0, 3.0, 4.0)");
+    T_EQ_CSTR(expr("", "mat3(mat2(2.0))"), "mat3 = mat3(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0)");
+    T_EQ_CSTR(expr("", "mat2(mat3(5.0))"), "mat2 = mat2(5.0, 0.0, 0.0, 5.0)");
+    T_EQ_CSTR(expr("", "float(ivec2(3, 4))"), "float = 3.0");
+    T_EQ_CSTR(expr("", "bool(2)"), "bool = true");
+    T_EQ_CSTR(expr("", "int(2.9)"), "int = 2");
+    T_EQ_CSTR(expr("", "uint(-1)"), "uint = 4294967295u");
+    T_EQ_CSTR(expr("", "ivec2(vec2(1.5, -1.5))"), "ivec2 = ivec2(1, -1)");
+    T_EQ_CSTR(expr("", "float[](1, 2)"), "float[2] = float[2](1.0, 2.0)");
+    T_EQ_CSTR(expr("", "float[2][2](float[2](1, 2), float[2](3, 4))"), "float[2][2] = float[2][2](float[2](1.0, 2.0), float[2](3.0, 4.0))");
+    T_EQ_CSTR(expr("struct S { float a; vec2 b; };", "S(1, vec2(2))"), "S = S(1.0, vec2(2.0, 2.0))");
+    T_EQ_CSTR(expr("float f;", "vec2(f, 1)"), "vec2");
+    T_EQ_CSTR(expr("", "vec3(1, 2)"), "error: not enough components for constructor 'vec3' (2 of 3)");
+    T_EQ_CSTR(expr("", "vec2(1, 2, 3)"), "error: too many arguments to constructor 'vec2'");
+    T_EQ_CSTR(expr("", "mat2(mat2(1.0), 1.0)"), "error: a matrix argument to a matrix constructor must be the only argument");
+    T_EQ_CSTR(expr("", "float(1, 2)"), "error: constructor 'float' takes one argument");
+    T_EQ_CSTR(expr("", "float[3](1, 2)"), "error: constructor 'float[3]' needs 3 arguments, not 2");
+    T_EQ_CSTR(expr("struct S { float a; };", "S(1, 2)"), "error: constructor 'S' needs 1 arguments, not 2");
+    T_EQ_CSTR(expr("struct S { int a; };", "S(1.5)"), "error: can't convert 'float' to 'int' in struct constructor");
+    T_EQ_CSTR(expr("", "vec2(float[2](1, 2))"), "error: constructor 'vec2' can't take 'float[2]'");
+    // sampler constructors
+    const char* res = "layout(binding=0) uniform texture2D t; layout(binding=1) uniform sampler s; layout(binding=2) uniform samplerShadow ss;";
+    T_EQ_CSTR(expr(res, "sampler2D(t, s)"), "sampler2D");
+    T_EQ_CSTR(expr(res, "sampler2DShadow(t, ss)"), "sampler2DShadow");
+    T_EQ_CSTR(expr(res, "sampler3D(t, s)"), "error: constructor 'sampler3D' needs a matching texture and a sampler");
+    T_EQ_CSTR(expr(res, "texture2D(t)"), "error: can't construct 'texture2D'");
+}
+
+TEST(sema_init_lists) {
+    T_EQ_CSTR(fs("void main() { float a[2] = {1.0, 2}; vec2 v = {1, 2}; mat2 m = {{1, 0}, {0, 1}}; }"), "");
+    T_EQ_CSTR(fs("struct S { int a; float b[2]; }; const S s = { 1, { 2.0, 3.0 } }; void main() {}"), "");
+    T_EQ_CSTR(global_type("s"), "S");
+    T_EQ_CSTR(fs("const float a[] = { 1.0, 2.0, 3.0 }; void main() {}"), "");
+    T_EQ_CSTR(global_type("a"), "float[3]");
+    T_EQ_CSTR(fs("void main() { vec2 v = {1, 2, 3}; }"), "initializer list for 'vec2' needs 2 elements, not 3");
+    T_EQ_CSTR(fs("void main() { float x = {1.0}; }"), "an initializer list can't initialize 'float'");
+    T_EQ_CSTR(fs("void main() { vec2 v; v = {1, 2}; }"), "parse: expected an expression but found '{'");
+}
+
+TEST(sema_access) {
+    T_EQ_CSTR(expr("", "vec4(1, 2, 3, 4).wzy"), "vec3 = vec3(4.0, 3.0, 2.0)");
+    T_EQ_CSTR(expr("", "vec4(1, 2, 3, 4).g"), "float = 2.0");
+    T_EQ_CSTR(expr("float f;", "f.xxx"), "vec3");
+    T_EQ_CSTR(expr("vec2 v;", "v.xr"), "error: swizzle 'xr' mixes component sets");
+    T_EQ_CSTR(expr("vec2 v;", "v.z"), "error: swizzle 'z' is out of range for 'vec2'");
+    T_EQ_CSTR(expr("vec4 v;", "v.xyzwx"), "error: swizzle 'xyzwx' has more than 4 components");
+    T_EQ_CSTR(expr("struct S { float a; ivec2 b; }; const S s = S(1.0, ivec2(2, 3));", "s.b"), "ivec2 = ivec2(2, 3)");
+    T_EQ_CSTR(expr("struct S { float a; }; S s;", "s.c"), "error: 'S' has no member 'c'");
+    T_EQ_CSTR(expr("mat2 m;", "m.x"), "error: '.x' needs a struct or a vector, not 'mat2'");
+    T_EQ_CSTR(expr("const float a[3] = float[3](1.0, 2.0, 3.0);", "a[1]"), "float = 2.0");
+    T_EQ_CSTR(expr("float a[3];", "a[3]"), "error: index 3 is out of range (size 3)");
+    T_EQ_CSTR(expr("float a[3];", "a[-1]"), "error: index -1 is negative");
+    T_EQ_CSTR(expr("float a[3];", "a[1.0]"), "error: index must be an int or uint scalar, not 'float'");
+    T_EQ_CSTR(expr("", "mat3(1.0)[2]"), "vec3 = vec3(0.0, 0.0, 1.0)");
+    T_EQ_CSTR(expr("vec3 v; int i;", "v[i]"), "float");
+    T_EQ_CSTR(expr("float f;", "f[0]"), "error: '[]' needs an array, vector or matrix, not 'float'");
+    T_EQ_CSTR(expr("float a[3];", "a.length()"), "int = 3");
+    T_EQ_CSTR(expr("mat2x3 m;", "m.length()"), "int = 2");
+    T_EQ_CSTR(expr("layout(binding=0) buffer B { float x[]; } b;", "b.x.length()"), "int");
+    T_EQ_CSTR(expr("float a[3];", "a.size()"), "error: unknown method 'size' (only length() exists)");
+}
+
+TEST(sema_constants) {
+    T_EQ_CSTR(expr("const int N = 3 * 4;", "N + 1"), "int = 13");
+    T_EQ_CSTR(expr("const vec2 V = vec2(1, 2);", "V.yx * 2.0"), "vec2 = vec2(4.0, 2.0)");
+    T_EQ_CSTR(expr("", "max(1.0, 2.0)"), "float = 2.0");
+    T_EQ_CSTR(expr("", "clamp(5, 0, 3)"), "int = 3");
+    T_EQ_CSTR(expr("", "dot(vec2(1, 2), vec2(3, 4))"), "float = 11.0");
+    T_EQ_CSTR(expr("", "sqrt(vec2(16.0, 4.0))"), "vec2 = vec2(4.0, 2.0)");
+    T_EQ_CSTR(expr("", "cross(vec3(1, 0, 0), vec3(0, 1, 0))"), "vec3 = vec3(0.0, 0.0, 1.0)");
+    T_EQ_CSTR(expr("", "mod(7.0, 4.0)"), "float = 3.0");
+    // constant, but not folded
+    T_EQ_CSTR(expr("", "transpose(mat2(1.0))"), "mat2");
+    T_EQ_CSTR(fs("const float x = sin(1.0); const mat2 m = inverse(mat2(2.0)); void main() {}"), "");
+    // non-constant global const initializer
+    T_EQ_CSTR(fs("float g = 1.0; const float c = g; void main() {}"), "initializer of global const 'c' must be a constant expression");
+    T_EQ_CSTR(fs("void main() { float g = 1.0; const float c = g; }"), "");
+    // array sizes
+    T_EQ_CSTR(fs("const int N = 2; float a[N * 2]; void main() {}"), "");
+    T_EQ_CSTR(global_type("a"), "float[4]");
+    T_EQ_CSTR(fs("float a[0]; void main() {}"), "array size must be greater than zero");
+    T_EQ_CSTR(fs("int n = 2; float a[n]; void main() {}"), "array size must be a constant integer expression");
+    T_EQ_CSTR(fs("float a[2.0]; void main() {}"), "array size must be a constant integer expression");
+    // specialization constants fold with the default value
+    T_EQ_CSTR(fs("layout(constant_id=1) const int N = 4; float a[N + 1]; void main() {}"), "");
+    T_EQ_CSTR(global_type("a"), "float[5]");
+    T_EQ_CSTR(fs("layout(constant_id=1) const vec2 V = vec2(1); void main() {}"), "specialization constants must be scalars");
+    T_EQ_CSTR(fs("layout(constant_id=1) const int N = 4; void main() { switch (1) { case N: break; } }"), "case label must be a constant int or uint expression");
+}
+
+TEST(sema_calls) {
+    const char* fns = "float f(float x) { return x; } int f(int x) { return x; }";
+    T_EQ_CSTR(expr(fns, "f(1)"), "int");
+    T_EQ_CSTR(expr(fns, "f(1u)"), "float");
+    T_EQ_CSTR(expr(fns, "f(true)"), "error: no matching overload for 'f(bool)'");
+    T_EQ_CSTR(expr("void g(float a, int b) {} void g(int a, float b) {}", "g(1, 1)"), "error: ambiguous call to 'g(int, int)'");
+    // int to float is better than int to double
+    T_EQ_CSTR(expr("double h(double x) { return x; } float h(float x) { return x; }", "h(1)"), "float");
+    // float to double is better than any other conversion
+    T_EQ_CSTR(expr("double h(double x) { return x; } int h(uint x) { return 0; }", "h(1.0)"), "double");
+    // exact uint beats a conversion, int to uint and int to float are equal
+    T_EQ_CSTR(expr("", "min(1u, 2)"), "uint = 1u");
+    T_EQ_CSTR(expr("", "foo(1)"), "error: no function 'foo'");
+    T_EQ_CSTR(expr("float k;", "k(1)"), "error: 'k' is not a function");
+    T_EQ_CSTR(expr("void f() {}", "f"), "error: 'f' is a function, not a variable");
+    T_EQ_CSTR(expr("void f(out float x) { x = 1.0; }", "f(2.0)"), "error: out argument needs an l-value");
+    T_EQ_CSTR(expr("void f(out float x) { x = 1.0; } int i;", "f(i)"), "error: no matching overload for 'f(int)'");
+    T_EQ_CSTR(expr("void f(out int x) { x = 1; } float v;", "f(v)"), "void");
+    T_EQ_CSTR(expr("void f(inout float x) {} int i;", "f(i)"), "error: no matching overload for 'f(int)'");
+    T_EQ_CSTR(expr("float m;", "modf(1.5, m)"), "float");
+    T_EQ_CSTR(expr("", "modf(1.0, 2.0)"), "error: out argument needs an l-value");
+    T_EQ_CSTR(expr("void f() {}", "f() + 1"), "error: invalid operands to '+': 'void' and 'int'");
+    T_EQ_CSTR(expr("void f(float x) {}", "f(f(1.0))"), "error: void value as function argument");
+}
+
+TEST(sema_builtin_calls) {
+    const char* res = "layout(binding=0) uniform sampler2D tex; layout(binding=1) uniform texture2D t; layout(binding=2) uniform sampler s; ivec2 o;";
+    T_EQ_CSTR(expr(res, "texture(tex, vec2(0))"), "vec4");
+    T_EQ_CSTR(expr(res, "texture(sampler2D(t, s), vec2(0), 1.0)"), "vec4");
+    T_EQ_CSTR(expr(res, "texture(tex, vec3(0))"), "error: no matching overload for 'texture(sampler2D, vec3)'");
+    T_EQ_CSTR(expr(res, "texture(t, vec2(0))"), "error: no matching overload for 'texture(texture2D, vec2)'");
+    T_EQ_CSTR(expr_in(STAGE_VS, res, "texture(tex, vec2(0), 1.0)"), "error: 'texture(sampler2D, vec2, float)' is not available in vertex shaders");
+    T_EQ_CSTR(expr_in(STAGE_VS, res, "textureLod(tex, vec2(0), 1.0)"), "vec4");
+    T_EQ_CSTR(expr_in(STAGE_VS, "float x;", "dFdx(x)"), "error: 'dFdx(float)' is not available in vertex shaders");
+    T_EQ_CSTR(expr(res, "textureOffset(tex, vec2(0), ivec2(1))"), "vec4");
+    T_EQ_CSTR(expr(res, "textureOffset(tex, vec2(0), o)"), "error: argument 3 of 'textureOffset' must be a constant expression");
+    T_EQ_CSTR(expr(res, "textureGather(tex, vec2(0), 4)"), "error: component argument of 'textureGather' must be 0, 1, 2 or 3");
+    T_EQ_CSTR(expr(res, "textureSize(tex, 0)"), "ivec2");
+    T_EQ_CSTR(expr("layout(binding=0, rgba8) uniform image2D img;", "imageLoad(img, ivec2(0))"), "vec4");
+    T_EQ_CSTR(expr("layout(binding=0, r32ui) uniform uimage2D img;", "imageAtomicAdd(img, ivec2(0), 1u)"), "uint");
+    T_EQ_CSTR(expr("layout(binding=0, r32ui) uniform uimage2D img;", "imageAtomicAdd(img, ivec2(0), 1)"), "uint");
+    T_EQ_CSTR(expr_in(STAGE_CS, "shared uint s;", "atomicAdd(s, 1u)"), "uint");
+    T_EQ_CSTR(expr_in(STAGE_CS, "layout(binding=0) buffer B { int v[]; } b;", "atomicMax(b.v[2], 1)"), "int");
+    T_EQ_CSTR(expr_in(STAGE_CS, "uint g;", "atomicAdd(g, 1u)"), "error: first argument of 'atomicAdd' must be a buffer or shared variable");
+    T_EQ_CSTR(expr("in vec4 c;", "interpolateAtCentroid(c)"), "vec4");
+    T_EQ_CSTR(expr("vec4 c;", "interpolateAtSample(c, 0)"), "error: first argument of 'interpolateAtSample' must be a fragment shader input");
+    T_EQ_CSTR(expr_in(STAGE_CS, "", "barrier()"), "void");
+    T_EQ_CSTR(expr("layout(input_attachment_index=0, binding=0) uniform subpassInput sp;", "subpassLoad(sp)"), "vec4");
+}
+
+TEST(sema_declarations) {
+    T_EQ_CSTR(fs("void main() { int a; int a; }"), "redefinition of 'a'");
+    T_EQ_CSTR(fs("void main() { { int a; } { int a; } int a; }"), "");
+    T_EQ_CSTR(fs("void main() { for (int i = 0; i < 2; i++) { int i; } }"), "redefinition of 'i'");
+    T_EQ_CSTR(fs("void main() { while (true) { int x; } int x; }"), "");
+    T_EQ_CSTR(fs("float x; void x() {} void main() {}"), "redefinition of 'x'");
+    T_EQ_CSTR(fs("void main() { float x = 1.0; { int x = 2; } }"), "");
+    T_EQ_CSTR(fs("struct S { float a; }; void main() { float S = 1.0; }"), "");
+    T_EQ_CSTR(fs("void main() { const int a; }"), "const variable 'a' needs an initializer");
+    T_EQ_CSTR(fs("void main() { void v; }"), "variable 'v' can't be void");
+    T_EQ_CSTR(fs("void main() { float a[]; }"), "array 'a' has no size (declare a size or use constant indices)");
+    T_EQ_CSTR(fs("void main() { int64_t a; }"), "64-bit integer types need GL_ARB_gpu_shader_int64, which is not supported");
+    T_EQ_CSTR(fs("float gl_x; void main() {}"), "identifiers starting with 'gl_' are reserved ('gl_x')");
+    T_EQ_CSTR(fs("void main() { sampler2D s; }"), "opaque type 'sampler2D' can only be used for uniforms and function parameters");
+    T_EQ_CSTR(fs("void main() { uniform float x; }"), "qualifier 'uniform' can't be used on local variables");
+    T_EQ_CSTR(fs("const in float x; void main() {}"), "only one storage qualifier is allowed");
+    T_EQ_CSTR(fs("inout float x; void main() {}"), "qualifier 'inout' can't be used on global variables");
+    T_EQ_CSTR(fs("uniform float x; void main() {}"), "non-opaque uniforms outside a block are not allowed in Vulkan GLSL ('x')");
+    T_EQ_CSTR(fs("buffer float x; void main() {}"), "'buffer' can only be used on interface blocks");
+    T_EQ_CSTR(fs("readonly float x; void main() {}"), "memory qualifiers can only be used on images and buffer blocks");
+    T_EQ_CSTR(fs("precision highp float; precision mediump sampler2D; void main() {}"), "");
+    T_EQ_CSTR(fs("precision highp vec4; void main() {}"), "precision can only be set for float, int and opaque types");
+    // structs
+    T_EQ_CSTR(fs("struct S { float a; float a; }; void main() {}"), "duplicate member 'a'");
+    T_EQ_CSTR(fs("struct S { sampler2D s; }; void main() {}"), "opaque types in structs are not supported ('s')");
+    T_EQ_CSTR(fs("struct S { struct T { float a; } t; }; void main() {}"), "embedded struct definitions are not supported");
+    T_EQ_CSTR(fs("struct S { float a[]; }; void main() {}"), "struct member 'a' must have a size");
+    T_EQ_CSTR(fs("struct { float a; } s1, s2; void main() { s1 = s2; }"), "");
+    // implicitly sized arrays
+    T_EQ_CSTR(fs("float a[]; void main() { a[3] = 1.0; }"), "");
+    T_EQ_CSTR(global_type("a"), "float[4]");
+    T_EQ_CSTR(fs("float a[]; void main() { int i = 0; a[i] = 1.0; }"), "an implicitly sized array can only be indexed with a constant");
+    T_EQ_CSTR(fs("float a[]; float a[5]; void main() { a[4] = 1.0; }"), "");
+    T_EQ_CSTR(global_type("a"), "float[5]");
+    T_EQ_CSTR(fs("float a[]; void main() {}"), "array 'a' has no size (declare a size or use constant indices)");
+}
+
+TEST(sema_functions) {
+    T_EQ_CSTR(fs("int f(); void main() { f(); }"), "function 'f' is called but not defined");
+    T_EQ_CSTR(fs("void f(); void main() {}"), "");
+    T_EQ_CSTR(fs("int f(int); void main() { f(1); } int f(int x) { return x; }"), "");
+    T_EQ_CSTR(fs("void main() {} void main() {}"), "redefinition of function 'main'");
+    T_EQ_CSTR(fs("int f(int x) { return g(x); } void main() {}"), "no function 'g'");
+    T_EQ_CSTR(fs("int g(int x); int f(int x) { return g(x); } int g(int x) { return f(x); } void main() { f(1); }"),
+        "function 'g' is recursive (recursion is not allowed)");
+    T_EQ_CSTR(fs("void foo() {}"), "missing 'void main()' function");
+    T_EQ_CSTR(fs("int main() { return 0; }"), "'main' must be declared as 'void main()'");
+    T_EQ_CSTR(fs("float f() { return 1.0; } int f() { return 1; } void main() {}"), "function 'f' differs from an earlier declaration only in the return type");
+    T_EQ_CSTR(fs("void f(in float x); void f(out float x) {} void main() {}"), "parameter qualifiers of 'f' differ from an earlier declaration");
+    T_EQ_CSTR(fs("float sin(float x) { return x; } void main() {}"), "built-in function 'sin' can't be redeclared");
+    T_EQ_CSTR(fs("float sin(int x) { return 1.0; } void main() { sin(1); sin(1.0); }"), "");
+    T_EQ_CSTR(fs("float f() { return; } void main() {}"), "function 'f' must return a value");
+    T_EQ_CSTR(fs("void f() { return 1; } void main() {}"), "void function 'f' can't return a value");
+    T_EQ_CSTR(fs("int f() { return 1.0; } void main() {}"), "can't convert 'float' to 'int' in return");
+    T_EQ_CSTR(fs("float f(float x) { float x; return x; } void main() {}"), "redefinition of 'x'");
+    T_EQ_CSTR(fs("void f(out sampler2D s) {} void main() {}"), "opaque parameters can only be 'in'");
+    T_EQ_CSTR(fs("void f(const out float x) {} void main() {}"), "'const' parameters can't be out or inout");
+    T_EQ_CSTR(fs("void f(float a[]) {} void main() {}"), "array parameters need a size");
+    T_EQ_CSTR(fs("void f(const float x) { x = 1.0; } void main() {}"), "assignment: can't write to const parameter 'x'");
+    T_EQ_CSTR(fs("sampler2D f() {} void main() {}"), "functions can't return 'sampler2D'");
+    T_EQ_CSTR(fs("float[2] f() { return float[2](1.0, 2.0); } void main() { float a[2] = f(); }"), "");
+}
+
+TEST(sema_statements) {
+    T_EQ_CSTR(fs("void main() { break; }"), "'break' outside of a loop or switch");
+    T_EQ_CSTR(fs("void main() { continue; }"), "'continue' outside of a loop");
+    T_EQ_CSTR(fs("void main() { switch (1) { case 0: continue; } }"), "'continue' outside of a loop");
+    T_EQ_CSTR(fs("void main() { for (;;) { switch (1) { case 0: continue; } } }"), "");
+    T_EQ_CSTR(vs("void main() { discard; }"), "'discard' is only allowed in fragment shaders");
+    T_EQ_CSTR(fs("void main() { if (1) {} }"), "if condition must be a bool, not 'int'");
+    T_EQ_CSTR(fs("void main() { while (1.0) {} }"), "while condition must be a bool, not 'float'");
+    T_EQ_CSTR(fs("bool f() { return true; } void main() { while (bool b = f()) {} for (int i = 0; bool c = i < 2; i++) {} }"), "");
+    T_EQ_CSTR(fs("void main() { do {} while (2); }"), "do-while condition must be a bool, not 'int'");
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case 1: break; case 1: break; } }"), "duplicate case label");
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { x = 2; case 1: break; } }"), "statement before the first case label of a switch");
+    T_EQ_CSTR(fs("void main() { switch (1.0) { default: break; } }"), "switch expression must be an int or uint scalar, not 'float'");
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case 1: } }"), "the last case label of a switch needs a statement");
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { default: break; default: break; } }"), "more than one default label in a switch");
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case x: break; } }"), "case label must be a constant int or uint expression");
+    T_EQ_CSTR(fs("void main() { uint x = 1u; switch (x) { case 1: break; case 2u: { int y; } } }"), "");
+    T_EQ_CSTR(fs("void main() { case 1: ; }"), "case label outside of a switch");
+}
+
+TEST(sema_stage_io) {
+    T_EQ_CSTR(vs("in vec4 pos; in ivec2 idx; out vec2 uv; flat out int id; void main() { gl_Position = pos; }"), "");
+    T_EQ_CSTR(fs("in int i; out vec4 c; void main() {}"), "fragment shader inputs with integer or double types must be 'flat'");
+    T_EQ_CSTR(fs("flat in int i; out vec4 c; void main() {}"), "");
+    T_EQ_CSTR(fs("out bool b; void main() {}"), "in/out variables can't have bool types");
+    T_EQ_CSTR(fs("out mat4 m; void main() {}"), "fragment shader outputs must be float, int or uint scalars or vectors (or arrays of them), not 'mat4'");
+    T_EQ_CSTR(vs("flat in vec4 a; void main() {}"), "qualifier 'flat' can't be used on vertex shader inputs");
+    T_EQ_CSTR(vs("struct S { float a; }; in S s; void main() {}"), "vertex shader inputs can't be structs");
+    T_EQ_CSTR(vs("struct S { float a; }; out S s; void main() {}"), "");
+    T_EQ_CSTR(fs("shared float s; void main() {}"), "'shared' variables are only allowed in compute shaders");
+    T_EQ_CSTR(cs("in vec4 a; void main() {}"), "compute shaders have no user in/out variables");
+    T_EQ_CSTR(vs("flat smooth out vec4 a; void main() {}"), "only one interpolation qualifier (flat, smooth, noperspective) is allowed");
+    T_EQ_CSTR(vs("in vec4 a = vec4(1); void main() {}"), "in variables can't have initializers");
+    T_EQ_CSTR(vs("invariant in vec4 a; void main() {}"), "qualifier 'invariant' can't be used on vertex shader inputs");
+    T_EQ_CSTR(vs("out vec4 a; invariant a; invariant gl_Position; void main() {}"), "");
+    T_EQ_CSTR(fs("in vec4 a; invariant a; void main() {}"), "'invariant' can only be used on outputs");
+    T_EQ_CSTR(fs("void main() { gl_Position = vec4(0); }"), "undeclared identifier 'gl_Position'");
+    T_EQ_CSTR(vs("void main() { gl_VertexIndex = 1; }"), "assignment: can't write to input 'gl_VertexIndex'");
+    T_EQ_CSTR(fs("void main() { gl_FragDepth = gl_FragCoord.z; gl_SampleMask[0] = 1; }"), "");
+    // built-in redeclarations
+    T_EQ_CSTR(vs("out float gl_ClipDistance[2]; void main() { gl_ClipDistance[1] = 0.0; }"), "");
+    T_EQ_CSTR(vs("out float gl_ClipDistance[2]; void main() { gl_ClipDistance[2] = 0.0; }"), "index 2 is out of range (size 2)");
+    T_EQ_CSTR(vs("void main() { gl_ClipDistance[3] = 0.0; }"), "");
+    T_EQ_CSTR(global_type("gl_ClipDistance"), "float[4]");
+    T_EQ_CSTR(vs("out gl_PerVertex { vec4 gl_Position; }; void main() { gl_Position = vec4(1); }"), "");
+    T_EQ_CSTR(fs("layout(depth_greater) out float gl_FragDepth; void main() {}"), "");
+    T_ASSERT(sema.depth_layout == DEPTH_LAYOUT_GREATER);
+    T_EQ_CSTR(vs("out vec4 gl_Foo; void main() {}"), "identifiers starting with 'gl_' are reserved ('gl_Foo')");
+    T_EQ_CSTR(vs("in int gl_VertexIndex; void main() {}"), "invalid redeclaration of built-in 'gl_VertexIndex'");
+    // io blocks
+    T_EQ_CSTR(vs("out V { vec2 uv; flat int id; } v; void main() {}"), "");
+    T_EQ_CSTR(fs("in V { vec2 uv; flat int id; } v; out vec4 c; void main() { c = vec4(v.uv, 0, 1); }"), "");
+    T_EQ_CSTR(vs("in V { vec2 uv; } v; void main() {}"), "in blocks are not allowed in vertex shaders");
+    T_EQ_CSTR(fs("in V { int id; } v; void main() {}"), "fragment shader inputs with integer or double types must be 'flat'");
+}
+
+TEST(sema_blocks) {
+    T_EQ_CSTR(fs("layout(binding=0, std140) uniform U { float a; vec3 b; float c[2]; mat4 d; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "a=0 b=16 c=32 d=64");
+    T_EQ_CSTR(fs("layout(binding=0, std430) buffer B { float a; vec3 b; float c[2]; mat4 d; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "a=0 b=16 c=28 d=48");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { layout(offset=32) float a; float b; layout(offset=0) vec4 c; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "a=32 b=36 c=0");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { layout(offset=2) float a; }; void main() {}"), "offset 2 of member 'a' is not a multiple of its alignment 4");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { vec4 a; layout(offset=8) float b; }; void main() {}"), "member 'b' at offset 8 overlaps member 'a'");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { layout(align=32) float a; float b; layout(align=64) float c; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "a=0 b=4 c=64");
+    T_EQ_CSTR(fs("layout(binding=0, row_major) uniform U { mat2x3 m; layout(column_major) mat2x3 n; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "m=0 n=48");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { float a[]; }; void main() {}"), "only the last member of a buffer block can be an unsized array");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { float a[]; float b; }; void main() {}"), "only the last member of a buffer block can be an unsized array");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { float b; float a[]; }; void main() { float n = float(a.length()); }"), "");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { float a; } u; layout(binding=1) uniform U { float a; } v; void main() {}"), "redefinition of block 'U'");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { float a; }; layout(binding=1) uniform V { float a; }; void main() {}"), "redefinition of 'a'");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { sampler2D s; }; void main() {}"), "block member 's' can't have type 'sampler2D'");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { float a; } u[2]; void main() { float x = u[1].a; }"), "");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { float a; } u[]; void main() {}"), "block arrays need a size");
+    T_EQ_CSTR(fs("layout(binding=0, std430) uniform U { float a; }; void main() {}"), "std430 can't be used on uniform blocks (only on buffer and push_constant blocks)");
+    T_EQ_CSTR(fs("layout(push_constant) uniform P { float a; vec3 b; } p; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "a=0 b=16");
+    T_EQ_CSTR(fs("layout(push_constant) uniform P { float a; } p; layout(push_constant) uniform Q { float a; } q; void main() {}"), "only one push_constant block is allowed");
+    T_EQ_CSTR(fs("layout(push_constant, binding=0) uniform P { float a; } p; void main() {}"), "push_constant blocks can't have a binding or set");
+    T_EQ_CSTR(fs("shared U { float a; }; void main() {}"), "block 'U' needs one of the storage qualifiers uniform, buffer, in or out");
+    T_EQ_CSTR(fs("layout(binding=0) uniform U { in float a; }; void main() {}"), "block member 'a' has another storage qualifier than its block");
+    // defaults
+    T_EQ_CSTR(fs("layout(row_major) uniform; layout(binding=0) uniform U { mat2x3 m; float x; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "m=0 x=48");
+    T_EQ_CSTR(fs("layout(std430) buffer; layout(binding=0) buffer B { float a[2]; float b; }; void main() {}"), "");
+    T_EQ_CSTR(block_offsets(), "a=0 b=8");
+    T_EQ_CSTR(fs("layout(std430) uniform; void main() {}"), "std430 can't be the default for uniform blocks");
+}
+
+TEST(sema_layouts) {
+    T_EQ_CSTR(fs("layout(location=0) uniform sampler2D t; void main() {}"), "layout qualifier 'location' can't be used on uniform variables");
+    T_EQ_CSTR(vs("layout(foo) in vec4 a; void main() {}"), "unknown layout qualifier 'foo'");
+    T_EQ_CSTR(fs("layout(binding) uniform sampler2D t; void main() {}"), "layout qualifier 'binding' needs a value");
+    T_EQ_CSTR(fs("layout(std140=1) uniform; void main() {}"), "layout qualifier 'std140' doesn't take a value");
+    T_EQ_CSTR(vs("layout(std140) in vec4 a; void main() {}"), "layout qualifier 'std140' can't be used on vertex shader inputs");
+    T_EQ_CSTR(vs("int n = 1; layout(location=n) in vec4 a; void main() {}"), "value of layout qualifier 'location' must be a constant integer");
+    T_EQ_CSTR(vs("layout(location=-1) in vec4 a; void main() {}"), "value of layout qualifier 'location' can't be negative");
+    T_EQ_CSTR(vs("const int L = 3; layout(LOCATION=L+1) in vec4 a; void main() {}"), "");
+    T_EQ_INT(global_sym("a")->location, 4);
+    T_EQ_CSTR(fs("layout(binding=3, set=1) uniform sampler2D t; void main() {}"), "");
+    T_ASSERT((global_sym("t")->binding == 3) && (global_sym("t")->set == 1));
+    T_EQ_CSTR(fs("layout(location=0, index=1) out vec4 c; void main() {}"), "");
+    T_EQ_CSTR(vs("layout(location=0, index=1) out vec4 c; void main() {}"), "layout qualifier 'index' can't be used on vertex shader outputs");
+    // images
+    T_EQ_CSTR(cs("layout(binding=0, rgba8) writeonly uniform image2D img; layout(binding=1, r32i) uniform iimage2D a; void main() {}"), "");
+    T_EQ_CSTR(cs("layout(binding=0, rgba8i) uniform image2D img; void main() {}"), "image format 'rgba8i' does not match 'image2D'");
+    T_EQ_CSTR(cs("layout(binding=0, rgba8) uniform sampler2D img; void main() {}"), "image format 'rgba8' needs an image variable");
+    T_EQ_CSTR(cs("layout(binding=0) writeonly uniform sampler2D img; void main() {}"), "memory qualifiers can only be used on images and buffer blocks");
+    // subpass inputs
+    T_EQ_CSTR(fs("layout(binding=0) uniform subpassInput s; void main() {}"), "subpass input 's' needs layout(input_attachment_index=N)");
+    T_EQ_CSTR(vs("layout(input_attachment_index=0, binding=0) uniform subpassInput s; void main() {}"), "subpass inputs are only allowed in fragment shaders");
+    T_EQ_CSTR(fs("layout(input_attachment_index=0, binding=0) uniform sampler2D s; void main() {}"), "input_attachment_index can only be used on subpass inputs");
+    // layout defaults
+    T_EQ_CSTR(fs("layout(early_fragment_tests) in; void main() {}"), "");
+    T_ASSERT(sema.early_fragment_tests);
+    T_EQ_CSTR(vs("layout(early_fragment_tests) in; void main() {}"), "invalid layout default declaration for vertex shaders");
+    T_EQ_CSTR(fs("layout(local_size_x=1) in; void main() {}"), "layout qualifier 'local_size_x' can't be used on fragment shader 'in' defaults");
+}
+
+TEST(sema_compute) {
+    T_EQ_CSTR(cs("layout(local_size_x=8, local_size_y=4) in; shared float s[gl_WorkGroupSize.x]; void main() { uvec3 n = gl_WorkGroupSize; }"), "");
+    T_EQ_INT(sema.local_size[0], 8);
+    T_EQ_INT(sema.local_size[1], 4);
+    T_EQ_INT(sema.local_size[2], 1);
+    T_EQ_CSTR(global_type("s"), "float[8]");
+    T_EQ_CSTR(cs("void main() { uvec3 n = gl_WorkGroupSize; }"), "gl_WorkGroupSize can't be used before the work group size is declared");
+    T_EQ_CSTR(cs("layout(local_size_x=0) in; void main() {}"), "local_size_x must be in the range 1..1024");
+    T_EQ_CSTR(cs("layout(local_size_z=65) in; void main() {}"), "local_size_z must be in the range 1..64");
+    T_EQ_CSTR(cs("layout(local_size_x=2) in; layout(local_size_x=4) in; void main() {}"), "local_size_x differs from an earlier declaration");
+    T_EQ_CSTR(cs("layout(local_size_x_id=3) in; layout(local_size_x=16) in; void main() {}"), "");
+    T_EQ_INT(sema.local_size_id[0], 3);
+    T_EQ_INT(sema.local_size[0], 16);
+    T_EQ_CSTR(cs("layout(local_size_x=4) in; void main() { gl_GlobalInvocationID.x; gl_LocalInvocationIndex; barrier(); memoryBarrierShared(); }"), "");
+    T_EQ_CSTR(fs("void main() { barrier(); }"), "'barrier()' is not available in fragment shaders");
+    T_EQ_CSTR(expr("", "gl_MaxDrawBuffers"), "int = 32");
+}
+
+TEST(sema_dump_globals) {
+    T_EQ_CSTR(vs("layout(binding=0) uniform P { mat4 mvp; }; in vec4 pos; void main() { gl_Position = mvp * pos; }"), "");
+    strbuf_t sb;
+    sb_init(&sb, t_arena());
+    sema_dump(&sema, &sb);
+    const char* expected =
+        "global uniform P  binding=0\n"
+        "  member mat4 mvp offset=0\n"
+        "global in vec4 pos\n"
+        "global out vec4 gl_Position builtin\n"
+        "root\n"
+        "  iface layout(binding=0:int) uniform P\n"
+        "    var mat4 mvp\n"
+        "  var in vec4 pos\n"
+        "  func void main ()\n"
+        "    (= gl_Position:vec4 (* mvp:mat4 pos:vec4):vec4):vec4\n";
+    T_EQ_CSTR(sb_str(&sb), expected);
+}
+
+void suite_front_sema(void) {
+    RUN(sema_literals);
+    RUN(sema_operators);
+    RUN(sema_assignment);
+    RUN(sema_constructors);
+    RUN(sema_init_lists);
+    RUN(sema_access);
+    RUN(sema_constants);
+    RUN(sema_calls);
+    RUN(sema_builtin_calls);
+    RUN(sema_declarations);
+    RUN(sema_functions);
+    RUN(sema_statements);
+    RUN(sema_stage_io);
+    RUN(sema_blocks);
+    RUN(sema_layouts);
+    RUN(sema_compute);
+    RUN(sema_dump_globals);
+}

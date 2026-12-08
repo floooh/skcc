@@ -117,7 +117,8 @@ All GLSL 4.50 types with the Vulkan changes:
   `sampler`, `samplerShadow`, images (`image2D`, `uimageBuffer`, ...),
   subpass inputs (`subpassInput`, `subpassInputMS` and i/u forms), for all
   dimensions (1D, 2D, 3D, Cube, Rect, Buffer, arrays, MS).
-- Structs, arrays (also of opaque types), arrays of arrays.
+- Structs, arrays (also of opaque types), arrays of arrays. Opaque struct
+  members are not supported (see Semantic analysis).
 - Implicit conversions of section 4.1.10 (int to uint, int/uint to float,
   int/uint/float to double).
 - Not in Vulkan GLSL: `atomic_uint`, default-block uniforms that are not
@@ -137,6 +138,87 @@ All GLSL 4.50 types with the Vulkan changes:
   `gl_VertexID`, `gl_InstanceID`).
 - The table in `front/builtins` lists each function with its signatures and
   the stages where it is valid.
+
+## Semantic analysis (`front/sema`)
+
+`sema_run` runs once per stage on the parsed AST of one program
+(`@vs`, `@fs` or `@cs` snippet). It annotates the AST for `front/lower`:
+
+- Each expression gets its type (`ty`). Identifiers get their symbol
+  (`sym`), calls to built-ins their signature (`bsig`), field access the
+  member index or the swizzle components.
+- Implicit conversions become explicit `AST_CONVERT` nodes.
+- Initializer lists become constructors (`AST_CTOR`) of the declared type.
+- Constant expressions get their folded value (`cval`) and a constness:
+  `FULL` (compile-time constant) or `SPEC` (depends on a specialization
+  constant).
+
+The symbol table (`sema.globals`) holds all global variables, blocks and
+used built-in variables with their storage, layout values (`location`,
+`binding`, `set`) and, for blocks, the member offsets. The context also holds
+the stage settings: `local_size` and `local_size_*_id`,
+`early_fragment_tests` and the `gl_FragDepth` depth layout.
+`--x-stop-after sema` prints the symbol table and the typed AST.
+
+Rules:
+
+- Expressions follow sections 5 and 6 of the GLSL spec: operand
+  types, implicit conversions, l-values (no writes to `const`, inputs,
+  uniforms, `readonly`, or swizzles with repeated components), constructors
+  (component counts, matrix from matrix, arrays, structs, Vulkan sampler
+  constructors).
+- Overload resolution follows section 6.1: an exact match wins, else the
+  single best match by conversion rank, else the error "ambiguous call". A
+  built-in that exists only in another stage gives the error
+  "'f(...)' is not available in <stage> shaders".
+- Built-in argument rules: texture offsets and gather components are
+  constant expressions, atomic functions take a buffer or shared variable,
+  `interpolateAt*` takes a fragment shader input.
+- Constant folding covers literals, operators (not the comma operator),
+  constructors, swizzles, indexing, and the component-wise built-ins
+  (`min`, `max`, `clamp`, `abs`, `sqrt`, `dot`, `cross`, `length`,
+  `normalize`, ...). Other built-ins with constant arguments give a constant
+  without a value. Integer division by zero folds like glslang (int:
+  `0x7FFFFFFF`, uint: `0xFFFFFFFF`, `x % 0` is `x`).
+- Specialization constants fold with their default values (array sizes,
+  `gl_WorkGroupSize`). Where the spec requires a compile-time constant
+  (case labels, `const` globals), a spec-constant expression is an error.
+- Declarations: scopes of section 4.2 (the function body shares the
+  parameter scope; a loop body has no extra scope), storage and qualifier
+  rules per stage, stage in/out type rules (`flat` for integer fragment
+  shader inputs, no bool in/out, ...), implicitly sized arrays (the size
+  comes from the largest constant index or a later redeclaration),
+  redeclaration of built-ins (`gl_PerVertex`, `gl_ClipDistance`,
+  `gl_FragDepth` with a depth layout, `invariant gl_Position`).
+- Blocks: std140 for uniform blocks, std430 for buffer and push_constant
+  blocks, `row_major`/`column_major`, `offset` and `align` with alignment
+  and overlap checks, runtime arrays only as the last buffer member, one
+  push_constant block.
+- Layout qualifiers are checked per context (variable kind, stage,
+  in/out). Image formats must match the image type.
+- Statements: conditions are `bool`, `break`/`continue` placement, switch
+  rules (int or uint selector, unique constant labels, no statement before
+  the first label), `return` types, `discard` only in fragment shaders.
+- Final checks: `void main()` exists, called functions are defined, no
+  recursion, implicitly sized arrays have a size.
+
+Not checked in `front/sema`:
+
+- In/out locations: they are optional; missing ones are assigned later
+  (like the glslang auto-location mapping of sokol-shdc).
+- Bindings: they are optional here; the sokol rules check them on the
+  reflection data.
+
+Limitations:
+
+- Opaque types as struct members are not supported (error
+  "opaque types in structs are not supported").
+- `texelFetch` and other functions on a `texture*` without a sampler (a
+  glslang extension behaviour) are not supported. The GLSL 4.50 spec does
+  not allow them either.
+- GLSL 4.60 built-ins and the noise functions are not in the built-in
+  table.
+- `gl_Max*` constants take the glslang default resource values.
 
 ## sokol-shdc rules (checked on reflection data)
 

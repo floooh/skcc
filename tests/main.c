@@ -16,6 +16,8 @@ void suite_front_lex(void);
 void suite_front_pp(void);
 void suite_front_ast(void);
 void suite_front_types(void);
+void suite_front_builtins(void);
+void suite_front_sema(void);
 void suite_front_parse(void);
 void suite_driver_cli(void);
 
@@ -62,6 +64,8 @@ int main(int argc, char** argv) {
     suite_front_ast();
     suite_front_types();
     suite_front_parse();
+    suite_front_builtins();
+    suite_front_sema();
     suite_driver_cli();
     printf("%d tests, %d checks, %d failed\n", test_state.num_run, test_state.num_checks, test_state.num_failed);
     return (test_state.num_failed == 0) ? 0 : 1;
