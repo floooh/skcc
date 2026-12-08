@@ -19,7 +19,7 @@ typedef struct {
 
 #define CTX(g) ((gl_t*)(g)->user)
 
-// error when a feature needs a newer GLSL version (es 0: not in GLSL ES)
+// true when the GLSL version has a feature (es 0: not in GLSL ES)
 static bool has_version(const gl_t* c, int core, int es) {
     return c->es ? ((es > 0) && (c->version >= es)) : (c->version >= core);
 }
@@ -36,6 +36,31 @@ static bool need(gl_t* c, const char* feature, int core, int es) {
 // a sokol_gfx runtime feature: warning, the code is written anyway
 static void need_rt(gl_t* c, const char* feature, int core, int es) {
     tg_runtime_feature(&c->g, feature, has_version(c, core, es));
+}
+
+// checks the runtime features before any code is written: whether the
+// version checks only warn does not depend on the order of the code
+static void runtime_features(gl_t* c) {
+    const refl_bindings_t* b = &c->refl->bindings;
+    if (c->stage == STAGE_CS) {
+        need_rt(c, "compute shaders", 430, 310);
+    }
+    if (b->sbufs.len > 0) {
+        need_rt(c, "storage buffers", 430, 310);
+    }
+    if (b->simgs.len > 0) {
+        need_rt(c, "storage images", 430, 310);
+    }
+    for (int k = 0; k < b->textures.len; k++) {
+        if (b->textures.items[k].multisampled) {
+            need_rt(c, "multisampled textures", 150, 310);
+        }
+    }
+    for (const spv_inst_t* i = c->g.m->sections[SPV_SEC_ANNOTATION].first; i; i = i->next) {
+        if ((i->op == SPV_OP_DECORATE) && (i->ops[1] == SPV_DECO_INDEX)) {
+            need_rt(c, "dual-source blending", 330, 0);
+        }
+    }
 }
 
 // --- types ---
@@ -1310,9 +1335,7 @@ bool glsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
     if (!tg_module_info(g)) {
         return false;
     }
-    if (c.stage == STAGE_CS) {
-        need_rt(&c, "compute shaders", 430, 310);
-    }
+    runtime_features(&c);
     const bool* used = g->used;
     // texel pointers are only used by image atomics (core in ES 3.2)
     for (const spv_func_t* f = m->first_func; f; f = f->next) {

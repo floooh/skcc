@@ -1112,9 +1112,11 @@ bool hlsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
         tg_error(g, "internal error: HLSL output needs one function (run the optimizer)");
         return false;
     }
-    if (c.stage == STAGE_CS) {
-        tg_runtime_feature(&c.g, "compute shaders", c.sm5);
-    }
+    // runtime features before any code: whether the SM5 checks only warn
+    // does not depend on the order of the code
+    tg_runtime_feature(&c.g, "compute shaders", c.sm5 || (c.stage != STAGE_CS));
+    tg_runtime_feature(&c.g, "storage buffers", c.sm5 || (refl->bindings.sbufs.len == 0));
+    tg_runtime_feature(&c.g, "storage images", c.sm5 || (refl->bindings.simgs.len == 0));
     fix_names(&c);
     // the IO structs go to a separate buffer: they name the interface variables
     strbuf_t io;

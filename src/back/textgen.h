@@ -118,7 +118,7 @@ struct tg_t {
     bool switch_no_fallthrough;     // each case gets a 'default', cases do not fall through (WGSL)
     bool array_copy;                // arrays are not assignable: copy them one element at a time (MSL)
     bool keep_member_names;         // member names are never renamed (GLSL: sokol_gfx GL finds uniforms by name)
-    // features with an error already (tg_need)
+    // features with an error or runtime-feature warning already (tg_need, tg_runtime_feature)
     const char* reported[16];
     int num_reported;
     bool lenient;               // a runtime feature is missing, version checks only warn

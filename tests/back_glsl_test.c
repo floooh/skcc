@@ -167,6 +167,15 @@ TEST(glsl_version_errors) {
     T_ASSERT(pipe_has_warning(&p, "compute shaders is not supported by glsl410"));
     T_ASSERT(pipe_has_warning(&p, "atomic functions is not supported by glsl410"));
     T_SRC_HAS(SLANG_GLSL410, "cs", "atomicAdd(");
+    // also for code before the storage buffer declaration (struct declarations)
+    T_EQ_CSTR(gen(
+        "@vs vs\n"
+        "struct item { vec4 v; };\n"
+        "layout(binding=0) readonly buffer sbuf { item items[]; };\n"
+        "struct loc { vec4 m[2][2]; };\n"
+        "void main() { loc it; it.m[1][1] = items[gl_VertexIndex].v; gl_Position = it.m[1][1]; }\n"
+        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_GLSL410), "");
+    T_ASSERT(pipe_has_warning(&p, "arrays of arrays is not supported by glsl410"));
     // each feature is reported once
     T_EQ_CSTR(gen(
         "@vs vs\n"

@@ -284,7 +284,7 @@ int driver_run(const options_t* opts) {
         d.output_path = STR("out");
         d.module = opts->module;
         d.reflection = true;
-        sb_puts(&job.dump, out_yaml(&job.arena, &d).ptr);
+        sb_put(&job.dump, out_yaml(&job.arena, &d));
         return finish(&job, SKCC_EXIT_OK);
     }
 
