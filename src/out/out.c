@@ -1,9 +1,70 @@
 // LLM maintained
 // shared parts of the output writers.
 #include "out/out.h"
+#include <string.h>
 
 str_t out_prefix(arena_t* a, const out_desc_t* desc) {
     // --module wins over the @module tag (as sokol-shdc)
     str_t mod = (desc->module.len > 0) ? desc->module : desc->inp->module;
     return (mod.len > 0) ? str_fmt(a, "%.*s_", STR_ARG(mod)) : STR("");
+}
+
+static bool is_stage_snippet(const input_snippet_t* s) {
+    return (s->kind == SNIPPET_VS) || (s->kind == SNIPPET_FS) || (s->kind == SNIPPET_CS);
+}
+
+// text listing of a SPIR-V binary
+static str_t spirv_listing(arena_t* a, str_t bin) {
+    spv_module_t m;
+    strbuf_t err, sb;
+    sb_init(&err, a);
+    sb_init(&sb, a);
+    if (!spv_read(&m, a, (const uint32_t*)bin.ptr, bin.len / 4, &err)) {
+        return sb_str(&err);
+    }
+    spv_dump(&m, &sb);
+    return sb_str(&sb);
+}
+
+out_shaders_t out_shaders(arena_t* a, const out_desc_t* desc) {
+    out_shaders_t res = { 0 };
+    for (int sl = 0; sl < SLANG_NUM; sl++) {
+        if (!(desc->slangs & SLANG_BIT(sl))) {
+            continue;
+        }
+        bool binary = slang_family((slang_t)sl) == FAMILY_SPIRV;
+        for (int sn = 0; sn < desc->inp->snippets.len; sn++) {
+            const input_snippet_t* s = &desc->inp->snippets.items[sn];
+            if (!is_stage_snippet(s)) {
+                continue;
+            }
+            str_t src = desc->sources[sl * desc->num_snippets + sn];
+            out_shader_t sh = { (slang_t)sl, s->name, binary ? "bytecode" : "source", src, src };
+            if (binary) {
+                sh.text = spirv_listing(a, src);
+            } else {
+                char* data = ARENA_NEW_N(a, char, src.len + 1);
+                memcpy(data, src.ptr, (size_t)src.len);
+                data[src.len] = 0;
+                sh.data = (str_t){ data, src.len + 1 };
+            }
+            arr_push(a, &res, sh);
+        }
+    }
+    return res;
+}
+
+bool out_next_line(str_t* rest, str_t* line) {
+    if (rest->len == 0) {
+        return false;
+    }
+    int n = 0;
+    while ((n < rest->len) && (rest->ptr[n] != '\n')) {
+        n++;
+    }
+    *line = (str_t){ rest->ptr, n };
+    int skip = (n < rest->len) ? (n + 1) : n;
+    rest->ptr += skip;
+    rest->len -= skip;
+    return true;
 }

@@ -25,6 +25,21 @@ typedef struct {
     bool impl;                              // -f sokol_impl
 } out_desc_t;
 
+// one shader array of the generated code: a stage snippet in one slang
+typedef struct {
+    slang_t slang;
+    str_t snippet;          // snippet name
+    const char* kind;       // "source", or "bytecode" (SPIR-V)
+    str_t text;             // readable source for the comment (SPIR-V: a listing)
+    str_t data;             // array bytes: the source with a trailing 0, or the binary
+} out_shader_t;
+
+typedef ARR(out_shader_t) out_shaders_t;
+
+// shader arrays of the selected slangs (slang order, then snippet order)
+out_shaders_t out_shaders(arena_t* a, const out_desc_t* desc);
+// next line of a text without the '\n' ("" for empty lines), false at the end
+bool out_next_line(str_t* rest, str_t* line);
 // name prefix "<module>_" or "" (--module wins over @module)
 str_t out_prefix(arena_t* a, const out_desc_t* desc);
 // the header text

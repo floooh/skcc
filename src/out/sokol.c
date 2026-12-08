@@ -490,95 +490,64 @@ static void gen_sbuf_decl(gen_t* g, const refl_type_t* st) {
 
 // --- shader arrays ---
 
-static bool is_stage_snippet(const input_snippet_t* s) {
-    return (s->kind == SNIPPET_VS) || (s->kind == SNIPPET_FS) || (s->kind == SNIPPET_CS);
-}
-
 static str_t source_of(gen_t* g, slang_t sl, int snippet) {
     return g->d->sources[(int)sl * g->d->num_snippets + snippet];
 }
 
-// "source" or "bytecode" (SPIR-V) in the array name
-static const char* array_kind(slang_t sl) {
-    return is_spirv(sl) ? "bytecode" : "source";
-}
-
-// text listing of a SPIR-V binary
-static str_t spirv_listing(gen_t* g, str_t bin) {
-    spv_module_t m;
-    strbuf_t err, sb;
-    sb_init(&err, g->a);
+// a line for a C block comment: "/*" and "*/" broken up, tabs as spaces, no '\r'
+static str_t comment_safe(gen_t* g, str_t line) {
+    strbuf_t sb;
     sb_init(&sb, g->a);
-    if (!spv_read(&m, g->a, (const uint32_t*)bin.ptr, bin.len / 4, &err)) {
-        return sb_str(&err);
+    for (int i = 0; i < line.len; i++) {
+        char ch = line.ptr[i];
+        char nx = (i + 1 < line.len) ? line.ptr[i + 1] : 0;
+        if ((ch == '/') && (nx == '*')) {
+            sb_puts(&sb, "/_");
+            i++;
+        } else if ((ch == '*') && (nx == '/')) {
+            sb_puts(&sb, "_/");
+            i++;
+        } else if (ch == '\t') {
+            sb_putc(&sb, ' ');
+        } else if (ch != '\r') {
+            sb_putc(&sb, ch);
+        }
     }
-    spv_dump(&m, &sb);
     return sb_str(&sb);
 }
 
-static void gen_shader_arrays(gen_t* g) {
-    const out_desc_t* d = g->d;
-    for (int sl = 0; sl < SLANG_NUM; sl++) {
-        if (!(d->slangs & SLANG_BIT(sl))) {
-            continue;
+// array rows of 16 bytes
+static void gen_bytes(gen_t* g, str_t data) {
+    for (int k = 0; k < data.len; k++) {
+        if ((k & 15) == 0) {
+            l(g, "    ");
         }
-        for (int sn = 0; sn < d->inp->snippets.len; sn++) {
-            const input_snippet_t* s = &d->inp->snippets.items[sn];
-            if (!is_stage_snippet(s)) {
-                continue;
-            }
-            str_t src = source_of(g, (slang_t)sl, sn);
-            // readable source as comment, "/*" and "*/" and tabs replaced;
-            // SPIR-V: a listing of the binary
-            str_t text = is_spirv((slang_t)sl) ? spirv_listing(g, src) : src;
-            l(g, "/*\n");
-            int start = 0;
-            for (int k = 0; k <= text.len; k++) {
-                if ((k == text.len) || (text.ptr[k] == '\n')) {
-                    if ((k == text.len) && (start == k)) {
-                        break;
-                    }
-                    strbuf_t line;
-                    sb_init(&line, g->a);
-                    for (int j = start; j < k; j++) {
-                        char ch = text.ptr[j];
-                        char nx = (j + 1 < k) ? text.ptr[j + 1] : 0;
-                        if ((ch == '/') && (nx == '*')) {
-                            sb_puts(&line, "/_");
-                            j++;
-                        } else if ((ch == '*') && (nx == '/')) {
-                            sb_puts(&line, "_/");
-                            j++;
-                        } else if (ch == '\t') {
-                            sb_putc(&line, ' ');
-                        } else if (ch != '\r') {
-                            sb_putc(&line, ch);
-                        }
-                    }
-                    cbl(g, "%.*s\n", STR_ARG(sb_str(&line)));
-                    start = k + 1;
-                }
-            }
-            l(g, "*/\n");
-            if (d->ifdef) {
-                l(g, "#if defined(%s)\n", slang_define((slang_t)sl));
-            }
-            // text: null terminated source, SPIR-V: the binary
-            int len = is_spirv((slang_t)sl) ? src.len : (src.len + 1);
-            l(g, "static const uint8_t %.*s%.*s_%s_%s[%d] = {\n", STR_ARG(g->mod), STR_ARG(s->name), array_kind((slang_t)sl), slang_name((slang_t)sl), len);
-            for (int k = 0; k < len; k++) {
-                if ((k & 15) == 0) {
-                    l(g, "    ");
-                }
-                l(g, "0x%02x,", (k < src.len) ? (unsigned char)src.ptr[k] : 0);
-                if ((k & 15) == 15) {
-                    l(g, "\n");
-                }
-            }
-            l(g, "\n};\n");
-            if (d->ifdef) {
-                l(g, "#endif\n");
-            }
+        l(g, "0x%02x,", (unsigned char)data.ptr[k]);
+        if ((k & 15) == 15) {
+            l(g, "\n");
+        }
+    }
+}
+
+// each array: the readable source as a comment, then the bytes
+static void gen_shader_arrays(gen_t* g) {
+    out_shaders_t shaders = out_shaders(g->a, g->d);
+    for (int i = 0; i < shaders.len; i++) {
+        const out_shader_t* s = &shaders.items[i];
+        l(g, "/*\n");
+        str_t rest = s->text, line;
+        while (out_next_line(&rest, &line)) {
+            cbl(g, "%.*s\n", STR_ARG(comment_safe(g, line)));
+        }
+        l(g, "*/\n");
+        if (g->d->ifdef) {
+            l(g, "#if defined(%s)\n", slang_define(s->slang));
+        }
+        l(g, "static const uint8_t %.*s%.*s_%s_%s[%d] = {\n", STR_ARG(g->mod), STR_ARG(s->snippet), s->kind, slang_name(s->slang), s->data.len);
+        gen_bytes(g, s->data);
+        l(g, "\n};\n");
+        if (g->d->ifdef) {
+            l(g, "#endif\n");
         }
     }
 }

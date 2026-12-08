@@ -4,7 +4,10 @@ LLM maintained.
 
 Module group `out/`: one `.c` file per output writer, declared in
 `out/out.h` (the shared `out_desc_t`). `out/out.c` holds the parts the
-writers share (module name prefix). Reference: `sokol-tools/src/shdc/generators/*.cc`.
+writers share: the module name prefix, `out_shaders()` (the shader
+arrays in output order with kind, readable text and bytes; the SPIR-V
+listing is made here) and `out_next_line()`. Writers only add their
+language syntax (comments, byte arrays). Reference: `sokol-tools/src/shdc/generators/*.cc`.
 Golden reference: sokol-shdc output for the same input (see `10-testing.md`).
 
 ## Formats (`-f`)

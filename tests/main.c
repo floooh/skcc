@@ -34,6 +34,7 @@ void suite_back_wgsl(void);
 void suite_back_spirv_vk(void);
 void suite_out_sokol(void);
 void suite_out_bare(void);
+void suite_out_out(void);
 void suite_driver_cli(void);
 
 arena_t* t_arena(void) {
@@ -96,6 +97,7 @@ int main(int argc, char** argv) {
     suite_back_spirv_vk();
     suite_out_sokol();
     suite_out_bare();
+    suite_out_out();
     suite_driver_cli();
     printf("%d tests, %d checks, %d failed\n", test_state.num_run, test_state.num_checks, test_state.num_failed);
     return (test_state.num_failed == 0) ? 0 : 1;
