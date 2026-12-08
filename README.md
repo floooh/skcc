@@ -4,10 +4,10 @@
 
 # skcc
 
-A shader compiler for [sokol_gfx.h](https://github.com/floooh/sokol) in C99
-without dependencies. It is a replacement for
-[sokol-shdc](https://github.com/floooh/sokol-tools) and reads the sokol-shdc
-input files and command line options.
+A shader compiler experiment for [sokol_gfx.h](https://github.com/floooh/sokol) in C99
+without dependencies. It is a minimal alternative to
+[sokol-shdc](https://github.com/floooh/sokol-tools), not a replacement, and
+reads the sokol-shdc input files and command line options.
 
 Instead of glslang, SPIRV-Tools, SPIRV-Cross and Tint, skcc has its own GLSL
 front end, a small SPIR-V optimizer and one code writer per target language
@@ -28,8 +28,11 @@ Works for all shaders in the sokol-samples and sokol-tools test files.
 
 ## Differences to sokol-shdc
 
-- No bytecode. `--bytecode` is accepted, but skcc writes shader source,
-  which sokol_gfx compiles at runtime.
+- `--bytecode` works as in sokol-shdc: on macOS skcc runs `xcrun metal`
+  and `metallib` for `metal_macos` and `metal_ios`, on Windows it loads
+  `d3dcompiler_47.dll` for `hlsl4` and `hlsl5`. Other targets, and all
+  targets on other hosts, get shader source. The Windows path is not
+  tested yet.
 - The generated shader code is different (it does not come from
   SPIRV-Cross), but the reflection data, slot numbers and C structs are
   the same.
@@ -81,7 +84,7 @@ src/base    arena, strings, files, diagnostics
 src/front   input tags, preprocessor, lexer, parser, type checker
 src/spirv   SPIR-V module, GLSL to SPIR-V, reflection, bind slots
 src/opt     inlining, constant folding, dead code removal
-src/back    GLSL, HLSL, MSL, WGSL and SPIR-V writers
+src/back    GLSL, HLSL, MSL, WGSL and SPIR-V writers, bytecode
 src/out     C header, bare files, YAML
 src/driver  command line and pipeline
 ```
