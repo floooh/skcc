@@ -261,6 +261,21 @@ TEST(lower_block_layout) {
     T_EQ_INT(row_major, 1);
 }
 
+TEST(lower_buffer_default_std430) {
+    // buffer blocks without a layout qualifier are std430: struct stride 20, not 32
+    LOWER(STAGE_VS,
+        "struct args_t { uint a; uint b; uint c; int d; uint e; };\n"
+        "layout(binding=0) readonly buffer B { args_t args[]; };\n"
+        "void main() { gl_Position = vec4(float(args[1].e)); }\n");
+    int stride = 0;
+    for (const spv_inst_t* i = mod.sections[SPV_SEC_ANNOTATION].first; i; i = i->next) {
+        if ((i->op == SPV_OP_DECORATE) && (i->ops[1] == SPV_DECO_ARRAY_STRIDE)) {
+            stride = (int)i->ops[2];
+        }
+    }
+    T_EQ_INT(stride, 20);
+}
+
 TEST(lower_functions) {
     LOWER(STAGE_FS,
         "layout(location=0) out vec4 c;\n"
@@ -468,6 +483,7 @@ void suite_spirv_lower(void) {
     RUN(lower_locations);
     RUN(lower_resources);
     RUN(lower_block_layout);
+    RUN(lower_buffer_default_std430);
     RUN(lower_functions);
     RUN(lower_opaque_params);
     RUN(lower_short_circuit);

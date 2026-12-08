@@ -3327,6 +3327,7 @@ bool sema_run(sema_t* s, arena_t* a, diag_t* d, ast_node_t* root, stage_t stage)
     c.a = a;
     c.d = d;
     c.ts = &s->types;
+    c.buffer_defaults.std430 = true;     // buffer blocks: std430 unless a default says std140
     int num_errors = d->num_errors;
     push_scope(&c);
     for (int i = 0; i < root->list.len; i++) {
