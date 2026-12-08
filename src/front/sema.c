@@ -765,7 +765,7 @@ static const type_t* binary_type(ctx_t* c, int op, ast_node_t** pa, ast_node_t**
             }
             break;
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
     if (!r) {
@@ -860,7 +860,7 @@ static const type_t* check_unary(ctx_t* c, ast_node_t* n) {
             }
             break;
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
     if (!ok) {

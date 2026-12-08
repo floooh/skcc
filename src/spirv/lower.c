@@ -408,7 +408,7 @@ static uint32_t const_scalar(lw_t* l, type_kind_t k, scalar_val_t v) {
             return spv_constant(m, SPV_OP_CONSTANT, spv_type_float(m, 64), OPS((uint32_t)bits, (uint32_t)(bits >> 32)));
         }
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -429,7 +429,7 @@ static uint32_t const_flat(lw_t* l, const type_t* t, const scalar_val_t* v, int*
             n = t->num_members;
             break;
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
     uint32_t* ids = ARENA_NEW_N(l->a, uint32_t, SKCC_MAX(n, 1));
@@ -453,7 +453,7 @@ static scalar_val_t num_val(type_kind_t k, double d) {
         case TYPE_UINT: v.u = (uint32_t)d; break;
         case TYPE_FLOAT: v.f = (float)d; break;
         case TYPE_DOUBLE: v.d = d; break;
-        default: SKCC_UNREACHABLE(); break;
+        default: SKCC_ASSERT_UNREACHABLE(); break;
     }
     return v;
 }
@@ -819,7 +819,7 @@ static uint16_t arith_op(int op, type_kind_t k) {
         case TOK_AMP: return SPV_OP_BITWISE_AND;
         case TOK_PIPE: return SPV_OP_BITWISE_OR;
         case TOK_CARET: return SPV_OP_BITWISE_XOR;
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -1035,7 +1035,7 @@ static uint32_t unary(lw_t* l, ast_node_t* n) {
         case TOK_DEC: {
             lval_t lv;
             if (!lval(l, n->a, &lv)) {
-                SKCC_UNREACHABLE();
+                SKCC_ASSERT_UNREACHABLE();
             }
             uint32_t old = lval_load(l, &lv);
             const type_t* st = types_scalar(l->ts, types_base(t));
@@ -1045,7 +1045,7 @@ static uint32_t unary(lw_t* l, ast_node_t* n) {
             return (n->kind == AST_POSTFIX) ? old : nv;
         }
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -1061,14 +1061,14 @@ static int compound_base_op(int op) {
         case TOK_AMP_ASSIGN: return TOK_AMP;
         case TOK_PIPE_ASSIGN: return TOK_PIPE;
         case TOK_CARET_ASSIGN: return TOK_CARET;
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 
 static uint32_t assign(lw_t* l, ast_node_t* n) {
     lval_t lv;
     if (!lval(l, n->a, &lv)) {
-        SKCC_UNREACHABLE();
+        SKCC_ASSERT_UNREACHABLE();
     }
     uint32_t v = 0;
     if (n->op == TOK_ASSIGN) {
@@ -1244,7 +1244,7 @@ static uint32_t user_call(lw_t* l, ast_node_t* n) {
         tmps[i] = local_var(l, ty(l, pt), STR("param"));
         if (q & (QUAL_OUT | QUAL_INOUT)) {
             if (!lval(l, arg, &lvs[i])) {
-                SKCC_UNREACHABLE();
+                SKCC_ASSERT_UNREACHABLE();
             }
             if (q & QUAL_INOUT) {
                 store(l, tmps[i], lval_load(l, &lvs[i]));
@@ -1268,7 +1268,7 @@ static uint32_t user_call(lw_t* l, ast_node_t* n) {
 static void store_out(lw_t* l, ast_node_t* arg, uint32_t v, const type_t* vt) {
     lval_t lv;
     if (!lval(l, arg, &lv)) {
-        SKCC_UNREACHABLE();
+        SKCC_ASSERT_UNREACHABLE();
     }
     lval_store(l, &lv, convert(l, v, vt, arg->ty), arg->loc);
 }
@@ -1588,7 +1588,7 @@ static uint32_t image_call(lw_t* l, ast_node_t* n, builtin_fn_t fn) {
             return emit(l, SPV_OP_IMAGE_READ, rt, ops, put_imgops(&io, ops, 2));
         }
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -1844,7 +1844,7 @@ static uint32_t expr(lw_t* l, ast_node_t* n) {
             }
             lval_t lv;
             if (!lval(l, n, &lv)) {
-                SKCC_UNREACHABLE();
+                SKCC_ASSERT_UNREACHABLE();
             }
             return lval_load(l, &lv);
         }
@@ -1871,7 +1871,7 @@ static uint32_t expr(lw_t* l, ast_node_t* n) {
         case AST_FIELD: {
             lval_t lv;
             if (!lval(l, n, &lv)) {
-                SKCC_UNREACHABLE();
+                SKCC_ASSERT_UNREACHABLE();
             }
             return lval_load(l, &lv);
         }
@@ -1880,7 +1880,7 @@ static uint32_t expr(lw_t* l, ast_node_t* n) {
         case AST_CONVERT:
             return convert(l, expr(l, n->a), n->a->ty, n->ty);
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
     }
 }
 

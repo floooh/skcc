@@ -819,7 +819,7 @@ static void dump_inst(const spv_module_t* m, strbuf_t* sb, uint16_t op, const sp
                 }
                 break;
             default:
-                SKCC_UNREACHABLE();
+                SKCC_ASSERT_UNREACHABLE();
                 break;
         }
     }

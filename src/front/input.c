@@ -215,7 +215,7 @@ const char* snippet_kind_name(snippet_kind_t k) {
         case SNIPPET_VS: return "vs";
         case SNIPPET_FS: return "fs";
         case SNIPPET_CS: return "cs";
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -328,7 +328,7 @@ static bool parse_const_tag(input_t* inp, const input_line_t* line, const str_t*
             }
             break;
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             ok = false;
             break;
     }
@@ -640,7 +640,7 @@ void input_assemble(const input_t* inp, int snippet, family_t family, const str_
                 line = str_fmt(a, "const bool %.*s = %s;", STR_ARG(c->name), c->value ? "true" : "false");
                 break;
             default:
-                SKCC_UNREACHABLE();
+                SKCC_ASSERT_UNREACHABLE();
                 line = STR("");
                 break;
         }

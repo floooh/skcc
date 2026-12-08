@@ -42,7 +42,7 @@ family_t slang_family(slang_t s) {
         case SLANG_SPIRV_VK:
             return FAMILY_SPIRV;
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -53,7 +53,7 @@ const char* family_define(family_t f) {
         case FAMILY_MSL: return "SOKOL_MSL";
         case FAMILY_WGSL: return "SOKOL_WGSL";
         case FAMILY_SPIRV: return 0;
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -64,7 +64,7 @@ const char* family_name(family_t f) {
         case FAMILY_MSL: return "msl";
         case FAMILY_WGSL: return "wgsl";
         case FAMILY_SPIRV: return "spirv";
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 

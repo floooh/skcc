@@ -145,7 +145,7 @@ static bool apply_opt(arena_t* a, const opt_desc_t* od, str_t val, options_t* o,
             break;
         }
         case OPT_X_NO_OPT: o->no_opt = true; break;
-        default: SKCC_UNREACHABLE(); break;
+        default: SKCC_ASSERT_UNREACHABLE(); break;
     }
     return true;
 }

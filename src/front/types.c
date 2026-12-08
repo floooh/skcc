@@ -366,7 +366,7 @@ void types_put_name(strbuf_t* sb, const type_t* t) {
             break;
         }
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
 }
@@ -632,7 +632,7 @@ type_layout_t types_layout(const type_t* t, layout_rule_t rule, bool row_major) 
             break;
         }
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
     return l;
@@ -667,7 +667,7 @@ type_kind_t types_flat_kind(const type_t* t, int index) {
         }
         index -= n;
     }
-    SKCC_UNREACHABLE();
+    SKCC_ASSERT_UNREACHABLE();
 }
 
 double types_val_as_double(type_kind_t k, scalar_val_t v) {
@@ -677,7 +677,7 @@ double types_val_as_double(type_kind_t k, scalar_val_t v) {
         case TYPE_UINT: return (double)v.u;
         case TYPE_FLOAT: return (double)v.f;
         case TYPE_DOUBLE: return v.d;
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -688,7 +688,7 @@ int64_t types_val_as_int(type_kind_t k, scalar_val_t v) {
         case TYPE_UINT: return v.u;
         case TYPE_FLOAT: return (int64_t)v.f;
         case TYPE_DOUBLE: return (int64_t)v.d;
-        default: SKCC_UNREACHABLE();
+        default: SKCC_ASSERT_UNREACHABLE();
     }
 }
 
@@ -722,7 +722,7 @@ scalar_val_t types_val_convert(type_kind_t from, type_kind_t to, scalar_val_t v)
             r.d = types_val_as_double(from, v);
             break;
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
     return r;
@@ -753,7 +753,7 @@ static void put_scalar(strbuf_t* sb, type_kind_t k, scalar_val_t v) {
             break;
         }
         default:
-            SKCC_UNREACHABLE();
+            SKCC_ASSERT_UNREACHABLE();
             break;
     }
 }

@@ -14,13 +14,15 @@
 #define SKCC_EXIT_INTERNAL_ERROR (20)
 
 #define SKCC_ASSERT(c) do { if (!(c)) { skcc_assert_failed(#c, __FILE__, __LINE__); } } while (0)
-#define SKCC_UNREACHABLE() skcc_assert_failed("unreachable", __FILE__, __LINE__)
+// always-on check (also in release), not an optimizer hint like
+// __builtin_unreachable()
+#define SKCC_ASSERT_UNREACHABLE() skcc_assert_failed("unreachable", __FILE__, __LINE__)
 #define SKCC_COUNTOF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define SKCC_MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define SKCC_MAX(a, b) (((a) > (b)) ? (a) : (b))
 
-// noreturn: code after SKCC_UNREACHABLE() is dead, do not write a 'return'
-// after it (MSVC C4702, clang -Wunreachable-code-return)
+// noreturn: code after SKCC_ASSERT_UNREACHABLE() is dead, do not write
+// a 'return' after it (MSVC C4702, clang -Wunreachable-code-return)
 #if defined(__GNUC__) || defined(__clang__)
 #define SKCC_NORETURN __attribute__((noreturn))
 #elif defined(_MSC_VER)

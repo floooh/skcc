@@ -604,7 +604,7 @@ static int64_t cx_binary(cexpr_t* c, int min_prec) {
             case TOK_PIPE: lhs = lhs | rhs; break;
             case TOK_AND: lhs = lhs && rhs; break;
             case TOK_OR: lhs = lhs || rhs; break;
-            default: SKCC_UNREACHABLE(); break;
+            default: SKCC_ASSERT_UNREACHABLE(); break;
         }
     }
 }

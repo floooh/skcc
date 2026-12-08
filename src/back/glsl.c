@@ -1321,7 +1321,7 @@ bool glsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
         case SLANG_GLSL430: c.version = 430; break;
         case SLANG_GLSL300ES: c.version = 300; c.es = true; break;
         case SLANG_GLSL310ES: c.version = 310; c.es = true; break;
-        default: SKCC_UNREACHABLE(); break;
+        default: SKCC_ASSERT_UNREACHABLE(); break;
     }
     strbuf_t sb;
     sb_init(&sb, a);
