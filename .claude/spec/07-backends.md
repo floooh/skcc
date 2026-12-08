@@ -23,7 +23,9 @@ backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
   - `if`/`else` come from `OpSelectionMerge`. A conditional exit without a
     merge becomes `if (c) { break; }` or `if (c) { continue; }`.
   - `switch`: cases in block order, each case body in braces, fallthrough
-    as in the source; the last case gets `break;`.
+    as in the source; the last case gets `break;`. Cases that branch
+    straight to the merge block get an own `case N: { break; }` group
+    when `default` is not the merge block.
   - A void `return` at the end of a function is not written. The
     `before_return` hook runs before each return of the entry point (for
     the vertex shader options).

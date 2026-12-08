@@ -100,6 +100,19 @@ TEST(glsl_texcube_300es) {
     T_HAS(SLANG_GLSL300ES, "fs", "layout(location = 0) out highp vec4 frag_color;\n");
 }
 
+TEST(glsl_es_function_precision) {
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\n"
+        "out vec4 c;\n"
+        "float lum(vec3 v) { return dot(v, vec3(0.299, 0.587, 0.114)); }\n"
+        "void put(float x) { c = vec4(x); }\n"
+        "void main() { put(lum(vec3(1.0))); }\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL300ES), "");
+    T_HAS(SLANG_GLSL300ES, "fs", "highp float lum(inout highp vec3 v)");
+    T_HAS(SLANG_GLSL300ES, "fs", "\nvoid put(inout highp float x)");
+}
+
 TEST(glsl_flattened_ub) {
     T_EQ_CSTR(gen(
         "@vs vs\n"
@@ -155,6 +168,24 @@ TEST(glsl_version_errors) {
         "void main() { gl_Position = vec4(bitCount(v.x) + bitCount(v.y)); }\n"
         "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_GLSL300ES), "bitCount is not supported by glsl300es");
     T_EQ_INT(p.diag.num_errors, 1);
+}
+
+TEST(glsl_es_image_atomics) {
+    T_EQ_CSTR(gen(
+        "@cs cs\n"
+        "layout(local_size_x=32) in;\n"
+        "layout(binding=0, r32ui) uniform uimage2D img;\n"
+        "void main() { imageAtomicAdd(img, ivec2(0), 1u); }\n"
+        "@end\n@program p cs\n", SLANG_GLSL310ES), "");
+    T_HAS(SLANG_GLSL310ES, "cs", "#version 310 es\n#extension GL_OES_shader_image_atomic : require\n");
+    T_HAS(SLANG_GLSL310ES, "cs", "imageAtomicAdd(img, ivec2(0, 0), 1u)");
+    T_EQ_CSTR(gen(
+        "@cs cs\n"
+        "layout(local_size_x=32) in;\n"
+        "layout(binding=0, r32ui) uniform uimage2D img;\n"
+        "void main() { imageAtomicAdd(img, ivec2(0), 1u); }\n"
+        "@end\n@program p cs\n", SLANG_GLSL430), "");
+    T_HAS_NOT(SLANG_GLSL430, "cs", "#extension");
 }
 
 TEST(glsl_texture_param_error) {
@@ -228,10 +259,12 @@ TEST(glsl_names) {
 void suite_back_glsl(void) {
     RUN(glsl_texcube_410);
     RUN(glsl_texcube_300es);
+    RUN(glsl_es_function_precision);
     RUN(glsl_flattened_ub);
     RUN(glsl_struct_ub);
     RUN(glsl_storage_430);
     RUN(glsl_version_errors);
+    RUN(glsl_es_image_atomics);
     RUN(glsl_texture_param_error);
     RUN(glsl_shadow);
     RUN(glsl_control_flow);

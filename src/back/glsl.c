@@ -17,6 +17,7 @@ typedef struct {
     uint32_t* iface;            // entry point interface ids
     int num_iface;
     bool sample_vars;           // ES: GL_OES_sample_variables
+    bool image_atomics;         // ES: GL_OES_shader_image_atomic
     const char* reported[16];   // features with an error already
     int num_reported;
 } gl_t;
@@ -1658,7 +1659,8 @@ static void func_signature(gl_t* c, const spv_func_t* f, bool proto) {
     tg_t* g = &c->g;
     strbuf_t sb;
     sb_init(&sb, g->a);
-    sb_printf(&sb, "%.*s %.*s(", STR_ARG(ctor_name(c, f->def->type)), STR_ARG(tg_name(g, f->def->id)));
+    // ES: the return value needs a precision too (default is mediump in fragment shaders)
+    sb_printf(&sb, "%s%.*s %.*s(", precision(c, f->def->type), STR_ARG(ctor_name(c, f->def->type)), STR_ARG(tg_name(g, f->def->id)));
     int k = 0;
     for (const spv_inst_t* p = f->params.first; p; p = p->next, k++) {
         const spv_inst_t* pt = def(c, p->type);
@@ -1718,6 +1720,8 @@ bool glsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
     for (const spv_func_t* f = m->first_func; f; f = f->next) {
         for (const spv_block_t* b = f->first; b; b = b->next) {
             for (const spv_inst_t* i = b->insts.first; i; i = i->next) {
+                // texel pointers are only used by image atomics (core in ES 3.2)
+                c.image_atomics |= c.es && (i->op == SPV_OP_IMAGE_TEXEL_POINTER);
                 int* ix = (i->num_ops <= 64) ? idx : ARENA_NEW_N(a, int, i->num_ops);
                 int num = spv_id_operands(i, ix);
                 for (int j = 0; j < num; j++) {
@@ -1739,6 +1743,9 @@ bool glsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
     }
     if (c.sample_vars) {
         tg_line(g, "#extension GL_OES_sample_variables : require");
+    }
+    if (c.image_atomics) {
+        tg_line(g, "#extension GL_OES_shader_image_atomic : require");
     }
     if (c.es && (c.stage == STAGE_FS)) {
         tg_line(g, "precision mediump float;");

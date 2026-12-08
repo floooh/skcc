@@ -1,13 +1,10 @@
 // LLM maintained
-// sokol header and bare output tests, see .claude/spec/08-output-formats.md.
+// sokol header writer tests, see .claude/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
-#include "base/fs.h"
 #include <string.h>
 
 static pipe_t p;
-
-#define BARE_OUT SKCC_TEST_DIR "/../.fibs/skcc-out-test"
 
 static const char* texcube_src =
     "@module tc\n"
@@ -157,15 +154,16 @@ TEST(sokol_ifdef) {
     T_HAS(h, "#if defined(SOKOL_GLCORE)\n");
 }
 
-TEST(bare_files) {
-    T_EQ_CSTR(pipe_run(&p, texcube_src, SLANG_BIT(SLANG_GLSL300ES), PIPE_BACKEND), "");
-    out_desc_t d = pipe_out_desc(&p, SLANG_BIT(SLANG_GLSL300ES), BARE_OUT);
-    T_ASSERT(out_bare(t_arena(), &p.diag, &d));
-    str_t text;
-    T_ASSERT(fs_read_file(t_arena(), STR(BARE_OUT "_tc_texcube_glsl300es_vertex.glsl"), &text));
-    T_ASSERT(str_starts_with(text, STR("#version 300 es\n")));
-    T_ASSERT(fs_read_file(t_arena(), STR(BARE_OUT "_tc_texcube_glsl300es_fragment.glsl"), &text));
-    T_ASSERT(has(text, "uniform highp sampler2D tex_smp;"));
+static void setup_module(out_desc_t* d) {
+    d->module = STR("cli");
+}
+
+TEST(sokol_module_override) {
+    // --module wins over the @module tag (as sokol-shdc)
+    str_t h = header(texcube_src, SLANG_BIT(SLANG_GLSL410), setup_module);
+    T_HAS(h, "cli_texcube_shader_desc(sg_backend backend)");
+    T_HAS(h, "#define ATTR_cli_texcube_pos (0)\n");
+    T_HAS_NOT(h, "tc_texcube");
 }
 
 void suite_out_sokol(void) {
@@ -174,5 +172,5 @@ void suite_out_sokol(void) {
     RUN(sokol_struct_ub_desc);
     RUN(sokol_impl_reflection);
     RUN(sokol_ifdef);
-    RUN(bare_files);
+    RUN(sokol_module_override);
 }

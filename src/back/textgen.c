@@ -306,7 +306,7 @@ str_t tg_float_literal(tg_t* g, float f) {
     if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'n') && !strchr(buf, 'i')) {
         strcat(buf, ".0");
     }
-    // "1e+10" -> "1.0e+10" (GLSL needs a digit sequence before 'e', '.' is optional)
+    // "1e+10" is valid as is: GLSL needs no '.' before the exponent
     return str_dup(g->a, str_from_cstr(buf));
 }
 
@@ -752,6 +752,25 @@ static void emit_switch(tg_t* g, const spv_inst_t* term, uint32_t merge) {
             tg_line(g, "break;");
         }
         close_block(g);
+    }
+    // cases that branch to the merge need a label, else they run the default
+    if (def != merge) {
+        bool any = false;
+        for (int k = 2; k + 1 < term->num_ops; k += 2) {
+            if (term->ops[k + 1] == merge) {
+                if (sgn) {
+                    tg_line(g, "case %d:", (int32_t)term->ops[k]);
+                } else {
+                    tg_line(g, "case %uu:", term->ops[k]);
+                }
+                any = true;
+            }
+        }
+        if (any) {
+            open_block(g);
+            tg_line(g, "break;");
+            close_block(g);
+        }
     }
     g->num_scopes--;
     close_block(g);

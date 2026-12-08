@@ -2,18 +2,20 @@
 
 LLM maintained.
 
-Module group `out/`. Reference: `sokol-tools/src/shdc/generators/*.cc`.
+Module group `out/`: one `.c` file per output writer, declared in
+`out/out.h` (the shared `out_desc_t`). `out/out.c` holds the parts the
+writers share (module name prefix). Reference: `sokol-tools/src/shdc/generators/*.cc`.
 Golden reference: sokol-shdc output for the same input (see `10-testing.md`).
 
 ## Formats (`-f`)
 
 | Format | Module | Status |
 |--------|--------|--------|
-| `sokol` | `out/out.c` (`out_sokol()`) | done (milestone 4) |
-| `sokol_impl`, `sokol_decl` | `out/out.c` | done; `sokol_decl` is an alias of `sokol`, as in sokol-shdc |
-| `bare` | `out/out.c` (`out_bare()`) | done for GLSL |
-| `bare_yaml` | `out/yaml` | second |
-| `sokol_zig`, `sokol_odin`, `sokol_nim`, `sokol_rust`, `sokol_d`, `sokol_c3`, `sokol_c2`, `sokol_jai` | `out/bind_<lang>` | later, one module per language |
+| `sokol` | `out/sokol.c` (`out_sokol()`) | done (milestone 4) |
+| `sokol_impl`, `sokol_decl` | `out/sokol.c` | done; `sokol_decl` is an alias of `sokol`, as in sokol-shdc |
+| `bare` | `out/bare.c` (`out_bare()`) | done for GLSL |
+| `bare_yaml` | `out/yaml.c` | later |
+| `sokol_zig`, `sokol_odin`, `sokol_nim`, `sokol_rust`, `sokol_d`, `sokol_c3`, `sokol_c2`, `sokol_jai` | `out/bind_<lang>.c` | later, one file per language |
 
 ## sokol C header (`-f sokol`)
 
@@ -27,7 +29,7 @@ Same structure as sokol-shdc:
    user code can depend on it).
 4. Per program: `#define ATTR_<prog>_<name> (N)`.
    Per resource: `#define UB_<name> (N)`, `VIEW_<name>`, `SMP_<name>`.
-   With `@module m`, all names get the prefix `m_`.
+   With `@module m` (or `--module m`, which wins), all names get the prefix `m_`.
 5. `@const` values: `#define <NAME> (<value>)`, bools as `(true)` / `(false)`
    (same as sokol-shdc).
 6. Uniform block structs: `#pragma pack(push,1)`,

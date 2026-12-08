@@ -1,0 +1,155 @@
+// LLM maintained
+// Shared text backend tests (names, literals, control flow walker),
+// see .claude/spec/07-backends.md (Shared rules). The walker runs through
+// the GLSL backend, the only backend with all hooks.
+#include "test.h"
+#include "pipe.h"
+#include "back/textgen.h"
+#include "back/glsl.h"
+#include <string.h>
+
+static pipe_t p;
+
+static bool reserved(str_t s) {
+    return str_eq(s, STR("input"));
+}
+
+static void init(tg_t* g, spv_module_t* m, strbuf_t* sb, diag_t* d) {
+    static const tg_hooks_t hooks = { .reserved = reserved };
+    spv_init(m, t_arena());
+    sb_init(sb, t_arena());
+    diag_init(d, t_arena());
+    tg_init(g, t_arena(), d, (src_loc_t){ 0, 0, 0 }, m, sb, &hooks, 0);
+}
+
+TEST(textgen_unique) {
+    tg_t g;
+    spv_module_t m;
+    strbuf_t sb;
+    diag_t d;
+    init(&g, &m, &sb, &d);
+    T_EQ_CSTR(tg_unique(&g, STR("a__b"), 1), "a_b");
+    T_EQ_CSTR(tg_unique(&g, STR("gl_x"), 2), "gl_x_");
+    T_EQ_CSTR(tg_unique(&g, STR("_12"), 3), "_12_");
+    T_EQ_CSTR(tg_unique(&g, STR("input"), 4), "input_");
+    T_EQ_CSTR(tg_unique(&g, STR("x"), 5), "x");
+    T_EQ_CSTR(tg_unique(&g, STR("x"), 6), "x_6");
+    T_EQ_CSTR(tg_unique(&g, STR("y_"), 7), "y_");
+    T_EQ_CSTR(tg_unique(&g, STR("y_"), 8), "y_8");
+    T_EQ_CSTR(tg_unique(&g, STR("y__"), 9), "y_9");
+}
+
+TEST(textgen_float_literal) {
+    tg_t g;
+    spv_module_t m;
+    strbuf_t sb;
+    diag_t d;
+    init(&g, &m, &sb, &d);
+    T_EQ_CSTR(tg_float_literal(&g, 1.0f), "1.0");
+    T_EQ_CSTR(tg_float_literal(&g, -2.0f), "-2.0");
+    T_EQ_CSTR(tg_float_literal(&g, 0.5f), "0.5");
+    T_EQ_CSTR(tg_float_literal(&g, 0.1f), "0.1");
+    T_EQ_CSTR(tg_float_literal(&g, 0.47942555f), "0.47942555");
+    T_EQ_CSTR(tg_float_literal(&g, 1e10f), "1e+10");
+    T_EQ_CSTR(tg_float_literal(&g, 1.0f / 0.0f), "(1.0 / 0.0)");
+}
+
+static str_t gen_fs(const char* fs_body) {
+    char src[2048];
+    snprintf(src, sizeof(src),
+        "@vs vs\nflat out int mode;\nvoid main() { gl_Position = vec4(0.0); mode = gl_VertexIndex; }\n@end\n"
+        "@fs fs\nflat in int mode;\nout vec4 c;\nvoid main() {\n%s}\n@end\n@program p vs fs\n", fs_body);
+    char* s = (char*)arena_alloc(t_arena(), strlen(src) + 1);
+    memcpy(s, src, strlen(src) + 1);
+    return pipe_run(&p, s, SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND);
+}
+
+static bool has(str_t s, const char* text) {
+    size_t n = strlen(text);
+    for (int i = 0; i + (int)n <= s.len; i++) {
+        if (memcmp(s.ptr + i, text, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#define T_HAS(s, text) do { \
+    test_state.num_checks++; \
+    if (!has(s, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, STR_ARG(s)); return; } \
+} while (0)
+
+#define T_HAS_NOT(s, text) do { \
+    test_state.num_checks++; \
+    if (has(s, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, STR_ARG(s)); return; } \
+} while (0)
+
+static spv_inst_t* find_op(spv_module_t* m, uint16_t op) {
+    for (const spv_func_t* f = m->first_func; f; f = f->next) {
+        for (const spv_block_t* b = f->first; b; b = b->next) {
+            for (spv_inst_t* i = b->insts.first; i; i = i->next) {
+                if (i->op == op) {
+                    return i;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+TEST(textgen_switch_case_to_merge) {
+    // lowering gives each case its own block; an optimizer may send an empty
+    // case straight to the merge, the label must stay
+    T_EQ_CSTR(gen_fs(
+        "    float acc = 1.0;\n"
+        "    switch (mode) { case 1: acc = 3.0; break; default: acc = 2.0; break; }\n"
+        "    c = vec4(acc);\n"), "");
+    int fs = input_find_snippet(&p.input, STR("fs"));
+    spv_module_t* m = &p.mods[fs];
+    spv_inst_t* sw = find_op(m, SPV_OP_SWITCH);
+    spv_inst_t* sm = find_op(m, SPV_OP_SELECTION_MERGE);
+    T_ASSERT(sw && sm && (sw->num_ops == 4));
+    sw->ops[3] = sm->ops[0];
+    str_t out = { 0 };
+    T_ASSERT(glsl_gen(&out, t_arena(), &p.diag, p.input.snippets.items[fs].loc, m, &p.stages[fs], SLANG_GLSL410, 0));
+    T_HAS(out, "        case 1:\n        {\n            break;\n        }\n");
+    T_HAS(out, "default:");
+}
+
+TEST(textgen_loops) {
+    T_EQ_CSTR(gen_fs(
+        "    float acc = 0.0;\n"
+        "    int i = 0;\n"
+        "    while (i < mode) { acc += 1.0; i++; }\n"
+        "    do { acc *= 0.5; i--; } while (i > 0);\n"
+        "    for (int k = 0; k < 4; k++) { if (k == mode) { break; } if (k == 1) { continue; } acc += 2.0; }\n"
+        "    c = vec4(acc);\n"), "");
+    str_t s = pipe_source(&p, SLANG_GLSL410, "fs");
+    T_HAS(s, "for (;;)");
+    T_HAS(s, "if (!(i < mode))\n        {\n            break;\n        }\n");
+    T_HAS(s, "break;");
+    // the continue block is copied before 'continue;'
+    T_HAS(s, "k = k + 1;\n            continue;\n");
+}
+
+TEST(textgen_forwarding) {
+    // single-use pure values go inline, loads don't move over stores
+    T_EQ_CSTR(gen_fs(
+        "    float a = float(mode);\n"
+        "    float b = a * 2.0 + 1.0;\n"
+        "    float t = a;\n"
+        "    a = 5.0;\n"
+        "    c = vec4(b, t, a, 0.0);\n"), "");
+    str_t s = pipe_source(&p, SLANG_GLSL410, "fs");
+    T_HAS(s, "b = a * 2.0 + 1.0;");
+    T_HAS(s, "a = 5.0;");
+    T_HAS_NOT(s, "return;");
+}
+
+void suite_back_textgen(void) {
+    RUN(textgen_unique);
+    RUN(textgen_float_literal);
+    RUN(textgen_switch_case_to_merge);
+    RUN(textgen_loops);
+    RUN(textgen_forwarding);
+}

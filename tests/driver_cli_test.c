@@ -26,6 +26,16 @@ TEST(cli_shdc_style) {
     T_ASSERT(str_starts_with(o.cmdline, STR("skcc -i a.glsl")));
 }
 
+TEST(cli_shdc_short_options) {
+    const char* argv[] = { "skcc", "-i", "a.glsl", "-o", "a.h", "-l", "glsl410", "-m", "mod", "-r", "-t", "tmp", "--ifdef", "-n" };
+    options_t o;
+    strbuf_t err;
+    T_ASSERT(parse(SKCC_COUNTOF(argv), argv, &o, &err));
+    T_EQ_CSTR(o.module, "mod");
+    T_ASSERT(o.reflection);
+    T_ASSERT(!o.ifdef);
+}
+
 TEST(cli_inline_values) {
     const char* argv[] = { "skcc", "--input=x.glsl", "-oout.h", "--slang", "wgsl" };
     options_t o;
@@ -78,6 +88,7 @@ TEST(cli_help_text) {
 
 void suite_driver_cli(void) {
     RUN(cli_shdc_style);
+    RUN(cli_shdc_short_options);
     RUN(cli_inline_values);
     RUN(cli_stop_after_defaults);
     RUN(cli_errors);

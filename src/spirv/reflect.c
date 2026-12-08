@@ -860,14 +860,14 @@ static bool pair_equal(const refl_pair_t* a, const refl_pair_t* b) {
     return (a->stage == b->stage) && str_eq(a->name, b->name) && str_eq(a->tex_name, b->tex_name) && str_eq(a->smp_name, b->smp_name);
 }
 
-#define MERGE(field, eq, what)                                                                          \
+#define MERGE(field, eq, msg)                                                                          \
     for (int i = 0; i < src->field.len; i++) {                                                          \
         bool found = false;                                                                             \
         for (int k = 0; k < dst->field.len; k++) {                                                      \
             if (str_eq(dst->field.items[k].name, src->field.items[i].name)) {                           \
                 found = true;                                                                           \
                 if (!eq(&dst->field.items[k], &src->field.items[i])) {                                  \
-                    error(c, "conflicting " what " definitions found for '%.*s'", STR_ARG(src->field.items[i].name)); \
+                    error(c, msg " '%.*s'", STR_ARG(src->field.items[i].name));                         \
                     return false;                                                                       \
                 }                                                                                       \
             }                                                                                           \
@@ -878,13 +878,14 @@ static bool pair_equal(const refl_pair_t* a, const refl_pair_t* b) {
     }
 
 static bool merge(rc_t* c, refl_bindings_t* dst, const refl_bindings_t* src, bool pairs) {
-    MERGE(ubs, ub_equal, "uniform block")
-    MERGE(sbufs, sbuf_equal, "storage buffer")
-    MERGE(simgs, simg_equal, "storage image")
-    MERGE(textures, tex_equal, "texture")
-    MERGE(samplers, smp_equal, "sampler")
+    // sokol-shdc texts (the pair text is singular)
+    MERGE(ubs, ub_equal, "conflicting uniform block definitions found for")
+    MERGE(sbufs, sbuf_equal, "conflicting storage buffer definitions found for")
+    MERGE(simgs, simg_equal, "conflicting storage image definitions found for")
+    MERGE(textures, tex_equal, "conflicting texture definitions found for")
+    MERGE(samplers, smp_equal, "conflicting sampler definitions found for")
     if (pairs) {
-        MERGE(pairs, pair_equal, "texture-sampler")
+        MERGE(pairs, pair_equal, "conflicting texture-sampler definition found for")
     }
     return true;
 }

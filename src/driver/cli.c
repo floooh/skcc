@@ -5,7 +5,7 @@
 typedef enum {
     OPT_HELP, OPT_VERSION, OPT_INPUT, OPT_OUTPUT, OPT_SLANG, OPT_FORMAT, OPT_BYTECODE,
     OPT_ERRFMT, OPT_GENVER, OPT_DUMP, OPT_IFDEF, OPT_DEFINES, OPT_MODULE, OPT_REFLECTION,
-    OPT_SAVE_SPIRV, OPT_NO_LOG_CMDLINE, OPT_DEP_FILE, OPT_TMPDIR, OPT_X_STOP_AFTER, OPT_X_NO_OPT,
+    OPT_SAVE_SPIRV, OPT_NO_LOG_CMDLINE, OPT_DEP_FILE, OPT_TMPDIR, OPT_NOIFDEF, OPT_X_STOP_AFTER, OPT_X_NO_OPT,
 } opt_id_t;
 
 typedef struct {
@@ -29,12 +29,13 @@ static const opt_desc_t opt_descs[] = {
     { OPT_DUMP, "d", "dump", false, "debug dump to stderr" },
     { OPT_IFDEF, 0, "ifdef", false, "wrap backend code in #if defined(SOKOL_<BACKEND>)" },
     { OPT_DEFINES, 0, "defines", true, "extra preprocessor defines, ':' separated" },
-    { OPT_MODULE, 0, "module", true, "same as @module (the tag wins)" },
-    { OPT_REFLECTION, 0, "reflection", false, "write reflection functions" },
+    { OPT_MODULE, "m", "module", true, "override the @module name" },
+    { OPT_REFLECTION, "r", "reflection", false, "write reflection functions" },
     { OPT_SAVE_SPIRV, 0, "save-intermediate-spirv", false, "write the intermediate SPIR-V files" },
     { OPT_NO_LOG_CMDLINE, 0, "no-log-cmdline", false, "no command line in the output comment" },
     { OPT_DEP_FILE, 0, "dependency-file", true, "write a make-style dependency file" },
-    { OPT_TMPDIR, 0, "tmpdir", true, "accepted and ignored" },
+    { OPT_TMPDIR, "t", "tmpdir", true, "accepted and ignored" },
+    { OPT_NOIFDEF, "n", "noifdef", false, "obsolete, same as no --ifdef" },
     { OPT_X_STOP_AFTER, 0, "x-stop-after", true, "debug: stop after input|lex|pp|parse|sema|lower|opt|reflect and dump the result" },
     { OPT_X_NO_OPT, 0, "x-no-opt", false, "debug: skip the optimizer" },
 };
@@ -133,6 +134,7 @@ static bool apply_opt(arena_t* a, const opt_desc_t* od, str_t val, options_t* o,
         case OPT_NO_LOG_CMDLINE: o->no_log_cmdline = true; break;
         case OPT_DEP_FILE: o->dep_file = val; break;
         case OPT_TMPDIR: break;
+        case OPT_NOIFDEF: o->ifdef = false; break;
         case OPT_X_STOP_AFTER: {
             int s = find_in(stop_names, STOP_NUM, val);
             if (s <= 0) {

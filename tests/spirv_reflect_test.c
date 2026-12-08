@@ -214,6 +214,17 @@ TEST(reflect_errors) {
             "outputs of vs 'vs' don't match inputs of fs 'fs' for attr #0 (vs=a,fs=b)",
         },
         {
+            // two pairs with the same name "a_b_c"
+            "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+            "@fs fs\n"
+            "layout(binding=0) uniform texture2D a_b;\nlayout(binding=1) uniform texture2D a;\n"
+            "layout(binding=0) uniform sampler c;\nlayout(binding=1) uniform sampler b_c;\n"
+            "out vec4 o;\n"
+            "void main() { o = texture(sampler2D(a_b, c), vec2(0.0)) + texture(sampler2D(a, b_c), vec2(0.0)); }\n"
+            "@end\n@program p vs fs\n",
+            "conflicting texture-sampler definition found for 'a_b_c'",
+        },
+        {
             "@cs cs\nlayout(local_size_x=7) in;\nvoid main() { }\n@end\n@program p cs\n",
             "compute shader (local_size_x * local_size_y * local_size_z) must be a multiple of 32",
         },

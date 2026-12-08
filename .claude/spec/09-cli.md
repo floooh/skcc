@@ -23,12 +23,13 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `-d`, `--dump` | debug dump of input, reflection and SPIR-V to stderr |
 | `--ifdef` | wrap each backend in `#if defined(SOKOL_<BACKEND>)` |
 | `--defines <a:b:c>` | extra preprocessor defines |
-| `--module <name>` | same as `@module`; the tag wins |
-| `--reflection` | write reflection functions |
+| `-m`, `--module <name>` | overrides the `@module` name (as sokol-shdc) |
+| `-r`, `--reflection` | write reflection functions |
 | `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files |
 | `--no-log-cmdline` | no command line in the output comment |
 | `--dependency-file <path>` | write a make-style dependency file |
-| `--tmpdir <dir>` | accepted and ignored |
+| `-t`, `--tmpdir <dir>` | accepted and ignored |
+| `-n`, `--noifdef` | obsolete, turns `--ifdef` off (as sokol-shdc) |
 
 skcc-only options (prefix `--x-`, never used by build tools):
 
