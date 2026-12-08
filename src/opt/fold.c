@@ -72,9 +72,12 @@ static bool get_const(const fold_t* c, uint32_t id, cval_t* out) {
     int n = 0;
     out->kind = scalar_kind(c->m, d->type, &n);
     out->n = n;
-    if ((out->kind == K_NONE) || (n > MAX_COMPS)) {
+    if ((out->kind == K_NONE) || (n < 1) || (n > MAX_COMPS)) {
         return false;
     }
+    // scalar constants have a scalar type
+    bool scalar_op = (d->op == SPV_OP_CONSTANT_TRUE) || (d->op == SPV_OP_CONSTANT_FALSE) || (d->op == SPV_OP_CONSTANT);
+    SKCC_ASSERT(!scalar_op || (n == 1));
     switch (d->op) {
         case SPV_OP_CONSTANT_TRUE:
             out->v[0] = 1;
@@ -106,6 +109,7 @@ static uint32_t make_const(fold_t* c, uint32_t type, const cval_t* v) {
     spv_module_t* m = c->m;
     const spv_inst_t* t = spv_def(m, type);
     uint32_t st = (t->op == SPV_OP_TYPE_VECTOR) ? t->ops[0] : type;
+    SKCC_ASSERT((v->n >= 1) && (v->n <= MAX_COMPS));
     uint32_t comps[MAX_COMPS];
     for (int i = 0; i < v->n; i++) {
         if (v->kind == K_BOOL) {
@@ -447,7 +451,7 @@ static uint32_t fold_inst(fold_t* c, const spv_inst_t* i) {
                 return a.v[0] ? i->ops[1] : i->ops[2];
             }
             cval_t x, y;
-            if (!get_const(c, i->ops[1], &x) || !get_const(c, i->ops[2], &y)) {
+            if (!get_const(c, i->ops[1], &x) || !get_const(c, i->ops[2], &y) || (x.n != a.n)) {
                 return 0;
             }
             r = x;

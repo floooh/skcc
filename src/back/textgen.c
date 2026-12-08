@@ -987,6 +987,7 @@ static void close_block(tg_t* g) {
 
 // innermost loop scope index, or -1
 static int loop_scope(const tg_t* g) {
+    SKCC_ASSERT(g->num_scopes >= 0);
     for (int i = g->num_scopes - 1; i >= 0; i--) {
         if (g->scopes[i].is_loop) {
             return i;

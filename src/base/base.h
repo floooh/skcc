@@ -19,7 +19,15 @@
 #define SKCC_MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define SKCC_MAX(a, b) (((a) > (b)) ? (a) : (b))
 
+// noreturn for GCC and clang (the static analyzer uses it); not for MSVC,
+// which then warns about unreachable code after SKCC_UNREACHABLE()
+#if defined(__GNUC__) || defined(__clang__)
+#define SKCC_NORETURN __attribute__((noreturn))
+#else
+#define SKCC_NORETURN
+#endif
+
 // print an internal error and abort
-void skcc_assert_failed(const char* cond, const char* file, int line);
+SKCC_NORETURN void skcc_assert_failed(const char* cond, const char* file, int line);
 // print a fatal message (e.g. out of memory) and exit
-void skcc_fatal(const char* msg);
+SKCC_NORETURN void skcc_fatal(const char* msg);

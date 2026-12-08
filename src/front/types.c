@@ -655,7 +655,9 @@ type_kind_t types_flat_kind(const type_t* t, int index) {
         return types_base(t);
     }
     if (t->kind == TYPE_ARRAY) {
-        return types_flat_kind(t->elem, index % types_flat_size(t->elem));
+        int elem_size = types_flat_size(t->elem);
+        SKCC_ASSERT(elem_size > 0);     // sema rejects empty structs
+        return types_flat_kind(t->elem, index % elem_size);
     }
     SKCC_ASSERT(t->kind == TYPE_STRUCT);
     for (int i = 0; i < t->num_members; i++) {

@@ -781,7 +781,7 @@ static bool lval(lw_t* l, ast_node_t* n, lval_t* out) {
                 out->last_member = n->member;
                 return true;
             }
-            uint8_t swz[4];
+            uint8_t swz[4] = { 0 };
             for (int i = 0; i < n->swizzle_len; i++) {
                 swz[i] = (base.swz_len > 0) ? base.swz[n->swizzle[i]] : n->swizzle[i];
             }
@@ -1354,7 +1354,8 @@ static uint32_t texture_call(lw_t* l, ast_node_t* n, builtin_fn_t fn) {
     ast_node_t** args = n->list.items;
     int na = n->list.len;
     const type_t* st = args[0]->ty;
-    uint32_t v[MAX_ARGS];
+    SKCC_ASSERT(na <= MAX_ARGS);
+    uint32_t v[MAX_ARGS] = { 0 };
     for (int i = 1; i < na; i++) {
         v[i] = expr(l, args[i]);
     }
@@ -1538,7 +1539,8 @@ static uint32_t image_call(lw_t* l, ast_node_t* n, builtin_fn_t fn) {
         uint32_t tp = emit(l, SPV_OP_IMAGE_TEXEL_POINTER, pt, OPS(ptr, coord, sample));
         return atomic_ops(l, n, fn, tp, it->ms ? 3 : 2);
     }
-    uint32_t v[MAX_ARGS];
+    SKCC_ASSERT(na <= MAX_ARGS);
+    uint32_t v[MAX_ARGS] = { 0 };
     for (int i = 1; i < na; i++) {
         v[i] = expr(l, args[i]);
     }
@@ -1817,6 +1819,7 @@ static uint32_t method(lw_t* l, ast_node_t* n) {
                 break;
             }
         }
+        SKCC_ASSERT(root);
         const type_t* bt = root->block ? root->block->type : root->type;
         while (bt->kind == TYPE_ARRAY) {
             bt = bt->elem;

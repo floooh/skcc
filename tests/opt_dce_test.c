@@ -95,6 +95,7 @@ TEST(dce_unreachable_blocks) {
             }
         }
     }
+    SKCC_ASSERT(m->first_func);
     int blocks_before = 0, blocks_after = 0;
     for (const spv_block_t* b = m->first_func->first; b; b = b->next) {
         blocks_before++;

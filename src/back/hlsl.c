@@ -961,7 +961,7 @@ static bool io_struct(hl_t* c, bool in) {
 
 static str_t texture_type(hl_t* c, const refl_texture_t* t) {
     const char* comp = (t->sample_type == SAMPLE_TYPE_SINT) ? "int4" : (t->sample_type == SAMPLE_TYPE_UINT) ? "uint4" : "float4";
-    const char* type = "Texture2D";
+    const char* type;
     switch (t->type) {
         case REFL_IMAGE_CUBE: type = "TextureCube"; break;
         case REFL_IMAGE_3D: type = "Texture3D"; break;

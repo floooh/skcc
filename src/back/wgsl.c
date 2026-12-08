@@ -1067,7 +1067,7 @@ static str_t texture_type(wg_t* c, const refl_texture_t* t) {
             default: return t->multisampled ? STR("texture_depth_multisampled_2d") : STR("texture_depth_2d");
         }
     }
-    const char* type = "texture_2d";
+    const char* type;
     switch (t->type) {
         case REFL_IMAGE_CUBE: type = "texture_cube"; break;
         case REFL_IMAGE_3D: type = "texture_3d"; break;

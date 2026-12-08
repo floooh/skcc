@@ -71,6 +71,7 @@ static int find_macro(const pp_t* pp, str_t name) {
 }
 
 static bool is_active(const pp_t* pp) {
+    SKCC_ASSERT(pp->num_conds >= 0);
     return (pp->num_conds == 0) || pp->conds[pp->num_conds - 1].active;
 }
 
@@ -247,6 +248,7 @@ static bool substitute(pp_t* pp, int mi, const token_t* call, const token_arr_t*
         }
         bool before_paste = ((i + 1) < m->body_len) && (m->body[i + 1].kind == TOK_HASHHASH);
         int k = param_index(m, bt);
+        SKCC_ASSERT(k < args->len);     // the caller checks the argument count
         const token_t* piece = bt;
         int piece_len = 1;
         if (k >= 0) {

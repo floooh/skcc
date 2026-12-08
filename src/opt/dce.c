@@ -135,6 +135,7 @@ static void dead_blocks(dce_t* c, spv_func_t* f) {
     uint8_t* state = ARENA_NEW_N(c->a, uint8_t, bound);   // 1 reachable, 2 merge, 3 continue (of a reachable header)
     uint32_t* cont_header = ARENA_NEW_N(c->a, uint32_t, bound);
     memset(state, 0, bound);
+    SKCC_ASSERT(f->first);
     int sp = 0;
     stack[sp++] = f->first;
     state[f->first->label] = 1;

@@ -14,7 +14,14 @@
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4115)  // named type definition in parentheses (SDK header)
+#endif
 #include <d3dcompiler.h>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 #endif
 
 #if defined(__APPLE__) || defined(_WIN32)

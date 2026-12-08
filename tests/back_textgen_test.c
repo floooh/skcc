@@ -54,7 +54,8 @@ TEST(textgen_float_literal) {
     T_EQ_CSTR(tg_float_literal(&g, 10.0f), "10.0");
     T_EQ_CSTR(tg_float_literal(&g, 1e10f), "1e+10");
     T_EQ_CSTR(tg_float_literal(&g, 0.00001f), "1e-05");
-    T_EQ_CSTR(tg_float_literal(&g, 1.0f / 0.0f), "(1.0 / 0.0)");
+    volatile float zero = 0.0f;    // MSVC rejects a constant division by zero
+    T_EQ_CSTR(tg_float_literal(&g, 1.0f / zero), "(1.0 / 0.0)");
 }
 
 static str_t gen_fs(const char* fs_body) {

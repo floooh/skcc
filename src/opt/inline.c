@@ -402,6 +402,7 @@ static void inline_call(il_t* c, spv_block_t* blk, spv_inst_t* call) {
     copy_debug(c, local);
 
     // callee variables go to the first block of the caller
+    SKCC_ASSERT(callee->first);
     for (const spv_inst_t* i = callee->first->insts.first; i && (i->op == SPV_OP_VARIABLE); i = i->next) {
         add_var(c, i->type, c->map[i->id]);
         if (i->num_ops > 1) {
@@ -575,7 +576,6 @@ static void inline_call(il_t* c, spv_block_t* blk, spv_inst_t* call) {
         spv_block_t* cb = new_block(m, l_cont);
         append(m, cb, SPV_OP_BRANCH, 0, 0, &l_header, 1);
         insert_block_after(c->caller, cur, cb);
-        cur = cb;
         if (!is_void) {
             spv_list_prepend(&after->insts, spv_new_inst(m, SPV_OP_LOAD, call->type, call->id, &ret_var, 1));
         }

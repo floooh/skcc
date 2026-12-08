@@ -140,6 +140,15 @@ examples; an extra example references every declaration of every
 generated module, so the reflection functions are compiled too. The
 examples run without sokol_gfx validation errors on Metal.
 
+## Static analysis
+
+`tests/analyze.sh` runs the clang static analyzer (`clang --analyze`, the
+Homebrew llvm clang when it exists) over every `.c` file in `src/` and
+`tests/`. It prints the warnings and exits with 1 when there are any. The
+result must be 0 warnings. `skcc_assert_failed()` and `skcc_fatal()` are
+noreturn for GCC and clang, so the analyzer does not follow paths past a
+failed assert. A false positive gets an `SKCC_ASSERT()` for the invariant.
+
 ## CI
 
 `.github/workflows/build.yml` (GitHub Actions, on push and pull request):

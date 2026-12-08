@@ -452,6 +452,7 @@ static const type_t* apply_array(ctx_t* c, const type_t* t, ast_array_t* arr) {
         return 0;
     }
     int n = arr->dims.len;
+    SKCC_ASSERT(n >= 0);
     int sizes[16];
     if (n > SKCC_COUNTOF(sizes)) {
         error(c, arr->dims.items[0] ? arr->dims.items[0]->loc : c->s->root->loc, "too many array dimensions");
@@ -1341,6 +1342,7 @@ static const_val_t* fold_builtin(ctx_t* c, builtin_fn_t fn, const type_t* ret, a
                 cv->v[i] = from_double(k, types_val_as_double(ak, x->v[i]) / sqrt(s));
             }
         } else {
+            SKCC_ASSERT(y);
             double a[3], b[3];
             for (int i = 0; i < 3; i++) {
                 a[i] = types_val_as_double(ak, x->v[i]);
@@ -1437,6 +1439,7 @@ static const type_t* check_builtin_args(ctx_t* c, ast_node_t* n, const builtin_s
     builtin_fn_t fn = sig->fn;
     ast_node_t* a0 = (n->list.len > 0) ? n->list.items[0] : 0;
     if ((fn >= BI_ATOMICADD) && (fn <= BI_ATOMICCOMPSWAP)) {
+        SKCC_ASSERT(a0);
         sym_t* s = root_sym(a0);
         if (!s || ((s->storage != STORAGE_BUFFER) && (s->storage != STORAGE_SHARED))) {
             error(c, a0->loc, "first argument of '%s' must be a buffer or shared variable", builtins_fn_name(fn));
@@ -1444,6 +1447,7 @@ static const type_t* check_builtin_args(ctx_t* c, ast_node_t* n, const builtin_s
         }
     }
     if ((fn >= BI_INTERPOLATEATCENTROID) && (fn <= BI_INTERPOLATEATOFFSET)) {
+        SKCC_ASSERT(a0);
         sym_t* s = root_sym(a0);
         if (!s || (s->storage != STORAGE_IN) || s->builtin) {
             error(c, a0->loc, "first argument of '%s' must be a fragment shader input", builtins_fn_name(fn));

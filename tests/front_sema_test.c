@@ -62,6 +62,7 @@ static str_t expr_in(stage_t stage, const char* decls, const char* expr) {
             body = n->b;
         }
     }
+    SKCC_ASSERT(body);
     const ast_node_t* e = arr_last(&body->list)->a;
     strbuf_t sb;
     sb_init(&sb, t_arena());

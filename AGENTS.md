@@ -30,6 +30,11 @@ the module you work on. `11-milestones.md` has the order of work and status.
 ./fibs run skcc -- -i <file.glsl> -l glsl410 --x-stop-after pp
 ```
 
+Static analysis: run `bash tests/analyze.sh` (clang static analyzer over
+`src/` and `tests/`) after each milestone and before a code review. It must
+report 0 warnings. Fix a real finding. For a false positive, add the
+`SKCC_ASSERT()` for the invariant that the analyzer cannot see.
+
 ## References
 
 - sokol-shdc source: `~/projects/sokol-tools/src/shdc/` (behaviour reference).
