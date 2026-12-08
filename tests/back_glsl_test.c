@@ -1,0 +1,239 @@
+// LLM maintained
+// GLSL backend and textgen tests, see .claude/spec/07-backends.md.
+#include "test.h"
+#include "pipe.h"
+#include <string.h>
+
+static pipe_t p;
+
+#define PROG_TAIL "@program p vs fs\n"
+#define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+#define TRIVIAL_FS "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
+
+// runs the pipeline for one slang, returns the first error
+static str_t gen(const char* src, slang_t slang) {
+    return pipe_run(&p, src, SLANG_BIT(slang), PIPE_BACKEND);
+}
+
+static bool has(str_t s, const char* text) {
+    size_t n = strlen(text);
+    for (int i = 0; i + (int)n <= s.len; i++) {
+        if (memcmp(s.ptr + i, text, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// fails when the generated source of a snippet lacks a text
+#define T_HAS(slang, snippet, text) do { \
+    str_t s_ = pipe_source(&p, slang, snippet); \
+    test_state.num_checks++; \
+    if (!has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, STR_ARG(s_)); return; } \
+} while (0)
+
+#define T_HAS_NOT(slang, snippet, text) do { \
+    str_t s_ = pipe_source(&p, slang, snippet); \
+    test_state.num_checks++; \
+    if (has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, STR_ARG(s_)); return; } \
+} while (0)
+
+static const char* texcube_src =
+    "@vs vs\n"
+    "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
+    "in vec4 pos;\nin vec4 color0;\nin vec2 texcoord0;\nout vec4 color;\nout vec2 uv;\n"
+    "void main() { gl_Position = mvp * pos; color = color0; uv = texcoord0 * 5.0; }\n"
+    "@end\n"
+    "@fs fs\n"
+    "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
+    "in vec4 color;\nin vec2 uv;\nout vec4 frag_color;\n"
+    "void main() { frag_color = texture(sampler2D(tex, smp), uv) * color; }\n"
+    "@end\n"
+    PROG_TAIL;
+
+TEST(glsl_texcube_410) {
+    T_EQ_CSTR(gen(texcube_src, SLANG_GLSL410), "");
+    T_EQ_CSTR(pipe_source(&p, SLANG_GLSL410, "vs"),
+        "#version 410\n"
+        "\n"
+        "uniform vec4 vs_params[4];\n"
+        "\n"
+        "layout(location = 0) in vec4 pos;\n"
+        "layout(location = 1) in vec4 color0;\n"
+        "layout(location = 2) in vec2 texcoord0;\n"
+        "layout(location = 0) out vec4 color;\n"
+        "layout(location = 1) out vec2 uv;\n"
+        "\n"
+        "void main()\n"
+        "{\n"
+        "    gl_Position = mat4(vs_params[0], vs_params[1], vs_params[2], vs_params[3]) * pos;\n"
+        "    color = color0;\n"
+        "    uv = texcoord0 * 5.0;\n"
+        "}\n"
+        "\n");
+    T_EQ_CSTR(pipe_source(&p, SLANG_GLSL410, "fs"),
+        "#version 410\n"
+        "\n"
+        "uniform sampler2D tex_smp;\n"
+        "\n"
+        "layout(location = 0) in vec4 color;\n"
+        "layout(location = 1) in vec2 uv;\n"
+        "layout(location = 0) out vec4 frag_color;\n"
+        "\n"
+        "void main()\n"
+        "{\n"
+        "    frag_color = texture(tex_smp, uv) * color;\n"
+        "}\n"
+        "\n");
+}
+
+TEST(glsl_texcube_300es) {
+    T_EQ_CSTR(gen(texcube_src, SLANG_GLSL300ES), "");
+    T_HAS(SLANG_GLSL300ES, "vs", "#version 300 es\n\nuniform vec4 vs_params[4];\n");
+    // ES varyings have no location, vertex inputs keep it
+    T_HAS(SLANG_GLSL300ES, "vs", "layout(location = 0) in vec4 pos;\n");
+    T_HAS(SLANG_GLSL300ES, "vs", "\nout vec4 color;\n");
+    T_HAS_NOT(SLANG_GLSL300ES, "vs", "precision");
+    T_HAS(SLANG_GLSL300ES, "fs", "#version 300 es\nprecision mediump float;\nprecision highp int;\n");
+    T_HAS(SLANG_GLSL300ES, "fs", "uniform highp sampler2D tex_smp;\n");
+    T_HAS(SLANG_GLSL300ES, "fs", "\nin highp vec4 color;\n");
+    T_HAS(SLANG_GLSL300ES, "fs", "layout(location = 0) out highp vec4 frag_color;\n");
+}
+
+TEST(glsl_flattened_ub) {
+    T_EQ_CSTR(gen(
+        "@vs vs\n"
+        "layout(binding=0) uniform params { vec4 a[4]; float f; vec2 v; };\n"
+        "layout(location=0) in int idx;\n"
+        "void main() { gl_Position = a[idx] * f + v.xyxy + a[2]; }\n"
+        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "vs", "uniform vec4 params[5];\n");
+    // dynamic index in vec4 units, constant offsets in bytes
+    T_HAS(SLANG_GLSL410, "vs", "params[idx]");
+    T_HAS(SLANG_GLSL410, "vs", "params[4].x");
+    T_HAS(SLANG_GLSL410, "vs", "params[4].zw");
+    T_HAS(SLANG_GLSL410, "vs", "params[2]");
+}
+
+TEST(glsl_struct_ub) {
+    // a block of mixed types is not flattened
+    T_EQ_CSTR(gen(
+        "@vs vs\n"
+        "layout(binding=0) uniform params { vec4 a; int n; };\n"
+        "void main() { gl_Position = a * float(n); }\n"
+        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "vs", "struct params\n{\n    vec4 a;\n    int n;\n};\n");
+    T_HAS(SLANG_GLSL410, "vs", "uniform params ");
+}
+
+TEST(glsl_storage_430) {
+    T_EQ_CSTR(gen(
+        "@vs vs\n"
+        "struct item { vec4 pos; };\n"
+        "layout(binding=0) readonly buffer items { item data[]; };\n"
+        "void main() { gl_Position = data[gl_VertexIndex].pos; }\n"
+        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_GLSL430), "");
+    T_HAS(SLANG_GLSL430, "vs", "layout(binding = 0, std430) readonly buffer items\n");
+    T_HAS(SLANG_GLSL430, "vs", "gl_VertexID");
+    T_HAS_NOT(SLANG_GLSL430, "vs", "gl_VertexIndex");
+}
+
+TEST(glsl_version_errors) {
+    const char* sbuf_src =
+        "@vs vs\n"
+        "struct item { vec4 pos; };\n"
+        "layout(binding=0) readonly buffer items { item data[]; };\n"
+        "void main() { gl_Position = data[0].pos; }\n"
+        "@end\n" TRIVIAL_FS PROG_TAIL;
+    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL410), "storage buffers is not supported by glsl410");
+    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL300ES), "storage buffers is not supported by glsl300es");
+    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL310ES), "");
+    // each feature is reported once
+    T_EQ_CSTR(gen(
+        "@vs vs\n"
+        "layout(location=0) in uvec4 v;\n"
+        "void main() { gl_Position = vec4(bitCount(v.x) + bitCount(v.y)); }\n"
+        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_GLSL300ES), "bitCount is not supported by glsl300es");
+    T_EQ_INT(p.diag.num_errors, 1);
+}
+
+TEST(glsl_texture_param_error) {
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\n"
+        "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
+        "out vec4 c;\n"
+        "vec4 get(texture2D t, sampler s) { return texture(sampler2D(t, s), vec2(0.0)); }\n"
+        "void main() { c = get(tex, smp); }\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL410), "functions with texture or sampler parameters are not supported yet");
+}
+
+TEST(glsl_shadow) {
+    T_EQ_CSTR(gen(
+        "@vs vs\nout vec3 uvz;\nvoid main() { gl_Position = vec4(0.0); uvz = vec3(0.5); }\n@end\n"
+        "@fs fs\n"
+        "layout(binding=0) uniform texture2D shadow_map;\nlayout(binding=0) uniform samplerShadow smp;\n"
+        "in vec3 uvz;\nout vec4 c;\n"
+        "void main() { c = vec4(texture(sampler2DShadow(shadow_map, smp), uvz)); }\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "fs", "uniform sampler2DShadow shadow_map_smp;\n");
+    T_HAS(SLANG_GLSL410, "fs", "texture(shadow_map_smp, vec3(_19.xy, _19.z))");
+}
+
+TEST(glsl_control_flow) {
+    T_EQ_CSTR(gen(
+        "@vs vs\nflat out int mode;\nvoid main() { gl_Position = vec4(0.0); mode = gl_VertexIndex; }\n@end\n"
+        "@fs fs\n"
+        "layout(location=0) flat in int mode;\nout vec4 c;\n"
+        "void main() {\n"
+        "    float acc = 0.0;\n"
+        "    for (int i = 0; i < mode; i++) { if (i == 3) { continue; } acc += 1.0; }\n"
+        "    switch (mode) {\n"
+        "        case 0: acc += 1.0;\n"
+        "        case 1: acc += 2.0; break;\n"
+        "        default: acc -= 1.0;\n"
+        "    }\n"
+        "    if (acc < 0.0) { discard; }\n"
+        "    c = vec4(acc);\n"
+        "}\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "fs", "for (;;)\n");
+    T_HAS(SLANG_GLSL410, "fs", "continue;\n");
+    T_HAS(SLANG_GLSL410, "fs", "switch (mode)\n");
+    T_HAS(SLANG_GLSL410, "fs", "case 0:\n");
+    T_HAS(SLANG_GLSL410, "fs", "default:\n");
+    T_HAS(SLANG_GLSL410, "fs", "discard;\n");
+    // a void return at the end of main is omitted
+    T_HAS_NOT(SLANG_GLSL410, "fs", "return;");
+}
+
+TEST(glsl_names) {
+    // a name used twice gets a '_<id>' suffix, '__' runs are collapsed
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\n"
+        "out vec4 c;\n"
+        "void main() {\n"
+        "    float a__b = 1.0;\n"
+        "    { float x = a__b * 2.0; c = vec4(x); }\n"
+        "    { float x = a__b * 3.0; c += vec4(x); }\n"
+        "}\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "fs", "a_b");
+    T_HAS_NOT(SLANG_GLSL410, "fs", "a__b");
+    T_HAS(SLANG_GLSL410, "fs", "    float x;\n");
+    T_HAS(SLANG_GLSL410, "fs", "    float x_19;\n");
+}
+
+void suite_back_glsl(void) {
+    RUN(glsl_texcube_410);
+    RUN(glsl_texcube_300es);
+    RUN(glsl_flattened_ub);
+    RUN(glsl_struct_ub);
+    RUN(glsl_storage_430);
+    RUN(glsl_version_errors);
+    RUN(glsl_texture_param_error);
+    RUN(glsl_shadow);
+    RUN(glsl_control_flow);
+    RUN(glsl_names);
+}

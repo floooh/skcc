@@ -1,0 +1,149 @@
+// LLM maintained
+// textgen: shared parts of the text backends: names, use counts, expression
+// forwarding, temporaries and the structured control flow walker.
+// See .claude/spec/07-backends.md (Shared rules).
+#pragma once
+#include "spirv/spv.h"
+#include "base/diag.h"
+
+// operator precedence (C-like), higher binds tighter
+enum {
+    TG_PREC_LOWEST,
+    TG_PREC_ASSIGN,
+    TG_PREC_TERNARY,
+    TG_PREC_LOR,
+    TG_PREC_LXOR,
+    TG_PREC_LAND,
+    TG_PREC_BOR,
+    TG_PREC_BXOR,
+    TG_PREC_BAND,
+    TG_PREC_EQ,
+    TG_PREC_REL,
+    TG_PREC_SHIFT,
+    TG_PREC_ADD,
+    TG_PREC_MUL,
+    TG_PREC_UNARY,
+    TG_PREC_POSTFIX,
+    TG_PREC_PRIMARY,
+};
+
+typedef struct {
+    str_t s;
+    int prec;
+} tg_expr_t;
+
+// how an instruction with a result is written
+typedef enum {
+    TG_PURE,        // expression, written at its use when used once in its block
+    TG_LOAD,        // like TG_PURE, but no memory write may come before the use
+    TG_SIDE,        // side effects: always an own statement
+    TG_INLINE,      // pointers and opaque values: written at each use
+    TG_CUSTOM,      // the backend writes the statement (hooks.stmt), result is a temporary
+} tg_kind_t;
+
+typedef struct tg_t tg_t;
+
+typedef struct {
+    // expression of an instruction with a result (not a constant)
+    tg_expr_t (*expr)(tg_t* g, const spv_inst_t* inst);
+    // expression of a constant (also OpUndef and spec constants)
+    tg_expr_t (*constant)(tg_t* g, const spv_inst_t* inst);
+    // statement of an instruction without a result, or of a TG_CUSTOM instruction
+    void (*stmt)(tg_t* g, const spv_inst_t* inst);
+    // declaration "<type> <name>" (with array suffixes)
+    str_t (*decl)(tg_t* g, uint32_t type, str_t name);
+    // optional: kind of an instruction, -1 for the default
+    int (*kind)(tg_t* g, const spv_inst_t* inst);
+    // optional: statements before each return of the entry point
+    void (*before_return)(tg_t* g);
+    // optional: true when a name is reserved in the target language
+    bool (*reserved)(str_t name);
+} tg_hooks_t;
+
+typedef struct {
+    bool is_loop;
+    uint32_t merge;
+    uint32_t cont;
+    uint32_t header;
+} tg_scope_t;
+
+#define TG_MAX_SCOPES (64)
+
+struct tg_t {
+    arena_t* a;
+    diag_t* d;
+    src_loc_t loc;
+    bool ok;
+    const spv_module_t* m;
+    tg_hooks_t hooks;
+    void* user;
+    strbuf_t* out;
+    int indent;
+    uint32_t bound;
+    // per id
+    str_t* names;
+    uint16_t* flags;
+    int* uses;
+    uint32_t* def_block;
+    int* def_idx;
+    uint32_t* user_block;
+    int* user_idx;
+    ARR(str_t) used_names;
+    // current function
+    const spv_func_t* func;
+    bool is_entry;
+    const spv_block_t** blocks;     // by label id
+    int* block_pos;                 // by label id, order in the function
+    tg_scope_t scopes[TG_MAX_SCOPES];
+    int num_scopes;
+    bool no_break;                  // in a copied continue block inside a switch
+};
+
+void tg_init(tg_t* g, arena_t* a, diag_t* d, src_loc_t loc, const spv_module_t* m, strbuf_t* out, const tg_hooks_t* hooks, void* user);
+void tg_error(tg_t* g, const char* fmt, ...);
+
+// --- module lookups ---
+const spv_inst_t* tg_def(const tg_t* g, uint32_t id);
+str_t tg_opname(const tg_t* g, uint32_t id);                       // OpName or ""
+str_t tg_member_name(const tg_t* g, uint32_t sid, int idx);        // OpMemberName or "_m<idx>"
+bool tg_deco(const tg_t* g, uint32_t id, spv_decoration_t d, uint32_t* val);
+bool tg_member_deco(const tg_t* g, uint32_t sid, int idx, spv_decoration_t d, uint32_t* val);
+const spv_inst_t* tg_type(const tg_t* g, uint32_t id);             // type of a value id
+const spv_inst_t* tg_pointee(const tg_t* g, uint32_t ptr_type);   // pointee of a pointer type id
+const spv_inst_t* tg_scalar_type(const tg_t* g, uint32_t type);   // scalar of a vector/matrix type
+int tg_vec_size(const tg_t* g, uint32_t type);                     // 1 for scalars
+bool tg_is_opaque(const tg_t* g, uint32_t type);
+bool tg_is_signed(const tg_t* g, uint32_t type);                   // signed int scalar or vector
+bool tg_is_float(const tg_t* g, uint32_t type);
+bool tg_is_const_op(uint16_t op);
+bool tg_const_u32(const tg_t* g, uint32_t id, uint32_t* out);       // value of a 32-bit OpConstant
+str_t tg_string(const spv_inst_t* inst, int op_idx);               // string literal operand
+
+// --- names ---
+// a name that never changes (interface and resource names)
+void tg_fix_name(tg_t* g, uint32_t id, str_t name);
+// a unique name, based on the wish (reserved words get a '_' suffix)
+str_t tg_unique(tg_t* g, str_t wish, uint32_t id);
+// give all ids with an OpName a unique name (call after tg_fix_name)
+void tg_assign_names(tg_t* g);
+// name of an id, "_<id>" when it has none
+str_t tg_name(tg_t* g, uint32_t id);
+
+// --- expressions ---
+tg_expr_t tg_value(tg_t* g, uint32_t id);
+// expression text, in parentheses when its precedence is below min_prec
+str_t tg_operand(tg_t* g, uint32_t id, int min_prec);
+str_t tg_paren(tg_t* g, tg_expr_t e, int min_prec);
+tg_expr_t tg_mk(str_t s, int prec);
+tg_expr_t tg_fmt(tg_t* g, int prec, const char* fmt, ...);
+// shortest float literal that reads back the same, always with '.' or 'e'
+str_t tg_float_literal(tg_t* g, float f);
+// first statement of a TG_CUSTOM result: "<decl> = <init>;" ("<name> = <init>;"
+// when hoisted, no '=' part when init is empty), returns the name
+str_t tg_custom_decl(tg_t* g, const spv_inst_t* inst, str_t init);
+
+// --- output ---
+void tg_line(tg_t* g, const char* fmt, ...);
+// body of a function: '{', local variables, statements, '}'; the caller
+// writes the signature line before
+void tg_function_body(tg_t* g, const spv_func_t* f, bool entry);

@@ -43,6 +43,9 @@ TEST(cli_stop_after_defaults) {
     T_ASSERT(parse(SKCC_COUNTOF(argv), argv, &o, &err));
     T_EQ_INT(o.stop_after, STOP_PP);
     T_EQ_INT(o.slangs, SLANG_BIT(SLANG_GLSL410));
+    const char* argv2[] = { "skcc", "-i", "x.glsl", "--x-stop-after", "reflect" };
+    T_ASSERT(parse(SKCC_COUNTOF(argv2), argv2, &o, &err));
+    T_EQ_INT(o.stop_after, STOP_REFLECT);
 }
 
 TEST(cli_errors) {

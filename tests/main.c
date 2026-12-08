@@ -21,6 +21,9 @@ void suite_front_sema(void);
 void suite_front_parse(void);
 void suite_spirv_spv(void);
 void suite_spirv_lower(void);
+void suite_spirv_reflect(void);
+void suite_back_glsl(void);
+void suite_out_sokol(void);
 void suite_driver_cli(void);
 
 arena_t* t_arena(void) {
@@ -70,6 +73,9 @@ int main(int argc, char** argv) {
     suite_front_sema();
     suite_spirv_spv();
     suite_spirv_lower();
+    suite_spirv_reflect();
+    suite_back_glsl();
+    suite_out_sokol();
     suite_driver_cli();
     printf("%d tests, %d checks, %d failed\n", test_state.num_run, test_state.num_checks, test_state.num_failed);
     return (test_state.num_failed == 0) ? 0 : 1;

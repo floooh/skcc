@@ -10,16 +10,38 @@ semantics) must match, because sokol_gfx.h depends on it.
 
 ## Shared rules (`back/textgen`)
 
-- Structured control flow walker: rebuilds `if`/`else`, loops, `switch`,
-  `break`, `continue`, `return` from the merge instructions.
-- Expression forwarding: a pure result used once in the same block is
-  written inline at its use. A load is written inline only when no store,
-  call or barrier is between the load and the use. All other results get a
-  local `const`/`let` temporary named `_<id>`.
-- Names: `OpName` names. Names that collide with target keywords or
-  built-ins get a `_` suffix. Duplicate names get `_<id>` suffix.
-  Interface and resource names never change (reflection uses them),
-  except where a rule below says so.
+`back/textgen` holds the parts that all text backends share: lookups in
+the module, names, expression strings, and the function body walker. A
+backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
+`before_return`) and writes the declarations itself.
+
+- Structured control flow walker: rebuilds the statements from the merge
+  instructions.
+  - Loops become `for (;;) { ... }`. The continue block is copied before
+    each `continue;` and at the end of the body. A loop exit is
+    `if (c) { break; }`.
+  - `if`/`else` come from `OpSelectionMerge`. A conditional exit without a
+    merge becomes `if (c) { break; }` or `if (c) { continue; }`.
+  - `switch`: cases in block order, each case body in braces, fallthrough
+    as in the source; the last case gets `break;`.
+  - A void `return` at the end of a function is not written. The
+    `before_return` hook runs before each return of the entry point (for
+    the vertex shader options).
+  - Unsupported forms are errors: `OpPhi`, a jump out of a nested loop or
+    switch, a loop exit in a continue block inside a switch.
+- Expression forwarding: each result has a kind (pure, load, side effect,
+  inline, custom).
+  - A pure result or a load used once in the same block is written at its
+    use. A load is not moved over a memory write (store, image store,
+    barrier, call or other side effect).
+  - Pointers (access chains) and opaque values are always written inline.
+  - All other results get a temporary named `_<id>`. A temporary used in
+    another block is declared at the top of the function.
+- Names: `OpName` names. Runs of `__` become `_` (reserved in GLSL).
+  Names that collide with target keywords, or start with `gl_`, get a `_`
+  suffix. Duplicate names get a `_<id>` suffix. Interface and resource
+  names never change (reflection uses them), except where a rule below
+  says so.
 - Float literals: shortest form that reads back to the same `float`, always
   with a `.` or exponent. Integer literals: `u` suffix for uint where the
   target needs it.
@@ -31,23 +53,41 @@ semantics) must match, because sokol_gfx.h depends on it.
 
 ## GLSL (glsl410, glsl430, glsl300es, glsl310es)
 
+Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
+
 - `#version 410`, `#version 430`, `#version 300 es`, `#version 310 es`.
-- ES: `precision mediump float; precision highp int;` and `highp` on all
-  float, int and sampler declarations (same as SPIRV-Cross).
+- ES: `#extension` lines first (for example `GL_OES_sample_variables` when
+  `gl_SampleID`, `gl_SamplePosition` or `gl_SampleMask` is used), then for
+  fragment shaders `precision mediump float; precision highp int;`, for
+  compute shaders `precision highp float; precision highp int;`. `highp`
+  on all opaque declarations, and on numeric declarations in fragment
+  shaders (same as SPIRV-Cross).
+- Features that the version does not have (storage buffers and images
+  before 430/310es, `textureGather` before 400/310es, arrays of arrays
+  before 430/310es, double, 64-bit integers, ...) are an error
+  "`<feature>` is not supported by `<slang>`", once per feature.
 - Uniform blocks become plain uniforms. A block whose members all have
-  base type float (or all int) is flattened to `uniform vec4 <name>[N]`
-  (`ivec4` for int); member access becomes indexing and swizzles, matrices
-  become `mat4(n[i], n[i+1], n[i+2], n[i+3])`. Other blocks become one plain
-  uniform per member (`<block>.<member>` reflection names, see `06-reflection.md`).
+  base type float (or all signed int) is flattened to `uniform vec4 <name>[N]`
+  (`ivec4` for int). A member access becomes a byte offset: constant
+  offsets give `n[i].xy` swizzles, dynamic indices count in vec4 units.
+  Matrices become `matN(n[i], n[i+1], ...)`. Row-major matrices are an
+  error. Other blocks become `struct <block> { ... }; uniform <block> <inst>;`
+  (`<inst>.<member>` reflection names, see `08-output-formats.md`).
 - Textures and samplers become one combined `uniform sampler2D <tex>_<smp>`
-  per used pair. `samplerShadow` pairs use `sampler2DShadow` etc.
-- Vertex inputs: `layout(location=N) in`. Varyings: 410/430 use
-  `layout(location=N)`. 300es/310es varyings have no location and match
-  by name: fragment inputs take the name of the vertex output with the
-  same location.
-- Fragment outputs: `layout(location=N) out`.
-- Storage buffers (430, 310es): `layout(std430, binding=N) [readonly] buffer`.
-- Storage images (430, 310es compute): `layout(binding=N, <format>) [writeonly] uniform image2D`.
+  per used pair. Shadow pairs use `sampler2DShadow` etc. Depth-compare
+  coordinates use only the components the image type needs.
+- Functions with texture or sampler parameters are an error until the
+  inliner exists (milestone 5).
+- Vertex inputs: `layout(location = N) in`. Varyings: 410/430/310es use
+  `layout(location = N)`. 300es varyings have no location and match by
+  name; the program linking check makes the vertex output and fragment
+  input names equal, so no renaming is needed.
+- Fragment outputs: `layout(location = N) out`.
+- Storage buffers (430, 310es): `layout(binding = N, std430) [readonly] buffer`.
+- Storage images (430, 310es compute): `layout(binding = N, <format>) [writeonly] uniform image2D`.
+  310es allows only the ES formats (`rgba32f`, `rgba16f`, `r32f`,
+  `rgba8`, `rgba8_snorm`, `rgba32i/ui`, `rgba16i/ui`, `rgba8i/ui`, `r32i/ui`).
+- Function parameters are `inout` (SPIR-V passes pointers).
 - `gl_VertexIndex` -> `gl_VertexID`, `gl_InstanceIndex` -> `gl_InstanceID`
   (no base vertex/instance support, as sokol-shdc).
 - Entry point `main`.

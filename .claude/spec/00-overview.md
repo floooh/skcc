@@ -51,8 +51,9 @@ skcc is a shader cross-compiler for sokol_gfx.h. It replaces sokol-shdc.
  spirv/reflect   interface, resources, bind slots        -> reflection
     |
  back/glsl | back/hlsl | back/msl | back/wgsl | spirv binary
+ (text backends share back/textgen)
     |
- out/sokol (C header), out/bare, out/yaml, ...           -> output file(s)
+ out/out (sokol C header, bare), out/yaml, ...          -> output file(s)
 ```
 
 The preprocessor runs once per target language family, because the input

@@ -2057,34 +2057,18 @@ static int layout_val(const ast_node_t* decl, const char* name, int def) {
     return def;
 }
 
-static const struct {
-    const char* name;
-    uint8_t format;
-    bool extended;
-} image_formats[] = {
-    { "rgba32f", 1, false }, { "rgba16f", 2, false }, { "r32f", 3, false }, { "rgba8", 4, false },
-    { "rgba8_snorm", 5, false }, { "rg32f", 6, true }, { "rg16f", 7, true }, { "r11f_g11f_b10f", 8, true },
-    { "r16f", 9, true }, { "rgba16", 10, true }, { "rgb10_a2", 11, true }, { "rg16", 12, true }, { "rg8", 13, true },
-    { "r16", 14, true }, { "r8", 15, true }, { "rgba16_snorm", 16, true }, { "rg16_snorm", 17, true },
-    { "rg8_snorm", 18, true }, { "r16_snorm", 19, true }, { "r8_snorm", 20, true }, { "rgba32i", 21, false },
-    { "rgba16i", 22, false }, { "rgba8i", 23, false }, { "r32i", 24, false }, { "rg32i", 25, true },
-    { "rg16i", 26, true }, { "rg8i", 27, true }, { "r16i", 28, true }, { "r8i", 29, true }, { "rgba32ui", 30, false },
-    { "rgba16ui", 31, false }, { "rgba8ui", 32, false }, { "r32ui", 33, false }, { "rgb10_a2ui", 34, true },
-    { "rg32ui", 35, true }, { "rg16ui", 36, true }, { "rg8ui", 37, true }, { "r16ui", 38, true }, { "r8ui", 39, true },
-};
 
 static uint32_t image_format(lw_t* l, const ast_node_t* decl) {
     if (!decl) {
         return 0;
     }
     for (int i = 0; i < decl->quals.layout.len; i++) {
-        for (int k = 0; k < SKCC_COUNTOF(image_formats); k++) {
-            if (ieq(decl->quals.layout.items[i].name, image_formats[k].name)) {
-                if (image_formats[k].extended) {
-                    spv_capability(l->m, SPV_CAP_STORAGE_IMAGE_EXTENDED_FORMATS);
-                }
-                return image_formats[k].format;
+        uint32_t fmt = spv_image_format_from_name(decl->quals.layout.items[i].name);
+        if (fmt != 0) {
+            if (spv_image_format_extended(fmt)) {
+                spv_capability(l->m, SPV_CAP_STORAGE_IMAGE_EXTENDED_FORMATS);
             }
+            return fmt;
         }
     }
     return 0;

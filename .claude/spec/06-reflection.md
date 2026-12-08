@@ -3,7 +3,15 @@
 LLM maintained.
 
 Module `spirv/reflect`. Input: the optimized SPIR-V module of each stage of
-a program. Output: `refl_program_t`, used by backends and output writers.
+a program. Output: `refl_stage_t` per stage module (`refl_stage()`) and
+`refl_t` with the programs and the merged bindings (`refl_programs()`), used
+by backends and output writers. `refl_dump()` writes the text for
+`--x-stop-after reflect`.
+
+The driver reflects each stage module of each selected target family.
+Programs use the stage reflection of the primary family (the family of the
+first selected slang). Errors of the other families are reported only when
+they are new.
 Reference: `sokol-tools/src/shdc/reflection.cc`, `types/bind_slot_map.h`.
 
 ## Per stage
@@ -15,12 +23,18 @@ Reference: `sokol-tools/src/shdc/reflection.cc`, `types/bind_slot_map.h`.
 - Compute workgroup size.
 - Resources: uniform blocks, textures, samplers, storage buffers, storage
   images, texture-sampler pairs (from `OpSampledImage`).
+- Only resources that the entry point uses (its `OpEntryPoint` interface or
+  a use in a reachable function) are reflected, as in sokol-shdc.
+- A resource without `layout(binding=N)` is an error at the declaration
+  line (column 0), with the glslang text:
+  `'binding' : uniform/buffer blocks require layout(binding=X)` or
+  `'binding' : sampler/texture/image requires layout(binding=X)`.
 
 ## Resource data
 
 | Kind | Data |
 |------|------|
-| uniform block | slot (= GLSL binding), name, instance name, size (std140, rounded up to 16), members (name, type, array count, offset), flattened flag |
+| uniform block | slot (= GLSL binding), name, instance name (`_<id>` when anonymous), std140 layout (size not rounded; the C struct and `desc.size` round up to 16), members (name, type, array count, offset), flattened flag |
 | texture | slot, name, image type (2D, CUBE, 3D, ARRAY), sample type, multisampled |
 | sampler | slot, name, sampler type |
 | storage buffer | slot, name, readonly, struct type info (for the C struct), std430 size of one item |
@@ -32,11 +46,10 @@ Reference: `sokol-tools/src/shdc/reflection.cc`, `types/bind_slot_map.h`.
 - Texture sample type: from the texture type (`texture2D` = float,
   `itexture2D` = sint, `utexture2D` = uint), and `depth` when the texture is
   used with a `samplerShadow`. An `@image_sample_type` tag overrides the result.
-- Sampler type: `comparison` for `samplerShadow`, else `filtering`. If a
-  texture with sample type sint, uint or unfilterable_float is used with
-  the sampler: `nonfiltering`. A `@sampler_type` tag overrides the result.
-- A texture-sampler pair with incompatible types is an error (same checks as
-  sokol-shdc).
+- Sampler type: `comparison` for `samplerShadow`, else `filtering`. A
+  `@sampler_type` tag overrides the result. There is no `nonfiltering`
+  inference and no pair compatibility check (sokol-shdc has neither;
+  sokol_gfx.h validates the pairs at run time).
 
 ## sokol-shdc rules
 
@@ -45,10 +58,13 @@ are checked here, on the reflection data, with the sokol-shdc error texts.
 
 ## Program merge
 
-- Vertex outputs and fragment inputs match by location. A type mismatch is an error.
-- A resource used in two stages: same slot, same declaration, merged into
-  one entry with both stages.
-- Resource name conflicts (same name, different slot): error.
+- Vertex outputs and fragment inputs match by location and name (as
+  sokol-shdc, the type is not compared). A mismatch is an error.
+- Bind slots are per program, not per stage: two resources of one kind in
+  the same program can't use the same binding, also in different stages.
+  A resource with the same name in two stages is a conflict.
+- Across programs, resources with the same name must have the same
+  definition ("conflicting ... definitions found for ...").
 
 ## Backend bind slots
 

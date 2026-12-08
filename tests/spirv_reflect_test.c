@@ -1,0 +1,235 @@
+// LLM maintained
+// Reflection tests, see .claude/spec/06-reflection.md.
+#include "test.h"
+#include "pipe.h"
+
+static pipe_t p;
+
+#define REFLECT(src) T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_REFLECT), "")
+#define REFLECT_ERR(src, err) T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_REFLECT), err)
+
+static const char* texcube_src =
+    "@vs vs\n"
+    "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
+    "in vec4 pos;\n"
+    "in vec4 color0;\n"
+    "in vec2 texcoord0;\n"
+    "out vec4 color;\n"
+    "out vec2 uv;\n"
+    "void main() { gl_Position = mvp * pos; color = color0; uv = texcoord0 * 5.0; }\n"
+    "@end\n"
+    "@fs fs\n"
+    "layout(binding=0) uniform texture2D tex;\n"
+    "layout(binding=0) uniform sampler smp;\n"
+    "in vec4 color;\n"
+    "in vec2 uv;\n"
+    "out vec4 frag_color;\n"
+    "void main() { frag_color = texture(sampler2D(tex, smp), uv) * color; }\n"
+    "@end\n"
+    "@program texcube vs fs\n";
+
+TEST(reflect_texcube) {
+    REFLECT(texcube_src);
+    const refl_program_t* prog = pipe_program(&p, "texcube");
+    T_ASSERT(prog);
+    const refl_stage_t* vs = prog->stages[STAGE_VS];
+    const refl_stage_t* fs = prog->stages[STAGE_FS];
+    T_ASSERT(vs && fs && !prog->stages[STAGE_CS]);
+    // vertex inputs by location
+    T_EQ_CSTR(vs->inputs[0].name, "pos");
+    T_EQ_INT(vs->inputs[0].slot, 0);
+    T_EQ_INT(vs->inputs[0].type.rows, 4);
+    T_EQ_CSTR(vs->inputs[2].name, "texcoord0");
+    T_EQ_INT(vs->inputs[2].type.rows, 2);
+    T_EQ_INT(vs->inputs[3].slot, -1);
+    // uniform block
+    T_EQ_INT(prog->bindings.ubs.len, 1);
+    const refl_ub_t* ub = &prog->bindings.ubs.items[0];
+    T_EQ_CSTR(ub->name, "vs_params");
+    T_EQ_INT(ub->stage, STAGE_VS);
+    T_EQ_INT(ub->slot, 0);
+    T_ASSERT(ub->flattened);
+    T_EQ_INT(ub->layout.size, 64);
+    T_EQ_INT(ub->layout.num_items, 1);
+    T_EQ_CSTR(ub->layout.items[0].name, "mvp");
+    T_EQ_CSTR(str_from_cstr(refl_type_glsl(&ub->layout.items[0])), "mat4");
+    // texture, sampler and pair
+    T_EQ_INT(prog->bindings.textures.len, 1);
+    const refl_texture_t* tex = &prog->bindings.textures.items[0];
+    T_EQ_CSTR(tex->name, "tex");
+    T_EQ_INT(tex->stage, STAGE_FS);
+    T_EQ_INT(tex->type, REFL_IMAGE_2D);
+    T_EQ_INT(tex->sample_type, SAMPLE_TYPE_FLOAT);
+    T_EQ_INT(prog->bindings.samplers.len, 1);
+    T_EQ_INT(prog->bindings.samplers.items[0].type, SAMPLER_TYPE_FILTERING);
+    T_EQ_INT(prog->bindings.pairs.len, 1);
+    const refl_pair_t* pair = &prog->bindings.pairs.items[0];
+    T_EQ_CSTR(pair->name, "tex_smp");
+    T_ASSERT(!pair->shadow);
+    T_ASSERT(refl_find_pair(&fs->bindings, pair->tex_var, pair->smp_var) != 0);
+    // fragment outputs
+    T_EQ_INT(fs->max_fs_output, 0);
+}
+
+TEST(reflect_missing_binding) {
+    REFLECT_ERR(
+        "@vs vs\n"
+        "uniform params { vec4 a; };\n"
+        "void main() { gl_Position = a; }\n"
+        "@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
+        "@program p vs fs\n",
+        "'binding' : uniform/buffer blocks require layout(binding=X)");
+    T_EQ_INT(p.diag.msgs.items[0].loc.line, 2);
+    T_EQ_INT(p.diag.msgs.items[0].loc.col, 0);
+    REFLECT_ERR(
+        "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+        "@fs fs\n"
+        "uniform texture2D tex;\n"
+        "layout(binding=0) uniform sampler smp;\n"
+        "out vec4 c;\n"
+        "void main() { c = texture(sampler2D(tex, smp), vec2(0.0)); }\n"
+        "@end\n"
+        "@program p vs fs\n",
+        "'binding' : sampler/texture/image requires layout(binding=X)");
+    T_EQ_INT(p.diag.num_errors, 1);
+}
+
+TEST(reflect_shadow_pair) {
+    REFLECT(
+        "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+        "@fs fs\n"
+        "layout(binding=0) uniform texture2D shadow_map;\n"
+        "layout(binding=0) uniform samplerShadow smp;\n"
+        "out vec4 c;\n"
+        "void main() { c = vec4(texture(sampler2DShadow(shadow_map, smp), vec3(0.5))); }\n"
+        "@end\n"
+        "@program p vs fs\n");
+    const refl_program_t* prog = pipe_program(&p, "p");
+    T_EQ_INT(prog->bindings.pairs.len, 1);
+    T_ASSERT(prog->bindings.pairs.items[0].shadow);
+    T_EQ_INT(prog->bindings.samplers.items[0].type, SAMPLER_TYPE_COMPARISON);
+    T_EQ_INT(prog->bindings.textures.items[0].sample_type, SAMPLE_TYPE_DEPTH);
+}
+
+TEST(reflect_flatten_rules) {
+    REFLECT(
+        "@vs vs\n"
+        "layout(binding=0) uniform floats { vec4 a; mat4 m; float f; };\n"
+        "layout(binding=1) uniform ints { ivec4 i; int j; };\n"
+        "layout(binding=2) uniform mixed { vec4 b; int k; };\n"
+        "void main() { gl_Position = a * m * f + vec4(i) * float(j) + b * float(k); }\n"
+        "@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
+        "@program p vs fs\n");
+    const refl_program_t* prog = pipe_program(&p, "p");
+    T_EQ_INT(prog->bindings.ubs.len, 3);
+    T_ASSERT(prog->bindings.ubs.items[0].flattened);
+    T_ASSERT(prog->bindings.ubs.items[1].flattened);
+    T_ASSERT(!prog->bindings.ubs.items[2].flattened);
+    T_EQ_INT(prog->bindings.ubs.items[0].layout.size, 84);
+}
+
+TEST(reflect_used_only) {
+    // a declared but unused texture is not reflected
+    REFLECT(
+        "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+        "@fs fs\n"
+        "layout(binding=0) uniform texture2D used;\n"
+        "layout(binding=1) uniform texture2D unused;\n"
+        "layout(binding=0) uniform sampler smp;\n"
+        "out vec4 c;\n"
+        "void main() { c = texture(sampler2D(used, smp), vec2(0.0)); }\n"
+        "@end\n"
+        "@program p vs fs\n");
+    const refl_program_t* prog = pipe_program(&p, "p");
+    T_EQ_INT(prog->bindings.textures.len, 1);
+    T_EQ_CSTR(prog->bindings.textures.items[0].name, "used");
+}
+
+TEST(reflect_tags) {
+    REFLECT(
+        "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+        "@fs fs\n"
+        "@image_sample_type tex unfilterable_float\n"
+        "@sampler_type smp nonfiltering\n"
+        "layout(binding=0) uniform texture2D tex;\n"
+        "layout(binding=0) uniform sampler smp;\n"
+        "out vec4 c;\n"
+        "void main() { c = texture(sampler2D(tex, smp), vec2(0.0)); }\n"
+        "@end\n"
+        "@program p vs fs\n");
+    const refl_program_t* prog = pipe_program(&p, "p");
+    T_EQ_INT(prog->bindings.textures.items[0].sample_type, SAMPLE_TYPE_UNFILTERABLE_FLOAT);
+    T_EQ_INT(prog->bindings.samplers.items[0].type, SAMPLER_TYPE_NONFILTERING);
+}
+
+TEST(reflect_storage_buffer) {
+    REFLECT(
+        "@vs vs\n"
+        "struct item { vec4 pos; vec2 uv; };\n"
+        "layout(binding=0) readonly buffer items { item data[]; };\n"
+        "void main() { gl_Position = data[gl_VertexIndex].pos; }\n"
+        "@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
+        "@program p vs fs\n");
+    const refl_program_t* prog = pipe_program(&p, "p");
+    T_EQ_INT(prog->bindings.sbufs.len, 1);
+    const refl_sbuf_t* sb = &prog->bindings.sbufs.items[0];
+    T_EQ_CSTR(sb->name, "items");
+    T_ASSERT(sb->readonly);
+    T_EQ_INT(sb->layout.num_items, 1);
+    T_EQ_CSTR(sb->layout.items[0].struct_name, "item");
+    T_EQ_INT(sb->layout.items[0].size, 32);
+    T_EQ_INT(p.refl.sbuf_structs.len, 1);
+}
+
+TEST(reflect_errors) {
+    static const struct { const char* src; const char* err; } cases[] = {
+        {
+            "@vs vs\n"
+            "layout(binding=0) uniform a { vec4 x; };\n"
+            "layout(binding=0) uniform b { vec4 y; };\n"
+            "void main() { gl_Position = x + y; }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "Uniform blocks b and a can't have the same binding 0",
+        },
+        {
+            "@vs vs\n"
+            "layout(binding=0) uniform a { vec4 x; bool b; };\n"
+            "void main() { gl_Position = x; }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "uniform block 'a': uniform blocks can only contain float or int base types",
+        },
+        {
+            "@vs vs\n"
+            "layout(binding=0) buffer b { vec4 x[]; };\n"
+            "void main() { gl_Position = x[0]; }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "storage buffer 'b': must contain exactly one flexible array of a struct",
+        },
+        {
+            "@vs vs\nout vec4 a;\nvoid main() { gl_Position = vec4(0.0); a = vec4(1.0); }\n@end\n"
+            "@fs fs\nin vec4 b;\nout vec4 c;\nvoid main() { c = b; }\n@end\n@program p vs fs\n",
+            "outputs of vs 'vs' don't match inputs of fs 'fs' for attr #0 (vs=a,fs=b)",
+        },
+        {
+            "@cs cs\nlayout(local_size_x=7) in;\nvoid main() { }\n@end\n@program p cs\n",
+            "compute shader (local_size_x * local_size_y * local_size_z) must be a multiple of 32",
+        },
+    };
+    for (int i = 0; i < SKCC_COUNTOF(cases); i++) {
+        REFLECT_ERR(cases[i].src, cases[i].err);
+    }
+}
+
+void suite_spirv_reflect(void) {
+    RUN(reflect_texcube);
+    RUN(reflect_missing_binding);
+    RUN(reflect_shadow_pair);
+    RUN(reflect_flatten_rules);
+    RUN(reflect_used_only);
+    RUN(reflect_tags);
+    RUN(reflect_storage_buffer);
+    RUN(reflect_errors);
+}

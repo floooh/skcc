@@ -351,6 +351,89 @@ spv_inst_t* spv_block_terminator(const spv_block_t* b) {
     return (b->insts.last && spv_is_terminator(b->insts.last->op)) ? b->insts.last : 0;
 }
 
+// --- operands ---
+
+int spv_id_operands(const spv_inst_t* inst, int* idx) {
+    const op_info_t* info = op_info(inst->op);
+    int n = 0;
+    int k = 0;
+    for (const char* p = info ? info->pat : ""; *p && (k < inst->num_ops); p++) {
+        switch (*p) {
+            case 'i':
+                idx[n++] = k++;
+                break;
+            case 'I':
+                while (k < inst->num_ops) {
+                    idx[n++] = k++;
+                }
+                break;
+            case 'o':
+                // image operand mask, then ids
+                for (k++; k < inst->num_ops; k++) {
+                    idx[n++] = k;
+                }
+                break;
+            case 'w':
+                // switch: (literal, label) pairs
+                for (k++; k < inst->num_ops; k += 2) {
+                    idx[n++] = k;
+                }
+                break;
+            case 's':
+            case 'N':
+            case 'e':
+            case 'd':
+            case 'L':
+                k = inst->num_ops;
+                break;
+            default:
+                k++;
+                break;
+        }
+    }
+    return n;
+}
+
+// --- image formats ---
+
+static const struct {
+    const char* name;
+    bool extended;
+} image_formats[] = {
+    { "rgba32f", false }, { "rgba16f", false }, { "r32f", false }, { "rgba8", false }, { "rgba8_snorm", false },
+    { "rg32f", true }, { "rg16f", true }, { "r11f_g11f_b10f", true }, { "r16f", true }, { "rgba16", true },
+    { "rgb10_a2", true }, { "rg16", true }, { "rg8", true }, { "r16", true }, { "r8", true },
+    { "rgba16_snorm", true }, { "rg16_snorm", true }, { "rg8_snorm", true }, { "r16_snorm", true }, { "r8_snorm", true },
+    { "rgba32i", false }, { "rgba16i", false }, { "rgba8i", false }, { "r32i", false }, { "rg32i", true },
+    { "rg16i", true }, { "rg8i", true }, { "r16i", true }, { "r8i", true }, { "rgba32ui", false },
+    { "rgba16ui", false }, { "rgba8ui", false }, { "r32ui", false }, { "rgb10_a2ui", true }, { "rg32ui", true },
+    { "rg16ui", true }, { "rg8ui", true }, { "r16ui", true }, { "r8ui", true },
+};
+
+const char* spv_image_format_name(uint32_t format) {
+    return ((format >= 1) && (format <= SKCC_COUNTOF(image_formats))) ? image_formats[format - 1].name : 0;
+}
+
+uint32_t spv_image_format_from_name(str_t name) {
+    for (int i = 0; i < SKCC_COUNTOF(image_formats); i++) {
+        const char* n = image_formats[i].name;
+        int len = (int)strlen(n);
+        bool eq = (len == name.len);
+        for (int k = 0; eq && (k < len); k++) {
+            char c = name.ptr[k];
+            eq = ((((c >= 'A') && (c <= 'Z')) ? (char)(c + 32) : c) == n[k]);
+        }
+        if (eq) {
+            return (uint32_t)(i + 1);
+        }
+    }
+    return 0;
+}
+
+bool spv_image_format_extended(uint32_t format) {
+    return ((format >= 1) && (format <= SKCC_COUNTOF(image_formats))) && image_formats[format - 1].extended;
+}
+
 // --- binary writer ---
 
 static void write_inst(arena_t* a, spv_words_t* out, uint16_t op, uint32_t type, uint32_t id, const uint32_t* ops, int num_ops) {

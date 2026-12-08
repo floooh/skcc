@@ -34,6 +34,14 @@ LLM maintained.
   on it. They must report `invalid-spirv=0`. glslang test shaders that are
   invalid for Vulkan on purpose (rectangle textures, arrays of arrays of
   blocks; glslang makes the same SPIR-V) are listed in `EXPECTED_INVALID`.
+- Phase `glsl` of `tests/corpus.sh`: writes `-f bare` output for glsl410,
+  glsl430, glsl300es and glsl310es and checks each file with
+  `glslangValidator -S vert|frag|comp`. Errors "is not supported by
+  <slang>" count as `unsupported`, not as failures. The script must report
+  `fail=0` and `invalid-glsl=0`. Files that need the inliner (milestone 5)
+  or test an error on purpose are listed in the script.
+- `tests/pipe.c`: in-memory pipeline (input to GLSL backend) for the
+  reflect, back and out unit tests.
 - `tests/glsl/*.glsl`: skcc coverage shaders (control flow, types, blocks,
   textures, images, built-ins, stage interfaces). `tests/corpus.sh` runs
   them first.

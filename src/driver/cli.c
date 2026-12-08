@@ -35,7 +35,7 @@ static const opt_desc_t opt_descs[] = {
     { OPT_NO_LOG_CMDLINE, 0, "no-log-cmdline", false, "no command line in the output comment" },
     { OPT_DEP_FILE, 0, "dependency-file", true, "write a make-style dependency file" },
     { OPT_TMPDIR, 0, "tmpdir", true, "accepted and ignored" },
-    { OPT_X_STOP_AFTER, 0, "x-stop-after", true, "debug: stop after input|lex|pp|parse|sema|lower|opt and dump the result" },
+    { OPT_X_STOP_AFTER, 0, "x-stop-after", true, "debug: stop after input|lex|pp|parse|sema|lower|opt|reflect and dump the result" },
     { OPT_X_NO_OPT, 0, "x-no-opt", false, "debug: skip the optimizer" },
 };
 
@@ -45,7 +45,7 @@ static const char* format_names[FORMAT_NUM] = {
 };
 
 static const char* stop_names[STOP_NUM] = {
-    "none", "input", "lex", "pp", "parse", "sema", "lower", "opt",
+    "none", "input", "lex", "pp", "parse", "sema", "lower", "opt", "reflect",
 };
 
 const char* format_name(format_t f) {

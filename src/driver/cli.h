@@ -31,6 +31,7 @@ typedef enum {
     STOP_SEMA,
     STOP_LOWER,
     STOP_OPT,
+    STOP_REFLECT,
     STOP_NUM,
 } stop_after_t;
 

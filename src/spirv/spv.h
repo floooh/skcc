@@ -499,6 +499,18 @@ spv_inst_t* spv_emit(spv_module_t* m, spv_block_t* b, uint16_t op, uint32_t type
 spv_inst_t* spv_block_terminator(const spv_block_t* b);
 bool spv_is_terminator(uint16_t op);
 
+// operand indices that hold ids (not literals), returns the count;
+// idx needs room for inst->num_ops entries
+int spv_id_operands(const spv_inst_t* inst, int* idx);
+
+// image formats (SPIR-V ImageFormat values 1..39)
+// GLSL layout name ("rgba8"), NULL when unknown
+const char* spv_image_format_name(uint32_t format);
+// format of a GLSL layout name (case is ignored), 0 when unknown
+uint32_t spv_image_format_from_name(str_t name);
+// needs the StorageImageExtendedFormats capability
+bool spv_image_format_extended(uint32_t format);
+
 // binary
 void spv_write(const spv_module_t* m, arena_t* a, spv_words_t* out);
 // parse a binary of the skcc subset, false on error (message in err)
