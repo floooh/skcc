@@ -1,9 +1,6 @@
 <!-- LLM maintained. -->
 > [!WARNING]
-> **Vibe-coding alert:** every line in this repository, including the tests
-> and this README, was written by an LLM. A human gave the direction and
-> reviewed the results, but did not write or read all of the code. Treat it
-> as an experiment, not as production software.
+> **Vibe-coding alert!**
 
 # skcc
 
