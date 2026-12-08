@@ -99,59 +99,20 @@ static str_t splat(wg_t* c, uint32_t type, const char* s, const char* lit) {
 
 // --- constants ---
 
-static tg_expr_t scalar_const(wg_t* c, const spv_inst_t* t, const uint32_t* v) {
-    tg_t* g = &c->g;
-    if (t->op == SPV_OP_TYPE_FLOAT) {
-        if (!need(c, "double", t->ops[0] != 64)) {
-            return tg_mk(STR("0.0f"), TG_PREC_PRIMARY);
-        }
-        float f;
-        memcpy(&f, v, 4);
-        if (isnan(f) || isinf(f)) {
-            return tg_fmt(g, TG_PREC_POSTFIX, "bitcast<f32>(0x%08xu)", v[0]);
-        }
-        str_t s = tg_float_literal(g, f);
-        return tg_fmt(g, (s.ptr[0] == '-') ? TG_PREC_UNARY : TG_PREC_PRIMARY, "%.*sf", STR_ARG(s));
-    }
-    if (t->op == SPV_OP_TYPE_INT) {
-        if (!need(c, "64-bit integers", t->ops[0] != 64)) {
-            return tg_mk(STR("0i"), TG_PREC_PRIMARY);
-        }
-        if (t->ops[1]) {
-            int32_t i = (int32_t)v[0];
-            if (i == INT32_MIN) {
-                return tg_mk(STR("i32(-2147483648)"), TG_PREC_POSTFIX);
-            }
-            return tg_fmt(g, (i < 0) ? TG_PREC_UNARY : TG_PREC_PRIMARY, "%di", i);
-        }
-        return tg_fmt(g, TG_PREC_PRIMARY, "%uu", v[0]);
-    }
-    return tg_mk(v[0] ? STR("true") : STR("false"), TG_PREC_PRIMARY);
-}
+// literal forms
+static const tg_lits_t lits = { "f", "i", "i32(-2147483648)", "bitcast<f32>", false };
 
 static tg_expr_t constant(tg_t* g, const spv_inst_t* i) {
-    wg_t* c = CTX(g);
-    const spv_inst_t* t = def(c, i->type);
-    switch (i->op) {
-        case SPV_OP_CONSTANT_TRUE:
-        case SPV_OP_SPEC_CONSTANT_TRUE:
-            return tg_mk(STR("true"), TG_PREC_PRIMARY);
-        case SPV_OP_CONSTANT_FALSE:
-        case SPV_OP_SPEC_CONSTANT_FALSE:
-            return tg_mk(STR("false"), TG_PREC_PRIMARY);
-        case SPV_OP_CONSTANT:
-        case SPV_OP_SPEC_CONSTANT:
-            return scalar_const(c, t, i->ops);
-        case SPV_OP_CONSTANT_COMPOSITE:
-        case SPV_OP_SPEC_CONSTANT_COMPOSITE:
-            if (tg_is_aggregate(&c->g, i->type)) {
-                return tg_mk(tg_name(g, i->id), TG_PREC_PRIMARY);     // module scope constant
-            }
-            return tg_call(g, type_str(c, i->type, false).ptr, i->ops, i->num_ops);
-        default:
-            // null and undef: the zero value
-            return tg_fmt(g, TG_PREC_POSTFIX, "%.*s()", STR_ARG(type_str(c, i->type, false)));
+    tg_expr_t e;
+    bool composite = (i->op == SPV_OP_CONSTANT_COMPOSITE) || (i->op == SPV_OP_SPEC_CONSTANT_COMPOSITE);
+    if (composite && tg_is_aggregate(g, i->type)) {
+        return tg_mk(tg_name(g, i->id), TG_PREC_PRIMARY);     // module scope constant
     }
+    if (tg_constant(g, i, &lits, &e)) {
+        return e;
+    }
+    // null and undef: the zero value
+    return tg_fmt(g, TG_PREC_POSTFIX, "%.*s()", STR_ARG(type_str(CTX(g), i->type, false)));
 }
 
 // initializer of a module scope constant

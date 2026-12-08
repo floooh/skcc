@@ -176,43 +176,11 @@ static str_t decl(tg_t* g, uint32_t type, str_t name) {
 
 // --- constants ---
 
+// literal forms
+static const tg_lits_t lits = { "", "", "(-2147483647 - 1)", 0, true };
+
 static tg_expr_t scalar_const(gl_t* c, const spv_inst_t* t, const uint32_t* v) {
-    tg_t* g = &c->g;
-    if (t->op == SPV_OP_TYPE_FLOAT) {
-        if (t->ops[0] == 64) {
-            double d;
-            uint64_t bits = (uint64_t)v[0] | ((uint64_t)v[1] << 32);
-            memcpy(&d, &bits, 8);
-            tg_expr_t e = tg_fmt(g, TG_PREC_PRIMARY, "%.17gLF", d);
-            if (!strchr(e.s.ptr, '.') && !strchr(e.s.ptr, 'e')) {
-                e = tg_fmt(g, TG_PREC_PRIMARY, "%.17g.0LF", d);
-            }
-            e.prec = (d < 0) ? TG_PREC_UNARY : TG_PREC_PRIMARY;
-            return e;
-        }
-        float f;
-        memcpy(&f, v, 4);
-        str_t s = tg_float_literal(g, f);
-        return tg_mk(s, ((s.ptr[0] == '-') || (s.ptr[0] == '(')) ? TG_PREC_UNARY : TG_PREC_PRIMARY);
-    }
-    if (t->op == SPV_OP_TYPE_INT) {
-        if (t->ops[0] == 64) {
-            base_name(c, t->id);
-            return tg_mk(STR("0"), TG_PREC_PRIMARY);
-        }
-        if (t->ops[1]) {
-            int32_t i = (int32_t)v[0];
-            if (i == INT32_MIN) {
-                return tg_mk(STR("(-2147483647 - 1)"), TG_PREC_PRIMARY);
-            }
-            return tg_fmt(g, (i < 0) ? TG_PREC_UNARY : TG_PREC_PRIMARY, "%d", i);
-        }
-        return tg_fmt(g, TG_PREC_PRIMARY, "%uu", v[0]);
-    }
-    if (t->op == SPV_OP_TYPE_BOOL) {
-        return tg_mk(v[0] ? STR("true") : STR("false"), TG_PREC_PRIMARY);
-    }
-    return tg_mk(STR("INVALID"), TG_PREC_PRIMARY);
+    return tg_scalar_const(&c->g, t, v, &lits);
 }
 
 static tg_expr_t null_value(gl_t* c, uint32_t type) {
@@ -253,38 +221,12 @@ static tg_expr_t null_value(gl_t* c, uint32_t type) {
 }
 
 static tg_expr_t constant(tg_t* g, const spv_inst_t* i) {
-    gl_t* c = CTX(g);
     uint32_t bi;
     if (tg_deco(g, i->id, SPV_DECO_BUILT_IN, &bi) && (bi == SPV_BUILTIN_WORKGROUP_SIZE)) {
         return tg_mk(STR("gl_WorkGroupSize"), TG_PREC_PRIMARY);
     }
-    const spv_inst_t* t = def(c, i->type);
-    switch (i->op) {
-        case SPV_OP_CONSTANT_TRUE:
-        case SPV_OP_SPEC_CONSTANT_TRUE:
-            return tg_mk(STR("true"), TG_PREC_PRIMARY);
-        case SPV_OP_CONSTANT_FALSE:
-        case SPV_OP_SPEC_CONSTANT_FALSE:
-            return tg_mk(STR("false"), TG_PREC_PRIMARY);
-        case SPV_OP_CONSTANT:
-        case SPV_OP_SPEC_CONSTANT:
-            return scalar_const(c, t, i->ops);
-        case SPV_OP_CONSTANT_COMPOSITE:
-        case SPV_OP_SPEC_CONSTANT_COMPOSITE: {
-            strbuf_t sb;
-            sb_init(&sb, g->a);
-            sb_put(&sb, ctor_name(c, i->type));
-            sb_putc(&sb, '(');
-            for (int k = 0; k < i->num_ops; k++) {
-                tg_expr_t e = tg_value(g, i->ops[k]);
-                sb_printf(&sb, "%s%.*s", k ? ", " : "", STR_ARG(e.s));
-            }
-            sb_putc(&sb, ')');
-            return tg_mk(sb_str(&sb), TG_PREC_POSTFIX);
-        }
-        default:
-            return null_value(c, i->type);
-    }
+    tg_expr_t e;
+    return tg_constant(g, i, &lits, &e) ? e : null_value(CTX(g), i->type);
 }
 
 // --- access paths ---

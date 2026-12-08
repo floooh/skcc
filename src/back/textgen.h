@@ -218,6 +218,19 @@ typedef struct {
 const tg_ext_func_t* tg_ext_func(uint32_t op);
 // direct call of a GLSL.std.450 instruction in a target; false when it has no direct name
 bool tg_ext_call(tg_t* g, const spv_inst_t* i, tg_lang_t lang, tg_expr_t* out);
+// literal forms of a target
+typedef struct {
+    const char* float_suffix;   // "f" (WGSL) or ""
+    const char* int_suffix;     // "i" (WGSL) or ""
+    const char* int_min;        // INT32_MIN as an expression
+    const char* float_bits;     // NaN and Inf: "<float_bits>(0x...u)", NULL: tg_float_literal
+    bool doubles;               // 64-bit floats as "LF" literals (GLSL), else an error
+} tg_lits_t;
+// literal of a scalar constant (type t, value words v)
+tg_expr_t tg_scalar_const(tg_t* g, const spv_inst_t* t, const uint32_t* v, const tg_lits_t* l);
+// true, false, scalar constants and composite constructors (hooks.type_name);
+// false for other constants (null, undef)
+bool tg_constant(tg_t* g, const spv_inst_t* i, const tg_lits_t* l, tg_expr_t* out);
 // a stage input or output variable
 typedef struct {
     const spv_inst_t* var;

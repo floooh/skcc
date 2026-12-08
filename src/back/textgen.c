@@ -1632,3 +1632,69 @@ void tg_struct_block(tg_t* g, const char* name, str_t body) {
         tg_line(g, "");
     }
 }
+
+tg_expr_t tg_scalar_const(tg_t* g, const spv_inst_t* t, const uint32_t* v, const tg_lits_t* l) {
+    if (t->op == SPV_OP_TYPE_FLOAT) {
+        if ((t->ops[0] == 64) && l->doubles) {
+            double d;
+            uint64_t bits = (uint64_t)v[0] | ((uint64_t)v[1] << 32);
+            memcpy(&d, &bits, 8);
+            tg_expr_t e = tg_fmt(g, TG_PREC_PRIMARY, "%.17gLF", d);
+            if (!strchr(e.s.ptr, '.') && !strchr(e.s.ptr, 'e')) {
+                e = tg_fmt(g, TG_PREC_PRIMARY, "%.17g.0LF", d);
+            }
+            e.prec = (d < 0) ? TG_PREC_UNARY : TG_PREC_PRIMARY;
+            return e;
+        }
+        if (!tg_need(g, "double", t->ops[0] != 64)) {
+            return tg_fmt(g, TG_PREC_PRIMARY, "0.0%s", l->float_suffix);
+        }
+        float f;
+        memcpy(&f, v, 4);
+        if (l->float_bits && (isnan(f) || isinf(f))) {
+            return tg_fmt(g, TG_PREC_POSTFIX, "%s(0x%08xu)", l->float_bits, v[0]);
+        }
+        str_t s = tg_float_literal(g, f);
+        return tg_fmt(g, ((s.ptr[0] == '-') || (s.ptr[0] == '(')) ? TG_PREC_UNARY : TG_PREC_PRIMARY, "%.*s%s", STR_ARG(s), l->float_suffix);
+    }
+    if (t->op == SPV_OP_TYPE_INT) {
+        if (!tg_need(g, "64-bit integers", t->ops[0] != 64)) {
+            return tg_fmt(g, TG_PREC_PRIMARY, "0%s", l->int_suffix);
+        }
+        if (t->ops[1]) {
+            int32_t i = (int32_t)v[0];
+            if (i == INT32_MIN) {
+                return tg_mk(str_from_cstr(l->int_min), (l->int_min[0] == '(') ? TG_PREC_PRIMARY : TG_PREC_POSTFIX);
+            }
+            return tg_fmt(g, (i < 0) ? TG_PREC_UNARY : TG_PREC_PRIMARY, "%d%s", i, l->int_suffix);
+        }
+        return tg_fmt(g, TG_PREC_PRIMARY, "%uu", v[0]);
+    }
+    if (t->op == SPV_OP_TYPE_BOOL) {
+        return tg_mk(v[0] ? STR("true") : STR("false"), TG_PREC_PRIMARY);
+    }
+    return tg_mk(STR("INVALID"), TG_PREC_PRIMARY);
+}
+
+bool tg_constant(tg_t* g, const spv_inst_t* i, const tg_lits_t* l, tg_expr_t* out) {
+    switch (i->op) {
+        case SPV_OP_CONSTANT_TRUE:
+        case SPV_OP_SPEC_CONSTANT_TRUE:
+            *out = tg_mk(STR("true"), TG_PREC_PRIMARY);
+            return true;
+        case SPV_OP_CONSTANT_FALSE:
+        case SPV_OP_SPEC_CONSTANT_FALSE:
+            *out = tg_mk(STR("false"), TG_PREC_PRIMARY);
+            return true;
+        case SPV_OP_CONSTANT:
+        case SPV_OP_SPEC_CONSTANT:
+            *out = tg_scalar_const(g, tg_def(g, i->type), i->ops, l);
+            return true;
+        case SPV_OP_CONSTANT_COMPOSITE:
+        case SPV_OP_SPEC_CONSTANT_COMPOSITE:
+            *out = tg_call(g, g->hooks.type_name(g, i->type).ptr, i->ops, i->num_ops);
+            return true;
+        default:
+            return false;
+    }
+}

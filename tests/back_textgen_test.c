@@ -7,6 +7,7 @@
 #include "back/textgen.h"
 #include "back/glsl.h"
 #include <string.h>
+#include <math.h>
 
 static pipe_t p;
 
@@ -194,6 +195,59 @@ TEST(textgen_assign_array) {
     T_ASSERT(has(sb_str(&sb), "for (int _i0 = 0; _i0 < 2; _i0++) { for (int _i1 = 0; _i1 < 3; _i1++) { a[_i0][_i1] = b[_i0][_i1]; } }\n"));
 }
 
+TEST(textgen_literals) {
+    tg_t g;
+    spv_module_t m;
+    strbuf_t sb;
+    diag_t d;
+    spv_init(&m, t_arena());
+    const spv_inst_t* f32 = spv_def(&m, spv_type_float(&m, 32));
+    const spv_inst_t* i32 = spv_def(&m, spv_type_int(&m, true));
+    const spv_inst_t* u32 = spv_def(&m, spv_type_int(&m, false));
+    init_tg(&g, &m, &sb, &d);
+    g.target = "test";
+    static const tg_lits_t c_like = { "", "", "(-2147483647 - 1)", "asfloat", false };
+    static const tg_lits_t wgsl = { "f", "i", "i32(-2147483648)", "bitcast<f32>", false };
+    float one = 1.5f, nan_v = NAN;
+    uint32_t w;
+    memcpy(&w, &one, 4);
+    T_EQ_CSTR(tg_scalar_const(&g, f32, &w, &c_like).s, "1.5");
+    T_EQ_CSTR(tg_scalar_const(&g, f32, &w, &wgsl).s, "1.5f");
+    memcpy(&w, &nan_v, 4);
+    T_ASSERT(str_starts_with(tg_scalar_const(&g, f32, &w, &wgsl).s, STR("bitcast<f32>(0x")));
+    uint32_t imin = 0x80000000u, neg = (uint32_t)-7, u = 7;
+    T_EQ_CSTR(tg_scalar_const(&g, i32, &imin, &c_like).s, "(-2147483647 - 1)");
+    T_EQ_CSTR(tg_scalar_const(&g, i32, &imin, &wgsl).s, "i32(-2147483648)");
+    tg_expr_t e = tg_scalar_const(&g, i32, &neg, &wgsl);
+    T_EQ_CSTR(e.s, "-7i");
+    T_EQ_INT(e.prec, TG_PREC_UNARY);
+    T_EQ_CSTR(tg_scalar_const(&g, u32, &u, &wgsl).s, "7u");
+}
+
+TEST(textgen_tables) {
+    // GLSL.std.450 names per target
+    const tg_ext_func_t* f = tg_ext_func(SPV_GLSL_INVERSE_SQRT);
+    T_ASSERT(f);
+    T_EQ_CSTR(str_from_cstr(f->name[TG_LANG_GLSL]), "inversesqrt");
+    T_EQ_CSTR(str_from_cstr(f->name[TG_LANG_HLSL]), "rsqrt");
+    T_EQ_CSTR(str_from_cstr(f->name[TG_LANG_WGSL]), "inverseSqrt");
+    T_EQ_INT(tg_ext_func(SPV_GLSL_LDEXP)->core, 400);
+    T_ASSERT(tg_ext_func(SPV_GLSL_MATRIX_INVERSE)->name[TG_LANG_MSL] == 0);
+    // atomic names in table order
+    static const char* const names[8] = { "x", "cx", "add", "min", "max", "and", "or", "xor" };
+    T_EQ_CSTR(str_from_cstr(tg_atomic_name(SPV_OP_ATOMIC_U_MIN, names)), "min");
+    T_EQ_CSTR(str_from_cstr(tg_atomic_name(SPV_OP_ATOMIC_COMPARE_EXCHANGE, names)), "cx");
+    T_ASSERT(tg_atomic_name(SPV_OP_LOAD, names) == 0);
+    // template substitution
+    tg_t g;
+    spv_module_t m;
+    strbuf_t sb;
+    diag_t d;
+    spv_init(&m, t_arena());
+    init_tg(&g, &m, &sb, &d);
+    T_EQ_CSTR(tg_subst(&g, "@($ > 0)", STR("v"), STR("int")), "int(v > 0)");
+}
+
 void suite_back_textgen(void) {
     RUN(textgen_unique);
     RUN(textgen_float_literal);
@@ -202,4 +256,6 @@ void suite_back_textgen(void) {
     RUN(textgen_forwarding);
     RUN(textgen_member_names);
     RUN(textgen_assign_array);
+    RUN(textgen_literals);
+    RUN(textgen_tables);
 }

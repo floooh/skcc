@@ -125,34 +125,11 @@ static bool ptr_packed(ms_t* c, uint32_t ptr) {
 
 // --- constants ---
 
+// literal forms
+static const tg_lits_t lits = { "", "", "(-2147483647 - 1)", "as_type<float>", false };
+
 static tg_expr_t scalar_const(ms_t* c, const spv_inst_t* t, const uint32_t* v) {
-    tg_t* g = &c->g;
-    if (t->op == SPV_OP_TYPE_FLOAT) {
-        if (!need(c, "double", t->ops[0] != 64)) {
-            return tg_mk(STR("0.0"), TG_PREC_PRIMARY);
-        }
-        float f;
-        memcpy(&f, v, 4);
-        if (isnan(f) || isinf(f)) {
-            return tg_fmt(g, TG_PREC_POSTFIX, "as_type<float>(0x%08xu)", v[0]);
-        }
-        str_t s = tg_float_literal(g, f);
-        return tg_mk(s, (s.ptr[0] == '-') ? TG_PREC_UNARY : TG_PREC_PRIMARY);
-    }
-    if (t->op == SPV_OP_TYPE_INT) {
-        if (!need(c, "64-bit integers", t->ops[0] != 64)) {
-            return tg_mk(STR("0"), TG_PREC_PRIMARY);
-        }
-        if (t->ops[1]) {
-            int32_t i = (int32_t)v[0];
-            if (i == INT32_MIN) {
-                return tg_mk(STR("(-2147483647 - 1)"), TG_PREC_PRIMARY);
-            }
-            return tg_fmt(g, (i < 0) ? TG_PREC_UNARY : TG_PREC_PRIMARY, "%d", i);
-        }
-        return tg_fmt(g, TG_PREC_PRIMARY, "%uu", v[0]);
-    }
-    return tg_mk(v[0] ? STR("true") : STR("false"), TG_PREC_PRIMARY);
+    return tg_scalar_const(&c->g, t, v, &lits);
 }
 
 // brace initializer of a constant (arrays and structs), else its value
@@ -178,31 +155,20 @@ static str_t init_list(ms_t* c, uint32_t id) {
 static tg_expr_t constant(tg_t* g, const spv_inst_t* i) {
     ms_t* c = CTX(g);
     const spv_inst_t* t = def(c, i->type);
-    if (tg_is_aggregate(&c->g, i->type)) {
+    tg_expr_t e;
+    if (tg_is_aggregate(g, i->type)) {
         return tg_mk(tg_name(g, i->id), TG_PREC_PRIMARY);     // program scope constant
     }
-    switch (i->op) {
-        case SPV_OP_CONSTANT_TRUE:
-        case SPV_OP_SPEC_CONSTANT_TRUE:
-            return tg_mk(STR("true"), TG_PREC_PRIMARY);
-        case SPV_OP_CONSTANT_FALSE:
-        case SPV_OP_SPEC_CONSTANT_FALSE:
-            return tg_mk(STR("false"), TG_PREC_PRIMARY);
-        case SPV_OP_CONSTANT:
-        case SPV_OP_SPEC_CONSTANT:
-            return scalar_const(c, t, i->ops);
-        case SPV_OP_CONSTANT_COMPOSITE:
-        case SPV_OP_SPEC_CONSTANT_COMPOSITE:
-            return tg_call(g, base_name(c, i->type).ptr, i->ops, i->num_ops);
-        default: {
-            static const uint32_t zero[2] = { 0, 0 };
-            if ((t->op == SPV_OP_TYPE_VECTOR) || (t->op == SPV_OP_TYPE_MATRIX)) {
-                tg_expr_t z = scalar_const(c, tg_scalar_type(g, t->id), zero);
-                return tg_fmt(g, TG_PREC_POSTFIX, "%.*s(%.*s)", STR_ARG(base_name(c, i->type)), STR_ARG(z.s));
-            }
-            return scalar_const(c, t, zero);
-        }
+    if (tg_constant(g, i, &lits, &e)) {
+        return e;
     }
+    // null and undef: zero
+    static const uint32_t zero[2] = { 0, 0 };
+    if ((t->op == SPV_OP_TYPE_VECTOR) || (t->op == SPV_OP_TYPE_MATRIX)) {
+        tg_expr_t z = scalar_const(c, tg_scalar_type(g, t->id), zero);
+        return tg_fmt(g, TG_PREC_POSTFIX, "%.*s(%.*s)", STR_ARG(base_name(c, i->type)), STR_ARG(z.s));
+    }
+    return scalar_const(c, t, zero);
 }
 
 // --- expressions ---

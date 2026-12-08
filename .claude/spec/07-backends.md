@@ -13,7 +13,12 @@ the reflection data (`spirv/slots`); they don't compute them.
 ## Shared rules (`back/textgen`)
 
 `back/textgen` holds the parts that all text backends share: lookups in
-the module, names, expression strings, and the function body walker. A
+the module, names, expression strings, and the function body walker.
+Also the parts that differ only in names or literal forms: the
+GLSL.std.450 table (a function name per target, GLSL versions), literals
+(`tg_lits_t`: suffixes, `INT_MIN`, NaN/Inf form), constants, the stage IO
+variable walker, atomics, "not supported" errors and resource names.
+Backends keep only their own syntax. A
 backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
 `before_return`) and writes the declarations itself.
 
