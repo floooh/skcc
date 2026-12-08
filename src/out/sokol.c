@@ -4,278 +4,11 @@
 #include <stdarg.h>
 #include <string.h>
 
-typedef struct {
-    arena_t* a;
-    const out_desc_t* d;
-    strbuf_t sb;
-    int indent;
-    str_t mod;          // "<module>_" or ""
-    const char* func_prefix;
-} gen_t;
+typedef out_gen_t gen_t;
 
-static void l(gen_t* g, const char* fmt, ...) {
-    for (int i = 0; i < g->indent; i++) {
-        sb_putc(&g->sb, ' ');
-    }
-    va_list args;
-    va_start(args, fmt);
-    sb_vprintf(&g->sb, fmt, args);
-    va_end(args);
-}
-
-#define l_open(g, ...) do { l(g, __VA_ARGS__); (g)->indent += 4; } while (0)
-#define l_close(g, ...) do { (g)->indent -= 4; l(g, __VA_ARGS__); } while (0)
-
-static int roundup(int v, int r) {
-    return (v + (r - 1)) & ~(r - 1);
-}
-
-static const char* slang_define(slang_t s) {
-    switch (s) {
-        case SLANG_GLSL410:
-        case SLANG_GLSL430: return "SOKOL_GLCORE";
-        case SLANG_GLSL300ES:
-        case SLANG_GLSL310ES: return "SOKOL_GLES3";
-        case SLANG_HLSL4:
-        case SLANG_HLSL5: return "SOKOL_D3D11";
-        case SLANG_METAL_MACOS:
-        case SLANG_METAL_IOS:
-        case SLANG_METAL_SIM: return "SOKOL_METAL";
-        case SLANG_WGSL: return "SOKOL_WGPU";
-        case SLANG_SPIRV_VK: return "SOKOL_VULKAN";
-        default: return "<INVALID>";
-    }
-}
-
-static const char* backend_name(slang_t s) {
-    switch (s) {
-        case SLANG_GLSL410:
-        case SLANG_GLSL430: return "SG_BACKEND_GLCORE";
-        case SLANG_GLSL300ES:
-        case SLANG_GLSL310ES: return "SG_BACKEND_GLES3";
-        case SLANG_HLSL4:
-        case SLANG_HLSL5: return "SG_BACKEND_D3D11";
-        case SLANG_METAL_MACOS: return "SG_BACKEND_METAL_MACOS";
-        case SLANG_METAL_IOS: return "SG_BACKEND_METAL_IOS";
-        case SLANG_METAL_SIM: return "SG_BACKEND_METAL_SIMULATOR";
-        case SLANG_WGSL: return "SG_BACKEND_WGPU";
-        case SLANG_SPIRV_VK: return "SG_BACKEND_VULKAN";
-        default: return "<INVALID>";
-    }
-}
-
-static const char* stage_name(stage_t s) {
-    static const char* names[STAGE_NUM] = { "SG_SHADERSTAGE_VERTEX", "SG_SHADERSTAGE_FRAGMENT", "SG_SHADERSTAGE_COMPUTE" };
-    return names[s];
-}
-
-static const char* sample_type_c(sample_type_t t) {
-    switch (t) {
-        case SAMPLE_TYPE_FLOAT: return "SG_IMAGESAMPLETYPE_FLOAT";
-        case SAMPLE_TYPE_DEPTH: return "SG_IMAGESAMPLETYPE_DEPTH";
-        case SAMPLE_TYPE_SINT: return "SG_IMAGESAMPLETYPE_SINT";
-        case SAMPLE_TYPE_UINT: return "SG_IMAGESAMPLETYPE_UINT";
-        case SAMPLE_TYPE_UNFILTERABLE_FLOAT: return "SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT";
-        default: return "INVALID";
-    }
-}
-
-static const char* sampler_type_c(sampler_type_t t) {
-    switch (t) {
-        case SAMPLER_TYPE_FILTERING: return "SG_SAMPLERTYPE_FILTERING";
-        case SAMPLER_TYPE_COMPARISON: return "SG_SAMPLERTYPE_COMPARISON";
-        case SAMPLER_TYPE_NONFILTERING: return "SG_SAMPLERTYPE_NONFILTERING";
-        default: return "INVALID";
-    }
-}
-
-static const char* attr_base_type(refl_base_t b) {
-    switch (b) {
-        case REFL_BASE_FLOAT: return "SG_SHADERATTRBASETYPE_FLOAT";
-        case REFL_BASE_INT: return "SG_SHADERATTRBASETYPE_SINT";
-        case REFL_BASE_UINT: return "SG_SHADERATTRBASETYPE_UINT";
-        default: return "INVALID";
-    }
-}
-
-// sokol-shdc uniform type: float, float2..4, int, int2..4, mat4 (else NULL)
-static const char* uniform_type(const refl_type_t* t) {
-    static const char* floats[4] = { "SG_UNIFORMTYPE_FLOAT", "SG_UNIFORMTYPE_FLOAT2", "SG_UNIFORMTYPE_FLOAT3", "SG_UNIFORMTYPE_FLOAT4" };
-    static const char* ints[4] = { "SG_UNIFORMTYPE_INT", "SG_UNIFORMTYPE_INT2", "SG_UNIFORMTYPE_INT3", "SG_UNIFORMTYPE_INT4" };
-    if ((t->rows < 1) || (t->rows > 4)) {
-        return 0;
-    }
-    if ((t->base == REFL_BASE_FLOAT) && (t->cols == 1)) {
-        return floats[t->rows - 1];
-    }
-    if ((t->base == REFL_BASE_INT) && (t->cols == 1)) {
-        return ints[t->rows - 1];
-    }
-    if ((t->base == REFL_BASE_FLOAT) && (t->cols == 4) && (t->rows == 4)) {
-        return "SG_UNIFORMTYPE_MAT4";
-    }
-    return 0;
-}
-
-static const char* flattened_type(const refl_type_t* t) {
-    if ((t->base == REFL_BASE_FLOAT) && ((t->cols == 1) || ((t->cols == 4) && (t->rows == 4)))) {
-        return "SG_UNIFORMTYPE_FLOAT4";
-    }
-    if ((t->base == REFL_BASE_INT) && (t->cols == 1)) {
-        return "SG_UNIFORMTYPE_INT4";
-    }
-    return "INVALID";
-}
-
-static bool is_glsl(slang_t s) {
-    return slang_family(s) == FAMILY_GLSL;
-}
-
-static bool is_hlsl(slang_t s) {
-    return slang_family(s) == FAMILY_HLSL;
-}
-
-static bool is_msl(slang_t s) {
-    return slang_family(s) == FAMILY_MSL;
-}
-
-static bool is_wgsl(slang_t s) {
-    return slang_family(s) == FAMILY_WGSL;
-}
-
-static bool is_spirv(slang_t s) {
-    return slang_family(s) == FAMILY_SPIRV;
-}
-
-static const char* bool_str(bool b) {
-    return b ? "true" : "false";
-}
-
-// @ctype mapping of a GLSL type name, or NULL
-static const input_ctype_t* ctype(gen_t* g, const refl_type_t* t) {
-    const char* gt = refl_type_glsl(t);
-    for (int i = 0; i < g->d->inp->ctypes.len; i++) {
-        if (str_eq_cstr(g->d->inp->ctypes.items[i].glsl_type, gt)) {
-            return &g->d->inp->ctypes.items[i];
-        }
-    }
-    return 0;
-}
-
-static str_t struct_name(gen_t* g, str_t name) {
-    return str_fmt(g->a, "%.*s%.*s_t", STR_ARG(g->mod), STR_ARG(name));
-}
-
-// --- comment header ---
-
-// comment block line, empty lines without indentation
-static void cbl(gen_t* g, const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    str_t s = str_vfmt(g->a, fmt, args);
-    va_end(args);
-    if (!str_eq_cstr(s, "\n")) {
-        for (int i = 0; i < g->indent + 4; i++) {
-            sb_putc(&g->sb, ' ');
-        }
-    }
-    sb_put(&g->sb, s);
-}
-
-static void gen_header(gen_t* g) {
-    const out_desc_t* d = g->d;
-    const refl_t* r = d->refl;
-    l(g, "/*\n");
-    cbl(g, "#version:%d# (machine generated, don't edit!)\n", d->genver);
-    cbl(g, "\n");
-    cbl(g, "Generated by skcc (sokol-shdc compatible)\n");
-    cbl(g, "\n");
-    if (!d->no_log_cmdline) {
-        cbl(g, "Cmdline:\n");
-        g->indent += 4;
-        cbl(g, "%.*s\n", STR_ARG(d->cmdline));
-        g->indent -= 4;
-        cbl(g, "\n");
-    }
-    cbl(g, "Overview:\n");
-    cbl(g, "=========\n");
-    for (int i = 0; i < r->programs.len; i++) {
-        const refl_program_t* p = &r->programs.items[i];
-        cbl(g, "Shader program: '%.*s':\n", STR_ARG(p->name));
-        g->indent += 4;
-        cbl(g, "Get shader desc: %.*s%.*s_shader_desc(sg_query_backend());\n", STR_ARG(g->mod), STR_ARG(p->name));
-        static const char* kinds[STAGE_NUM] = { "Vertex", "Fragment", "Compute" };
-        for (int s = 0; s < STAGE_NUM; s++) {
-            if (p->stages[s]) {
-                cbl(g, "%s Shader: %.*s\n", kinds[s], STR_ARG(p->stages[s]->snippet_name));
-            }
-        }
-        if (p->stages[STAGE_VS]) {
-            cbl(g, "Attributes:\n");
-            g->indent += 4;
-            for (int k = 0; k < REFL_MAX_ATTRS; k++) {
-                const refl_attr_t* a = &p->stages[STAGE_VS]->inputs[k];
-                if (a->slot >= 0) {
-                    cbl(g, "ATTR_%.*s%.*s_%.*s => %d\n", STR_ARG(g->mod), STR_ARG(p->name), STR_ARG(a->name), a->slot);
-                }
-            }
-            g->indent -= 4;
-        }
-        g->indent -= 4;
-    }
-    cbl(g, "Bindings:\n");
-    g->indent += 4;
-    const refl_bindings_t* b = &r->bindings;
-    for (int i = 0; i < b->ubs.len; i++) {
-        const refl_ub_t* ub = &b->ubs.items[i];
-        cbl(g, "Uniform block '%.*s':\n", STR_ARG(ub->name));
-        g->indent += 4;
-        cbl(g, "C struct: %.*s\n", STR_ARG(struct_name(g, ub->name)));
-        cbl(g, "Bind slot: UB_%.*s%.*s => %d\n", STR_ARG(g->mod), STR_ARG(ub->name), ub->slot);
-        g->indent -= 4;
-    }
-    for (int i = 0; i < b->sbufs.len; i++) {
-        const refl_sbuf_t* sb = &b->sbufs.items[i];
-        cbl(g, "Storage buffer '%.*s':\n", STR_ARG(sb->name));
-        g->indent += 4;
-        str_t item = (sb->layout.num_items > 0) ? sb->layout.items[0].struct_name : STR("");
-        cbl(g, "C struct: %.*s\n", STR_ARG(struct_name(g, item)));
-        cbl(g, "Bind slot: VIEW_%.*s%.*s => %d\n", STR_ARG(g->mod), STR_ARG(sb->name), sb->slot);
-        cbl(g, "Readonly: %s\n", bool_str(sb->readonly));
-        g->indent -= 4;
-    }
-    for (int i = 0; i < b->simgs.len; i++) {
-        const refl_simg_t* si = &b->simgs.items[i];
-        cbl(g, "Storage image '%.*s':\n", STR_ARG(si->name));
-        g->indent += 4;
-        const char* pf = refl_pixel_format_name(si->format);
-        cbl(g, "Bind slot: VIEW_%.*s%.*s => %d\n", STR_ARG(g->mod), STR_ARG(si->name), si->slot);
-        cbl(g, "Image type: %s\n", refl_image_type_name(si->type));
-        cbl(g, "Access format: %s\n", pf ? pf : "INVALID");
-        cbl(g, "Writeonly: %s\n", bool_str(si->writeonly));
-        g->indent -= 4;
-    }
-    for (int i = 0; i < b->textures.len; i++) {
-        const refl_texture_t* t = &b->textures.items[i];
-        cbl(g, "Texture '%.*s':\n", STR_ARG(t->name));
-        g->indent += 4;
-        cbl(g, "Image type: %s\n", refl_image_type_name(t->type));
-        cbl(g, "Sample type: %s\n", sample_type_c(t->sample_type));
-        cbl(g, "Multisampled: %s\n", bool_str(t->multisampled));
-        cbl(g, "Bind slot: VIEW_%.*s%.*s => %d\n", STR_ARG(g->mod), STR_ARG(t->name), t->slot);
-        g->indent -= 4;
-    }
-    for (int i = 0; i < b->samplers.len; i++) {
-        const refl_sampler_t* s = &b->samplers.items[i];
-        cbl(g, "Sampler '%.*s':\n", STR_ARG(s->name));
-        g->indent += 4;
-        cbl(g, "Type: %s\n", sampler_type_c(s->type));
-        cbl(g, "Bind slot: SMP_%.*s%.*s => %d\n", STR_ARG(g->mod), STR_ARG(s->name), s->slot);
-        g->indent -= 4;
-    }
-    g->indent -= 4;
-    l(g, "*/\n");
-}
+#define l out_l
+#define l_open OUT_OPEN
+#define l_close OUT_CLOSE
 
 // --- declarations ---
 
@@ -305,7 +38,7 @@ static void gen_prerequisites(gen_t* g) {
     if (d->impl) {
         for (int i = 0; i < d->refl->programs.len; i++) {
             str_t pn = d->refl->programs.items[i].name;
-            str_t m = g->mod;
+            str_t m = g->prefix;
             l(g, "const sg_shader_desc* %.*s%.*s_shader_desc(sg_backend backend);\n", STR_ARG(m), STR_ARG(pn));
             if (d->reflection) {
                 l(g, "int %.*s%.*s_attr_slot(const char* attr_name);\n", STR_ARG(m), STR_ARG(pn));
@@ -328,9 +61,9 @@ static void gen_consts(gen_t* g) {
         const input_const_t* c = &inp->consts.items[i];
         const char* suffix = (c->type == CONST_TYPE_UINT) ? "u" : "";
         if (c->type == CONST_TYPE_BOOL) {
-            l(g, "#define %.*s%.*s (%s)\n", STR_ARG(g->mod), STR_ARG(c->name), c->value ? "true" : "false");
+            l(g, "#define %.*s%.*s (%s)\n", STR_ARG(g->prefix), STR_ARG(c->name), c->value ? "true" : "false");
         } else {
-            l(g, "#define %.*s%.*s (%lld%s)\n", STR_ARG(g->mod), STR_ARG(c->name), (long long)c->value, suffix);
+            l(g, "#define %.*s%.*s (%lld%s)\n", STR_ARG(g->prefix), STR_ARG(c->name), (long long)c->value, suffix);
         }
     }
 }
@@ -345,32 +78,32 @@ static void gen_slot_consts(gen_t* g) {
         for (int k = 0; k < REFL_MAX_ATTRS; k++) {
             const refl_attr_t* a = &p->stages[STAGE_VS]->inputs[k];
             if (a->slot >= 0) {
-                l(g, "#define ATTR_%.*s%.*s_%.*s (%d)\n", STR_ARG(g->mod), STR_ARG(p->name), STR_ARG(a->name), a->slot);
+                l(g, "#define ATTR_%.*s%.*s_%.*s (%d)\n", STR_ARG(g->prefix), STR_ARG(p->name), STR_ARG(a->name), a->slot);
             }
         }
     }
     const refl_bindings_t* b = &r->bindings;
     for (int i = 0; i < b->ubs.len; i++) {
-        l(g, "#define UB_%.*s%.*s (%d)\n", STR_ARG(g->mod), STR_ARG(b->ubs.items[i].name), b->ubs.items[i].slot);
+        l(g, "#define UB_%.*s%.*s (%d)\n", STR_ARG(g->prefix), STR_ARG(b->ubs.items[i].name), b->ubs.items[i].slot);
     }
     for (int i = 0; i < b->sbufs.len; i++) {
-        l(g, "#define VIEW_%.*s%.*s (%d)\n", STR_ARG(g->mod), STR_ARG(b->sbufs.items[i].name), b->sbufs.items[i].slot);
+        l(g, "#define VIEW_%.*s%.*s (%d)\n", STR_ARG(g->prefix), STR_ARG(b->sbufs.items[i].name), b->sbufs.items[i].slot);
     }
     for (int i = 0; i < b->simgs.len; i++) {
-        l(g, "#define VIEW_%.*s%.*s (%d)\n", STR_ARG(g->mod), STR_ARG(b->simgs.items[i].name), b->simgs.items[i].slot);
+        l(g, "#define VIEW_%.*s%.*s (%d)\n", STR_ARG(g->prefix), STR_ARG(b->simgs.items[i].name), b->simgs.items[i].slot);
     }
     for (int i = 0; i < b->textures.len; i++) {
-        l(g, "#define VIEW_%.*s%.*s (%d)\n", STR_ARG(g->mod), STR_ARG(b->textures.items[i].name), b->textures.items[i].slot);
+        l(g, "#define VIEW_%.*s%.*s (%d)\n", STR_ARG(g->prefix), STR_ARG(b->textures.items[i].name), b->textures.items[i].slot);
     }
     for (int i = 0; i < b->samplers.len; i++) {
-        l(g, "#define SMP_%.*s%.*s (%d)\n", STR_ARG(g->mod), STR_ARG(b->samplers.items[i].name), b->samplers.items[i].slot);
+        l(g, "#define SMP_%.*s%.*s (%d)\n", STR_ARG(g->prefix), STR_ARG(b->samplers.items[i].name), b->samplers.items[i].slot);
     }
 }
 
 static void gen_ub_decl(gen_t* g, const refl_ub_t* ub) {
     l(g, "#pragma pack(push,1)\n");
     int cur = 0;
-    str_t sn = struct_name(g, ub->name);
+    str_t sn = out_struct_name(g, ub->name);
     l_open(g, "SOKOL_SHDC_ALIGN(%d) typedef struct %.*s {\n", ub->layout.align, STR_ARG(sn));
     for (int i = 0; i < ub->layout.num_items; i++) {
         const refl_type_t* u = &ub->layout.items[i];
@@ -378,7 +111,7 @@ static void gen_ub_decl(gen_t* g, const refl_ub_t* ub) {
             l(g, "uint8_t _pad_%d[%d];\n", cur, u->offset - cur);
             cur = u->offset;
         }
-        const input_ctype_t* ct = ctype(g, u);
+        const input_ctype_t* ct = out_ctype(g, u);
         if (ct) {
             if (u->array_count == 0) {
                 l(g, "%.*s %.*s;\n", STR_ARG(ct->c_type), STR_ARG(u->name));
@@ -386,7 +119,7 @@ static void gen_ub_decl(gen_t* g, const refl_ub_t* ub) {
                 l(g, "%.*s %.*s[%d];\n", STR_ARG(ct->c_type), STR_ARG(u->name), u->array_count);
             }
         } else {
-            const char* ut = uniform_type(u);
+            const char* ut = out_uniform_type(u);
             const char* base = ((u->base == REFL_BASE_INT) ? "int" : "float");
             int n = !ut ? 0 : (u->cols == 4) ? 16 : u->rows;
             if (u->array_count == 0) {
@@ -405,7 +138,7 @@ static void gen_ub_decl(gen_t* g, const refl_ub_t* ub) {
         }
         cur += u->size;
     }
-    int r16 = roundup(cur, 16);
+    int r16 = out_roundup(cur, 16);
     if (cur < r16) {
         l(g, "uint8_t _pad_%d[%d];\n", cur, r16 - cur);
     }
@@ -429,8 +162,8 @@ static void gen_struct_interior(gen_t* g, const refl_type_t* st, int pad_to) {
             } else {
                 l_close(g, "} %.*s[%d];\n", STR_ARG(it->name), it->array_count);
             }
-        } else if (ctype(g, it)) {
-            const input_ctype_t* ct = ctype(g, it);
+        } else if (out_ctype(g, it)) {
+            const input_ctype_t* ct = out_ctype(g, it);
             if (it->array_count == 0) {
                 l(g, "%.*s %.*s;\n", STR_ARG(ct->c_type), STR_ARG(it->name));
             } else {
@@ -471,267 +204,38 @@ static void gen_struct_interior(gen_t* g, const refl_type_t* st, int pad_to) {
 
 static void gen_sbuf_decl(gen_t* g, const refl_type_t* st) {
     l(g, "#pragma pack(push,1)\n");
-    str_t sn = struct_name(g, st->struct_name);
+    str_t sn = out_struct_name(g, st->struct_name);
     l_open(g, "SOKOL_SHDC_ALIGN(%d) typedef struct %.*s {\n", st->align, STR_ARG(sn));
     gen_struct_interior(g, st, st->size);
     l_close(g, "} %.*s;\n", STR_ARG(sn));
     l(g, "#pragma pack(pop)\n");
 }
 
-// --- shader arrays ---
-
-// a line for a C block comment: "/*" and "*/" broken up, tabs as spaces, no '\r'
-static str_t comment_safe(gen_t* g, str_t line) {
-    strbuf_t sb;
-    sb_init(&sb, g->a);
-    for (int i = 0; i < line.len; i++) {
-        char ch = line.ptr[i];
-        char nx = (i + 1 < line.len) ? line.ptr[i + 1] : 0;
-        if ((ch == '/') && (nx == '*')) {
-            sb_puts(&sb, "/_");
-            i++;
-        } else if ((ch == '*') && (nx == '/')) {
-            sb_puts(&sb, "_/");
-            i++;
-        } else if (ch == '\t') {
-            sb_putc(&sb, ' ');
-        } else if (ch != '\r') {
-            sb_putc(&sb, ch);
-        }
-    }
-    return sb_str(&sb);
-}
-
-// each array: the readable source as a comment, then the bytes
-static void gen_shader_arrays(gen_t* g) {
-    out_shaders_t shaders = out_shaders(g->a, g->d);
-    for (int i = 0; i < shaders.len; i++) {
-        const out_shader_t* s = &shaders.items[i];
-        l(g, "/*\n");
-        str_t rest = s->text, line;
-        while (out_next_line(&rest, &line)) {
-            cbl(g, "%.*s\n", STR_ARG(comment_safe(g, line)));
-        }
-        l(g, "*/\n");
-        if (g->d->ifdef) {
-            l(g, "#if defined(%s)\n", slang_define(s->slang));
-        }
-        l(g, "static const uint8_t %.*s%.*s_%s_%s[%d] = {\n", STR_ARG(g->mod), STR_ARG(s->snippet), s->kind, slang_name(s->slang), s->data.len);
-        out_bytes(&g->sb, s->data);
-        l(g, "\n};\n");
-        if (g->d->ifdef) {
-            l(g, "#endif\n");
-        }
-    }
-}
-
 // --- shader desc functions ---
 
 static void gen_desc_func(gen_t* g, const refl_program_t* p) {
     const out_desc_t* d = g->d;
-    const refl_bindings_t* b = &p->bindings;
-    l_open(g, "%sconst sg_shader_desc* %.*s%.*s_shader_desc(sg_backend backend) {\n", g->func_prefix, STR_ARG(g->mod), STR_ARG(p->name));
+    l_open(g, "%sconst sg_shader_desc* %.*s%.*s_shader_desc(sg_backend backend) {\n", g->func_prefix, STR_ARG(g->prefix), STR_ARG(p->name));
     for (int si = 0; si < SLANG_NUM; si++) {
         slang_t sl = (slang_t)si;
         if (!(d->slangs & SLANG_BIT(sl))) {
             continue;
         }
         if (d->ifdef) {
-            l(g, "#if defined(%s)\n", slang_define(sl));
+            l(g, "#if defined(%s)\n", out_slang_define(sl));
         }
-        l_open(g, "if (backend == %s) {\n", backend_name(sl));
+        l_open(g, "if (backend == %s) {\n", out_backend_name(sl));
         l(g, "static sg_shader_desc desc;\n");
         l(g, "static bool valid;\n");
         l_open(g, "if (!valid) {\n");
         l(g, "valid = true;\n");
-        static const char* funcs[STAGE_NUM] = { "desc.vertex_func", "desc.fragment_func", "desc.compute_func" };
-        for (int s = 0; s < STAGE_NUM; s++) {
-            const refl_stage_t* st = p->stages[s];
-            if (!st) {
-                continue;
-            }
-            str_t bin = out_binary(g->d, sl, st->snippet);
-            if (bin.len > 0) {
-                // sokol-shdc: no d3d11_target for bytecode
-                l(g, "%s.bytecode.ptr = %.*s%.*s_bytecode_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
-                l(g, "%s.bytecode.size = %d;\n", funcs[s], bin.len);
-            } else {
-                l(g, "%s.source = (const char*)%.*s%.*s_source_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
-                const char* tgt = out_hlsl_target(sl, (stage_t)s);
-                if (tgt) {
-                    l(g, "%s.d3d11_target = \"%s\";\n", funcs[s], tgt);
-                }
-            }
-            l(g, "%s.entry = \"%s\";\n", funcs[s], out_entry_name(sl));
-        }
-        if (is_msl(sl) && p->stages[STAGE_CS]) {
-            const refl_stage_t* cs = p->stages[STAGE_CS];
-            l(g, "desc.mtl_threads_per_threadgroup.x = %d;\n", cs->wg_size[0]);
-            l(g, "desc.mtl_threads_per_threadgroup.y = %d;\n", cs->wg_size[1]);
-            l(g, "desc.mtl_threads_per_threadgroup.z = %d;\n", cs->wg_size[2]);
-        }
-        if (p->stages[STAGE_VS]) {
-            for (int k = 0; k < REFL_MAX_ATTRS; k++) {
-                const refl_attr_t* a = &p->stages[STAGE_VS]->inputs[k];
-                if (a->slot < 0) {
-                    continue;
-                }
-                l(g, "desc.attrs[%d].base_type = %s;\n", k, attr_base_type(a->type.base));
-                if (is_glsl(sl)) {
-                    l(g, "desc.attrs[%d].glsl_name = \"%.*s\";\n", k, STR_ARG(a->name));
-                } else if (is_hlsl(sl)) {
-                    l(g, "desc.attrs[%d].hlsl_sem_name = \"TEXCOORD\";\n", k);
-                    l(g, "desc.attrs[%d].hlsl_sem_index = %d;\n", k, a->slot);
-                }
-            }
-        }
-        for (int slot = 0; slot < REFL_MAX_UBS; slot++) {
-            for (int i = 0; i < b->ubs.len; i++) {
-                const refl_ub_t* ub = &b->ubs.items[i];
-                if (ub->slot != slot) {
-                    continue;
-                }
-                str_t ubn = str_fmt(g->a, "desc.uniform_blocks[%d]", slot);
-                l(g, "%.*s.stage = %s;\n", STR_ARG(ubn), stage_name(ub->stage));
-                l(g, "%.*s.layout = SG_UNIFORMLAYOUT_STD140;\n", STR_ARG(ubn));
-                l(g, "%.*s.size = %d;\n", STR_ARG(ubn), roundup(ub->layout.size, 16));
-                if (is_hlsl(sl)) {
-                    l(g, "%.*s.hlsl_register_b_n = %d;\n", STR_ARG(ubn), ub->hlsl_b);
-                } else if (is_msl(sl)) {
-                    l(g, "%.*s.msl_buffer_n = %d;\n", STR_ARG(ubn), ub->msl_buffer);
-                } else if (is_wgsl(sl)) {
-                    l(g, "%.*s.wgsl_group0_binding_n = %d;\n", STR_ARG(ubn), ub->wgsl_binding);
-                } else if (is_spirv(sl)) {
-                    l(g, "%.*s.spirv_set0_binding_n = %d;\n", STR_ARG(ubn), ub->spirv_binding);
-                } else if (is_glsl(sl) && (ub->layout.num_items > 0)) {
-                    if (ub->flattened) {
-                        l(g, "%.*s.glsl_uniforms[0].type = %s;\n", STR_ARG(ubn), flattened_type(&ub->layout.items[0]));
-                        l(g, "%.*s.glsl_uniforms[0].array_count = %d;\n", STR_ARG(ubn), roundup(ub->layout.size, 16) / 16);
-                        l(g, "%.*s.glsl_uniforms[0].glsl_name = \"%.*s\";\n", STR_ARG(ubn), STR_ARG(ub->name));
-                    } else {
-                        str_t inst = out_ub_inst_name(d, p, ub, sl);
-                        for (int u = 0; u < ub->layout.num_items; u++) {
-                            const refl_type_t* it = &ub->layout.items[u];
-                            const char* ut = uniform_type(it);
-                            l(g, "%.*s.glsl_uniforms[%d].type = %s;\n", STR_ARG(ubn), u, ut ? ut : "INVALID");
-                            l(g, "%.*s.glsl_uniforms[%d].array_count = %d;\n", STR_ARG(ubn), u, it->array_count);
-                            l(g, "%.*s.glsl_uniforms[%d].glsl_name = \"%.*s.%.*s\";\n", STR_ARG(ubn), u, STR_ARG(inst), STR_ARG(it->name));
-                        }
-                    }
-                }
-            }
-        }
-        for (int slot = 0; slot < REFL_MAX_VIEWS; slot++) {
-            for (int i = 0; i < b->textures.len; i++) {
-                const refl_texture_t* t = &b->textures.items[i];
-                if (t->slot != slot) {
-                    continue;
-                }
-                str_t tn = str_fmt(g->a, "desc.views[%d].texture", slot);
-                l(g, "%.*s.stage = %s;\n", STR_ARG(tn), stage_name(t->stage));
-                l(g, "%.*s.image_type = %s;\n", STR_ARG(tn), refl_image_type_name(t->type));
-                l(g, "%.*s.sample_type = %s;\n", STR_ARG(tn), sample_type_c(t->sample_type));
-                l(g, "%.*s.multisampled = %s;\n", STR_ARG(tn), bool_str(t->multisampled));
-                if (is_hlsl(sl)) {
-                    l(g, "%.*s.hlsl_register_t_n = %d;\n", STR_ARG(tn), t->hlsl_t);
-                } else if (is_msl(sl)) {
-                    l(g, "%.*s.msl_texture_n = %d;\n", STR_ARG(tn), t->msl_texture);
-                } else if (is_wgsl(sl)) {
-                    l(g, "%.*s.wgsl_group1_binding_n = %d;\n", STR_ARG(tn), t->wgsl_binding);
-                } else if (is_spirv(sl)) {
-                    l(g, "%.*s.spirv_set1_binding_n = %d;\n", STR_ARG(tn), t->spirv_binding);
-                }
-            }
-            for (int i = 0; i < b->sbufs.len; i++) {
-                const refl_sbuf_t* sb = &b->sbufs.items[i];
-                if (sb->slot != slot) {
-                    continue;
-                }
-                str_t sbn = str_fmt(g->a, "desc.views[%d].storage_buffer", slot);
-                l(g, "%.*s.stage = %s;\n", STR_ARG(sbn), stage_name(sb->stage));
-                l(g, "%.*s.readonly = %s;\n", STR_ARG(sbn), bool_str(sb->readonly));
-                if (is_hlsl(sl)) {
-                    if (sb->hlsl_t >= 0) {
-                        l(g, "%.*s.hlsl_register_t_n = %d;\n", STR_ARG(sbn), sb->hlsl_t);
-                    }
-                    if (sb->hlsl_u >= 0) {
-                        l(g, "%.*s.hlsl_register_u_n = %d;\n", STR_ARG(sbn), sb->hlsl_u);
-                    }
-                } else if (is_msl(sl)) {
-                    l(g, "%.*s.msl_buffer_n = %d;\n", STR_ARG(sbn), sb->msl_buffer);
-                } else if (is_wgsl(sl)) {
-                    l(g, "%.*s.wgsl_group1_binding_n = %d;\n", STR_ARG(sbn), sb->wgsl_binding);
-                } else if (is_spirv(sl)) {
-                    l(g, "%.*s.spirv_set1_binding_n = %d;\n", STR_ARG(sbn), sb->spirv_binding);
-                } else if (is_glsl(sl)) {
-                    l(g, "%.*s.glsl_binding_n = %d;\n", STR_ARG(sbn), sb->glsl_binding);
-                }
-            }
-            for (int i = 0; i < b->simgs.len; i++) {
-                const refl_simg_t* si2 = &b->simgs.items[i];
-                if (si2->slot != slot) {
-                    continue;
-                }
-                str_t sin = str_fmt(g->a, "desc.views[%d].storage_image", slot);
-                const char* pf = refl_pixel_format_name(si2->format);
-                l(g, "%.*s.stage = %s;\n", STR_ARG(sin), stage_name(si2->stage));
-                l(g, "%.*s.image_type = %s;\n", STR_ARG(sin), refl_image_type_name(si2->type));
-                l(g, "%.*s.access_format = %s;\n", STR_ARG(sin), pf ? pf : "INVALID");
-                l(g, "%.*s.writeonly = %s;\n", STR_ARG(sin), bool_str(si2->writeonly));
-                if (is_hlsl(sl)) {
-                    l(g, "%.*s.hlsl_register_u_n = %d;\n", STR_ARG(sin), si2->hlsl_u);
-                } else if (is_msl(sl)) {
-                    l(g, "%.*s.msl_texture_n = %d;\n", STR_ARG(sin), si2->msl_texture);
-                } else if (is_wgsl(sl)) {
-                    l(g, "%.*s.wgsl_group1_binding_n = %d;\n", STR_ARG(sin), si2->wgsl_binding);
-                } else if (is_spirv(sl)) {
-                    l(g, "%.*s.spirv_set1_binding_n = %d;\n", STR_ARG(sin), si2->spirv_binding);
-                } else if (is_glsl(sl)) {
-                    l(g, "%.*s.glsl_binding_n = %d;\n", STR_ARG(sin), si2->glsl_binding);
-                }
-            }
-        }
-        for (int slot = 0; slot < REFL_MAX_SAMPLERS; slot++) {
-            for (int i = 0; i < b->samplers.len; i++) {
-                const refl_sampler_t* s = &b->samplers.items[i];
-                if (s->slot != slot) {
-                    continue;
-                }
-                str_t sn = str_fmt(g->a, "desc.samplers[%d]", slot);
-                l(g, "%.*s.stage = %s;\n", STR_ARG(sn), stage_name(s->stage));
-                l(g, "%.*s.sampler_type = %s;\n", STR_ARG(sn), sampler_type_c(s->type));
-                if (is_hlsl(sl)) {
-                    l(g, "%.*s.hlsl_register_s_n = %d;\n", STR_ARG(sn), s->hlsl_s);
-                } else if (is_msl(sl)) {
-                    l(g, "%.*s.msl_sampler_n = %d;\n", STR_ARG(sn), s->msl_sampler);
-                } else if (is_wgsl(sl)) {
-                    l(g, "%.*s.wgsl_group1_binding_n = %d;\n", STR_ARG(sn), s->wgsl_binding);
-                } else if (is_spirv(sl)) {
-                    l(g, "%.*s.spirv_set1_binding_n = %d;\n", STR_ARG(sn), s->spirv_binding);
-                }
-            }
-        }
-        for (int slot = 0; slot < REFL_MAX_PAIRS; slot++) {
-            for (int i = 0; i < b->pairs.len; i++) {
-                const refl_pair_t* tp = &b->pairs.items[i];
-                if (tp->slot != slot) {
-                    continue;
-                }
-                str_t tsn = str_fmt(g->a, "desc.texture_sampler_pairs[%d]", slot);
-                l(g, "%.*s.stage = %s;\n", STR_ARG(tsn), stage_name(tp->stage));
-                l(g, "%.*s.view_slot = %d;\n", STR_ARG(tsn), out_view_slot(b, tp->tex_name));
-                l(g, "%.*s.sampler_slot = %d;\n", STR_ARG(tsn), out_sampler_slot(b, tp->smp_name));
-                if (is_glsl(sl)) {
-                    l(g, "%.*s.glsl_name = \"%.*s\";\n", STR_ARG(tsn), STR_ARG(tp->name));
-                }
-            }
-        }
-        l(g, "desc.label = \"%.*s%.*s_shader\";\n", STR_ARG(g->mod), STR_ARG(p->name));
+        out_gen_desc_fields(g, p, sl);
+        l(g, "desc.label = \"%.*s%.*s_shader\";\n", STR_ARG(g->prefix), STR_ARG(p->name));
         l_close(g, "}\n");
         l(g, "return &desc;\n");
         l_close(g, "}\n");
         if (d->ifdef) {
-            l(g, "#endif /* %s */\n", slang_define(sl));
+            l(g, "#endif /* %s */\n", out_slang_define(sl));
         }
     }
     l(g, "return 0;\n");
@@ -741,7 +245,7 @@ static void gen_desc_func(gen_t* g, const refl_program_t* p) {
 // --- reflection functions ---
 
 static void refl_func_begin(gen_t* g, const char* ret, str_t prog, const char* fn, const char* params, const char* voids) {
-    l_open(g, "%s%s %.*s%.*s_%s(%s) {\n", g->func_prefix, ret, STR_ARG(g->mod), STR_ARG(prog), fn, params);
+    l_open(g, "%s%s %.*s%.*s_%s(%s) {\n", g->func_prefix, ret, STR_ARG(g->prefix), STR_ARG(prog), fn, params);
     l(g, "%s\n", voids);
 }
 
@@ -792,7 +296,7 @@ static void gen_refl_funcs(gen_t* g, const refl_program_t* p) {
     l_close(g, "}\n");
     refl_func_begin(g, "size_t", p->name, "uniformblock_size", "const char* ub_name", "(void)ub_name;");
     for (int i = 0; i < b->ubs.len; i++) {
-        str_t sn = struct_name(g, b->ubs.items[i].name);
+        str_t sn = out_struct_name(g, b->ubs.items[i].name);
         refl_case(g, "ub_name", b->ubs.items[i].name, "sizeof(%.*s)", STR_ARG(sn));
     }
     l(g, "return 0;\n");
@@ -819,7 +323,7 @@ static void gen_refl_funcs(gen_t* g, const refl_program_t* p) {
         l_open(g, "if (0 == strcmp(ub_name, \"%.*s\")) {\n", STR_ARG(ub->name));
         for (int u = 0; u < ub->layout.num_items; u++) {
             const refl_type_t* it = &ub->layout.items[u];
-            const char* ut = uniform_type(it);
+            const char* ut = out_uniform_type(it);
             l_open(g, "if (0 == strcmp(u_name, \"%.*s\")) {\n", STR_ARG(it->name));
             l(g, "res.type = %s;\n", ut ? ut : "INVALID");
             l(g, "res.array_count = %d;\n", it->array_count);
@@ -847,18 +351,14 @@ static void gen_refl_funcs(gen_t* g, const refl_program_t* p) {
 
 str_t out_sokol(arena_t* a, const out_desc_t* desc) {
     gen_t g;
-    memset(&g, 0, sizeof(g));
-    g.a = a;
-    g.d = desc;
-    sb_init(&g.sb, a);
-    g.mod = out_prefix(a, desc);
+    out_gen_init(&g, a, desc, OUT_LANG_C);
     g.func_prefix = desc->impl ? "" : "static inline ";
 
     l(&g, "#pragma once\n");
     for (int i = 0; i < desc->inp->headers.len; i++) {
         l(&g, "%.*s\n", STR_ARG(desc->inp->headers.items[i]));
     }
-    gen_header(&g);
+    out_gen_header(&g);
     gen_prerequisites(&g);
     gen_consts(&g);
     gen_slot_consts(&g);
@@ -871,7 +371,7 @@ str_t out_sokol(arena_t* a, const out_desc_t* desc) {
     if (desc->impl) {
         l(&g, "#if defined(SOKOL_SHDC_IMPL)\n");
     }
-    gen_shader_arrays(&g);
+    out_gen_shader_arrays(&g);
     for (int i = 0; i < desc->refl->programs.len; i++) {
         gen_desc_func(&g, &desc->refl->programs.items[i]);
     }
