@@ -4,8 +4,9 @@
 # Selects .vert/.frag/.comp files with '#version 430'..'460' that glslang
 # compiles without errors and that use only core 4.50 extensions, wraps each
 # into the sokol input format and runs skcc.
+# Phases from 'lower' on also run spirv-val on the SPIR-V (when it exists).
 # Usage: tests/glslang_corpus.sh [phase] (default: parse)
-# Env: SKCC (binary), GLSLANG_TEST_DIR
+# Env: SKCC (binary), GLSLANG_TEST_DIR, SPIRV_VAL
 PHASE=${1:-parse}
 SKCC=${SKCC:-$(dirname $0)/../.fibs/dist/macos-ninja-debug/skcc}
 T=${GLSLANG_TEST_DIR:-$HOME/projects/sokol-tools/ext/glslang/Test}
@@ -28,8 +29,15 @@ EXPECTED="spv.atomic.comp spv.noBuiltInLoc.vert spv.460.frag atomic_uint.frag gl
  460.vert spv.460.vert spv.460.comp reflection.vert reflection.options.vert spv.uniformInitializer.frag
  spv.uniformInitializerStruct.frag glsl.-P.function.frag spv.unit1.frag spv.exportFunctions.comp
  spv.hlslOffsets.vert spv.functionNestedOpaque.vert spv.textureBuffer.vert"
+VAL=${SPIRV_VAL:-$(dirname $0)/../.tools/bin/spirv-val}
+SAVE=""
+case $PHASE in lower|opt) [ -x "$VAL" ] && SAVE="--save-intermediate-spirv" ;; esac
+# valid for glslang's OpenGL target, invalid SPIR-V for Vulkan (glslang makes
+# the same SPIR-V): rectangle textures (SampledRect, ImageRect), arrays of
+# arrays of blocks
+EXPECTED_INVALID="newTexture.frag spv.image.frag spv.memoryQualifier.frag spv.newTexture.frag spv.queryL.frag spv.AofA.frag"
 OUT=$(mktemp -d)
-pass=0; fail=0; skip=0; expected=0
+pass=0; fail=0; skip=0; expected=0; invalid=0
 for f in $T/*.vert $T/*.frag $T/*.comp; do
     name=$(basename $f)
     res=$T/baseResults/$name.out
@@ -44,8 +52,18 @@ for f in $T/*.vert $T/*.frag $T/*.comp; do
         *.frag) printf '@vs v\nvoid main(){}\n@end\n@fs f\n%s\n@end\n@program p v f\n' "$body" > $OUT/$name.glsl ;;
         *.comp) printf '@cs c\n%s\n@end\n@program p c\n' "$body" > $OUT/$name.glsl ;;
     esac
-    if "$SKCC" -i $OUT/$name.glsl -l spirv_vk --x-stop-after "$PHASE" > /dev/null 2> $OUT/$name.err; then
+    if "$SKCC" -i $OUT/$name.glsl -o $OUT/x $SAVE -l spirv_vk --x-stop-after "$PHASE" > /dev/null 2> $OUT/$name.err; then
         pass=$((pass+1))
+        for s in $(ls $OUT/x_*.spv 2> /dev/null); do
+            if echo "$EXPECTED_INVALID" | grep -q -w "$name"; then
+                continue
+            fi
+            if ! "$VAL" --target-env vulkan1.0 "$s" > $OUT/val.txt 2>&1; then
+                invalid=$((invalid+1))
+                echo "INVALID $name ($(basename $s)): $(head -1 $OUT/val.txt)"
+            fi
+        done
+        rm -f $OUT/x_*.spv
     elif echo "$EXPECTED" | grep -q -w "$name"; then
         expected=$((expected+1))
     else
@@ -53,5 +71,5 @@ for f in $T/*.vert $T/*.frag $T/*.comp; do
     fi
 done
 rm -rf "$OUT"
-echo "glslang corpus ($PHASE): pass=$pass expected-fail=$expected fail=$fail skipped=$skip"
-[ $fail -eq 0 ]
+echo "glslang corpus ($PHASE): pass=$pass expected-fail=$expected fail=$fail skipped=$skip${SAVE:+ invalid-spirv=$invalid}"
+[ $fail -eq 0 ] && [ $invalid -eq 0 ]

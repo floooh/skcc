@@ -7,7 +7,7 @@ LLM maintained. Update the status column when a milestone changes.
 | 0 | Scaffold | fibs, `base/*`, `front/input`, `front/pp`, `front/lex`, CLI stub | `./fibs build` ok, tests pass, `--x-stop-after pp` works on the corpus | done (2026-12-08) |
 | 1 | Parser | `front/ast`, `front/types` (type names), `front/parse`, pp completion (`##`, `#line`, `#extension`) | full GLSL 4.50 grammar (section 9) covered by tests, both corpora parse | done (2026-12-08) |
 | 2 | Semantic analysis | `front/types`, `front/builtins`, `front/sema` | full GLSL 4.50 type rules and built-in table, corpus type-checks | done (2026-12-08) |
-| 3 | SPIR-V | `spirv/spv`, `front/lower` | corpus lowers, `spirv-val` passes | open |
+| 3 | SPIR-V | `spirv/spv`, `spirv/lower` | corpus lowers, `spirv-val` passes | done (2026-12-08) |
 | 4 | First backend | `spirv/reflect`, `back/textgen`, `back/glsl`, `out/sokol` | texcube-sapp runs on GL with skcc header | open |
 | 5 | Optimizer | `opt/inline`, `opt/fold`, `opt/dce` | corpus outputs have one function, `spirv-val` passes | open |
 | 6 | All backends | `back/hlsl`, `back/msl`, `back/wgsl`, spirv_vk | corpus outputs pass the external oracles | open |

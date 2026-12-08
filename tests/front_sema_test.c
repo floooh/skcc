@@ -292,6 +292,15 @@ TEST(sema_calls) {
     T_EQ_CSTR(expr("", "modf(1.0, 2.0)"), "error: out argument needs an l-value");
     T_EQ_CSTR(expr("void f() {}", "f() + 1"), "error: invalid operands to '+': 'void' and 'int'");
     T_EQ_CSTR(expr("void f(float x) {}", "f(f(1.0))"), "error: void value as function argument");
+    // opaque arguments of user functions
+    const char* ts = "layout(binding=0) uniform texture2D t; layout(binding=0) uniform sampler s;"
+                     " layout(binding=1) uniform sampler2D c; void f(sampler2D x) {}";
+    T_EQ_CSTR(expr(ts, "f(c)"), "void");
+    T_EQ_CSTR(expr(ts, "f(sampler2D(t, s))"), "error: sampler constructor must appear at point of use");
+    const char* imgs = "layout(binding=0, r32f) uniform image2D a; layout(binding=1) uniform writeonly image2D b[2];"
+                       " void f(writeonly image2D x) {}";
+    T_EQ_CSTR(expr(imgs, "f(b[1])"), "void");
+    T_EQ_CSTR(expr(imgs, "f(a)"), "error: image with a format qualifier can't be a function argument");
 }
 
 TEST(sema_builtin_calls) {

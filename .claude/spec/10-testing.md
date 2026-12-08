@@ -29,6 +29,18 @@ LLM maintained.
   (`.vert`, `.frag`, `.comp` with `#version 430`..`460`, no glslang error,
   only core 4.50 extensions). Expected failures are listed in the script.
 - Both scripts must report `fail=0` before a front end milestone is done.
+- From phase `lower` on, both scripts write the SPIR-V of each stage
+  (`--save-intermediate-spirv`) and run `spirv-val --target-env vulkan1.0`
+  on it. They must report `invalid-spirv=0`. glslang test shaders that are
+  invalid for Vulkan on purpose (rectangle textures, arrays of arrays of
+  blocks; glslang makes the same SPIR-V) are listed in `EXPECTED_INVALID`.
+- `tests/glsl/*.glsl`: skcc coverage shaders (control flow, types, blocks,
+  textures, images, built-ins, stage interfaces). `tests/corpus.sh` runs
+  them first.
+- `tests/build_tools.sh` builds `spirv-val`, `spirv-dis` and
+  `glslangValidator` from the `sokol-tools/ext` sources into `.tools/bin`
+  (not in git). The scripts and `tests/spirv_lower_test.c` use
+  `.tools/bin/spirv-val` when it exists.
 
 ## Corpus tests (milestone 7)
 

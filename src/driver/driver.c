@@ -5,6 +5,8 @@
 #include "front/pp.h"
 #include "front/parse.h"
 #include "front/sema.h"
+#include "spirv/lower.h"
+#include "base/fs.h"
 #include <stdio.h>
 
 typedef struct {
@@ -70,6 +72,29 @@ static bool run_front(job_t* job, int snippet, family_t family) {
     if (o->stop_after == STOP_SEMA) {
         sb_printf(&job->dump, "// %s %.*s (%s)\n", snippet_kind_name(s->kind), STR_ARG(s->name), family_name(family));
         sema_dump(&sema, &job->dump);
+        return true;
+    }
+    spv_module_t mod;
+    if (!lower_run(&sema, &job->arena, &job->diag, &mod)) {
+        return false;
+    }
+    if (o->save_spirv && (o->output.len > 0)) {
+        spv_words_t words = { 0 };
+        spv_write(&mod, &job->arena, &words);
+        for (int sl = 0; sl < SLANG_NUM; sl++) {
+            if ((o->slangs & SLANG_BIT(sl)) && (slang_family((slang_t)sl) == family)) {
+                str_t path = str_fmt(&job->arena, "%.*s_%.*s_%s.spv", STR_ARG(o->output), STR_ARG(s->name), slang_name((slang_t)sl));
+                if (!fs_write_file(path, words.items, sizeof(uint32_t) * (size_t)words.len)) {
+                    src_loc_t loc = { DIAG_FILE_SKCC, 0, 0 };
+                    diag_error(&job->diag, loc, "can't write file '%s'", path.ptr);
+                    return false;
+                }
+            }
+        }
+    }
+    if (o->stop_after == STOP_LOWER) {
+        sb_printf(&job->dump, "// %s %.*s (%s)\n", snippet_kind_name(s->kind), STR_ARG(s->name), family_name(family));
+        spv_dump(&mod, &job->dump);
     }
     return true;
 }
@@ -132,9 +157,10 @@ int driver_run(const options_t* opts) {
     if (!ok) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
-    if ((opts->stop_after == STOP_LEX) || (opts->stop_after == STOP_PP) || (opts->stop_after == STOP_PARSE) || (opts->stop_after == STOP_SEMA)) {
+    if ((opts->stop_after == STOP_LEX) || (opts->stop_after == STOP_PP) || (opts->stop_after == STOP_PARSE) || (opts->stop_after == STOP_SEMA) ||
+        (opts->stop_after == STOP_LOWER)) {
         return finish(&job, SKCC_EXIT_OK);
     }
-    fprintf(stderr, "skcc: phases after 'sema' are not implemented yet (milestone 2)\n");
+    fprintf(stderr, "skcc: phases after 'lower' are not implemented yet (milestone 3)\n");
     return finish(&job, SKCC_EXIT_INTERNAL_ERROR);
 }

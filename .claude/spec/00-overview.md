@@ -44,7 +44,7 @@ skcc is a shader cross-compiler for sokol_gfx.h. It replaces sokol-shdc.
  front/pp        GLSL preprocessor                       -> token stream
  front/parse     recursive descent parser                -> AST
  front/sema      types, overloads, builtins, checks      -> typed AST
- front/lower     AST to SPIR-V                           -> spv module
+ spirv/lower     AST to SPIR-V                           -> spv module
     |
  opt/inline, opt/fold, opt/dce                           -> spv module
     |

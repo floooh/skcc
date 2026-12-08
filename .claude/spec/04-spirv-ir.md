@@ -14,23 +14,36 @@ skcc does not include the Khronos headers (no external dependency).
 
 ## Module shape
 
-- SPIR-V 1.0. Capabilities: `Shader`, plus `ImageQuery`,
-  `StorageImageWriteWithoutFormat`, `SampleRateShading` when used.
+- SPIR-V 1.0, validated for `vulkan1.0`. Capabilities: `Shader`, plus the
+  capabilities of the used features (`Float64`, `ClipDistance`,
+  `ImageQuery`, `SampleRateShading`, `StorageImageWriteWithoutFormat`, ...).
 - `OpExtInstImport "GLSL.std.450"`, `OpMemoryModel Logical GLSL450`.
-- One entry point per module (one module per shader stage).
+- One entry point per module (one module per shader stage). The entry point
+  lists all `Input` and `Output` variables that the stage uses.
+- Execution modes: fragment `OriginUpperLeft`, `DepthReplacing` when the
+  shader writes `gl_FragDepth`, `DepthGreater`/`DepthLess`/`DepthUnchanged`
+  and `EarlyFragmentTests` from layout qualifiers; compute `LocalSize`.
 - Debug: `OpSource GLSL 450`, `OpName` for user variables, functions, struct
   types, and `OpMemberName` for struct members. Backends use these names.
-- Decorations: `Location`, `Binding`, `DescriptorSet`, `BuiltIn`, `Block`,
-  `Offset`, `ArrayStride`, `MatrixStride`, `ColMajor`, `Flat`,
-  `NoPerspective`, `Centroid`, `NonWritable`, `NonReadable`.
-  Descriptor set: 0 for uniform blocks, 1 for all other resources.
-  The front end writes the GLSL bindings. `spirv/reflect` computes the
-  backend bind slots (see `06-reflection.md`). The `spirv_vk` writer patches
-  the bindings to the sokol_gfx Vulkan rules.
+- Decorations: `Location`, `Component`, `Index`, `Binding`, `DescriptorSet`,
+  `BuiltIn`, `Block`, `BufferBlock`, `Offset`, `ArrayStride`,
+  `MatrixStride`, `ColMajor`, `RowMajor`, `Flat`, `NoPerspective`,
+  `Centroid`, `Sample`, `Invariant`, `SpecId`, `NonWritable`,
+  `NonReadable`, `Coherent`, `Volatile`, `Restrict`.
+- Descriptor set when the shader has no `set`: 0 for uniform blocks, 1 for
+  all other resources. Binding when the shader has no `binding`: 0.
+  `spirv/reflect` computes the backend bind slots (see `06-reflection.md`).
+  The `spirv_vk` writer patches the bindings to the sokol_gfx Vulkan rules.
+- Uniform blocks: `Uniform` storage, `Block`. Buffer blocks: `Uniform`
+  storage, `BufferBlock` (SPIR-V 1.0 has no `StorageBuffer`). Push
+  constant blocks: `PushConstant` storage. Textures, samplers and images:
+  `UniformConstant` storage.
 - Vertex inputs, fragment outputs and stage interface variables are
   `Input`/`Output` globals. Built-ins are separate variables (no
   `gl_PerVertex` block). `gl_Position` and `gl_PointSize` are `Output`
-  variables decorated `BuiltIn`.
+  variables decorated `BuiltIn`. `gl_WorkGroupSize` is a constant (an
+  `OpSpecConstantComposite` decorated `BuiltIn WorkgroupSize` when a size
+  has a `local_size_*_id`).
 
 ## Restrictions on skcc SPIR-V (backend contract)
 
@@ -40,15 +53,24 @@ The front end and optimizer keep these rules. Backends assert them.
    `OpSelectionMerge`, every loop header has an `OpLoopMerge`. Each block
    is in exactly one construct. No irreducible control flow.
 2. No `OpPhi`. Values that cross blocks go through `Function` variables.
-   Exception: none. (Short-circuit `&&`, `||`, `?:` use a temporary variable.)
+   Short-circuit `&&`, `||` and `?:` use a temporary variable and a
+   selection. Exception: when the right operand(s) have no side effects and
+   only constant indices, they are evaluated in the same block
+   (`OpLogicalAnd`, `OpLogicalOr`, `OpSelect`).
 3. All `OpVariable` with `Function` storage are in the first block.
 4. No pointers as function parameters after inlining. Before inlining,
-   `out`/`inout` parameters are `Function` pointers.
+   all non-opaque parameters are `Function` pointers (the caller copies
+   the arguments in and `out`/`inout` values back), and opaque parameters
+   are `UniformConstant` pointers.
 5. Access chains have only `Function`, `Private`, `Input`, `Output`,
-   `Uniform`, `StorageBuffer`, `Workgroup` base storage.
+   `Uniform`, `PushConstant`, `UniformConstant`, `Workgroup` base storage.
 6. Images and samplers are loaded with `OpLoad` right before use and
    combined with `OpSampledImage` in the same block.
 7. Ids are dense. The id bound is the highest id + 1.
+8. Every block ends with one terminator. Code after `return`, `break`,
+   `continue` or `discard` is not emitted. A merge block that no path
+   reaches has only `OpUnreachable`; a continue target that no path reaches
+   has only `OpBranch` to the loop header.
 
 ## In-memory IR (`spirv/spv`)
 
@@ -67,3 +89,32 @@ The front end and optimizer keep these rules. Backends assert them.
   stream (for tests and for `--spirv-in` debugging), only for the skcc subset.
 - `spv_dump()` writes a text listing similar to `spirv-dis` for tests and
   debugging.
+
+## Lowering (`spirv/lower`)
+
+`lower_run()` turns the checked AST of one stage (`front/sema`) into a
+`spv_module_t`. Rules:
+
+- Only `main` and the functions it reaches are lowered, `main` first.
+  Global initializers run at the start of `main`, in declaration order.
+  A non-void function that ends without `return` returns `OpConstantNull`.
+- Types are cached per (type, layout rule, row-major, image format).
+  Structs and arrays inside blocks are separate types with `Offset`,
+  `ArrayStride`, `MatrixStride` and `ColMajor`/`RowMajor` (std140, std430).
+  The same struct used as a plain value is a third type without layout.
+- `bool` in a block is stored as `uint`. Loads convert with
+  `OpINotEqual`, stores with `OpSelect`. Arrays and structs with a
+  different layout are rebuilt member by member.
+- Locations: explicit locations (variables and block members) are
+  reserved first. Variables without a location get the next free
+  locations, in declaration order (as glslang auto-mapping). An io block
+  whose members have locations gets no `Location` itself.
+- Separate textures (`texture2D`, ...) have `depth` 0 in `OpTypeImage`.
+  The shadow-ness comes from the `samplerShadow` constructor: the
+  `OpSampledImage` type is the type of the constructed sampler.
+- Implicit-LOD lookups outside fragment shaders become `ExplicitLod`
+  with `Lod 0`.
+- Texture offsets use `ConstOffset` when the value is a constant or a
+  specialization constant instruction, else `Offset`.
+- A vector constructor of specialization constants is an
+  `OpSpecConstantComposite`.

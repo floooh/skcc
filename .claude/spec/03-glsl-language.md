@@ -142,7 +142,7 @@ All GLSL 4.50 types with the Vulkan changes:
 ## Semantic analysis (`front/sema`)
 
 `sema_run` runs once per stage on the parsed AST of one program
-(`@vs`, `@fs` or `@cs` snippet). It annotates the AST for `front/lower`:
+(`@vs`, `@fs` or `@cs` snippet). It annotates the AST for `spirv/lower`:
 
 - Each expression gets its type (`ty`). Identifiers get their symbol
   (`sym`), calls to built-ins their signature (`bsig`), field access the
@@ -199,13 +199,19 @@ Rules:
 - Statements: conditions are `bool`, `break`/`continue` placement, switch
   rules (int or uint selector, unique constant labels, no statement before
   the first label), `return` types, `discard` only in fragment shaders.
+- Opaque arguments of user functions: a sampler constructor
+  (`sampler2D(t, s)`) must appear at its point of use, not as an argument
+  of a user function. An image with a format qualifier can't be an
+  argument (parameters have no format, so the SPIR-V types would differ;
+  glslang makes invalid SPIR-V here).
 - Final checks: `void main()` exists, called functions are defined, no
   recursion, implicitly sized arrays have a size.
 
 Not checked in `front/sema`:
 
-- In/out locations: they are optional; missing ones are assigned later
-  (like the glslang auto-location mapping of sokol-shdc).
+- In/out locations: they are optional; `spirv/lower` assigns the missing
+  ones (like the glslang auto-location mapping of sokol-shdc, see
+  `04-spirv-ir.md`).
 - Bindings: they are optional here; the sokol rules check them on the
   reflection data.
 

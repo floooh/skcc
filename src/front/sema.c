@@ -1466,6 +1466,8 @@ static const type_t* check_builtin_args(ctx_t* c, ast_node_t* n, const builtin_s
     return sig->ret;
 }
 
+static bool has_format(const ast_quals_t* q);
+
 static const type_t* check_call(ctx_t* c, ast_node_t* n) {
     bool ok = true;
     for (int i = 0; i < n->list.len; i++) {
@@ -1552,6 +1554,23 @@ static const type_t* check_call(ctx_t* c, ast_node_t* n) {
         }
     }
     if (cd->func) {
+        for (int i = 0; i < num_args; i++) {
+            if ((args[i]->kind == AST_CTOR) && types_is_opaque(args[i]->ty)) {
+                error(c, args[i]->loc, "sampler constructor must appear at point of use");
+                return 0;
+            }
+            // parameters have no image format: the SPIR-V image types would differ
+            if (args[i]->ty->kind == TYPE_IMAGE) {
+                const ast_node_t* root = args[i];
+                while (root->kind == AST_INDEX) {
+                    root = root->a;
+                }
+                if ((root->kind == AST_IDENT) && root->sym && root->sym->decl && has_format(&root->sym->decl->quals)) {
+                    error(c, args[i]->loc, "image with a format qualifier can't be a function argument");
+                    return 0;
+                }
+            }
+        }
         n->sym = cd->func;
         n->ty = cd->func->type;
         add_call(c, cd->func, n->loc);
@@ -2044,6 +2063,15 @@ static int find_format(str_t name) {
         }
     }
     return -1;
+}
+
+static bool has_format(const ast_quals_t* q) {
+    for (int i = 0; i < q->layout.len; i++) {
+        if (find_format(q->layout.items[i].name) >= 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // check all layout entries for a context, evaluate the values;
