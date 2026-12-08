@@ -68,7 +68,13 @@ are checked here, on the reflection data, with the sokol-shdc error texts.
 
 ## Backend bind slots
 
-Assigned per stage, same as sokol-shdc `allocate_backend_slots()`:
+Assigned per stage by `slots_allocate()` (module `spirv/slots`), same as
+sokol-shdc `allocate_backend_slots()`. This module is the only place that
+knows the sokol_gfx.h binding model: the groups, sets and base numbers are
+one table (`model`) in `slots.c`. Backends and output writers read the
+slot fields of the reflection data (`hlsl_*`, `msl_*`, `wgsl_group`,
+`wgsl_binding`, `spirv_set`, `spirv_binding`, `glsl_binding`) and never
+compute bind numbers themselves.
 
 | Target | Uniform block i | Texture view i | Storage buffer view i | Storage image view i | Sampler i |
 |--------|-----------------|----------------|-----------------------|----------------------|-----------|

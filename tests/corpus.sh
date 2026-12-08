@@ -4,7 +4,7 @@
 # Phases from 'lower' on also run spirv-val on the SPIR-V (when it exists).
 # Phases 'glsl', 'hlsl', 'msl' and 'wgsl' run the full pipeline (-f bare) for
 # the targets of the language and check each output with the oracle
-# (glslangValidator, glslangValidator -D, xcrun metal, naga); "not supported
+# (glslangValidator, glslangValidator -D, xcrun metal, naga or Deno WebGPU); "not supported
 # by <slang>" errors count as unsupported, not as failures.
 # Usage: tests/corpus.sh [phase] (default: parse)
 # Env: SKCC (binary), SOKOL_SAMPLES_DIR, SOKOL_TOOLS_DIR, SPIRV_VAL, GLSLANG, NAGA
@@ -43,7 +43,8 @@ check() {
         hlsl) "$GLSLANG" -D -V -e main -S $2 -o /dev/null "$1" ;;
         msl) case $3 in metal_macos) sdk=macosx; std=macos-metal1.2 ;; *) sdk=iphoneos; std=ios-metal2.0 ;; esac
              xcrun -sdk $sdk metal -std=$std -c "$1" -o /dev/null ;;
-        wgsl) [ ! -x "$NAGA" ] || "$NAGA" "$1" ;;
+        wgsl) if [ -x "$NAGA" ]; then "$NAGA" "$1"
+              elif command -v deno > /dev/null; then deno run --unstable-webgpu --allow-read $(dirname $0)/wgsl_check.js "$1"; fi ;;
     esac
 }
 if [ -n "$SLANGS" ]; then

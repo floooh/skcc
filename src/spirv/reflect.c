@@ -1,5 +1,6 @@
 // LLM maintained
 #include "spirv/reflect.h"
+#include "spirv/slots.h"
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -502,60 +503,6 @@ static bool block_readonly(const rc_t* c, uint32_t sid, uint32_t var) {
     return st->num_ops > 0;
 }
 
-static void allocate_backend_slots(refl_stage_t* out, slot_entry_t* views) {
-    refl_bindings_t* b = &out->bindings;
-    for (int i = 0; i < b->ubs.len; i++) {
-        refl_ub_t* ub = &b->ubs.items[i];
-        ub->hlsl_b = ub->msl_buffer = ub->wgsl_binding = ub->spirv_binding = ub->slot;
-    }
-    int hlsl_t = 0;
-    int hlsl_u = (out->stage == STAGE_FS) ? (out->max_fs_output + 1) : 0;
-    int msl_buffer = REFL_MAX_UBS;
-    int msl_texture = 0;
-    int glsl_simg = 0;
-    for (int slot = 0; slot < REFL_MAX_VIEWS; slot++) {
-        if (!views[slot].used) {
-            continue;
-        }
-        for (int i = 0; i < b->textures.len; i++) {
-            refl_texture_t* t = &b->textures.items[i];
-            if (t->slot == slot) {
-                t->wgsl_binding = t->spirv_binding = slot;
-                t->hlsl_t = hlsl_t++;
-                t->msl_texture = msl_texture++;
-            }
-        }
-        for (int i = 0; i < b->sbufs.len; i++) {
-            refl_sbuf_t* s = &b->sbufs.items[i];
-            if (s->slot == slot) {
-                s->wgsl_binding = s->spirv_binding = slot;
-                s->hlsl_t = s->hlsl_u = -1;
-                if (s->readonly) {
-                    s->hlsl_t = hlsl_t++;
-                } else {
-                    s->hlsl_u = hlsl_u++;
-                }
-                s->msl_buffer = msl_buffer++;
-                s->glsl_binding = slot;
-            }
-        }
-        for (int i = 0; i < b->simgs.len; i++) {
-            refl_simg_t* s = &b->simgs.items[i];
-            if (s->slot == slot) {
-                s->wgsl_binding = s->spirv_binding = slot;
-                s->hlsl_u = hlsl_u++;
-                s->msl_texture = msl_texture++;
-                s->glsl_binding = glsl_simg++;
-            }
-        }
-    }
-    for (int i = 0; i < b->samplers.len; i++) {
-        refl_sampler_t* s = &b->samplers.items[i];
-        s->wgsl_binding = s->spirv_binding = s->slot + REFL_MAX_VIEWS;
-        s->hlsl_s = s->msl_sampler = s->slot;
-    }
-}
-
 bool refl_stage(refl_stage_t* out, arena_t* a, diag_t* d, const spv_module_t* m, const sema_t* sema, const input_t* inp, int snippet) {
     memset(out, 0, sizeof(*out));
     rc_t c = { a, d, m, sema, inp, inp->snippets.items[snippet].loc, true };
@@ -827,7 +774,7 @@ bool refl_stage(refl_stage_t* out, arena_t* a, diag_t* d, const spv_module_t* m,
     for (int i = 0; i < b->samplers.len; i++) {
         b->samplers.items[i].type = tag_sampler_type(inp, b->samplers.items[i].name, b->samplers.items[i].type);
     }
-    allocate_backend_slots(out, view_slots);
+    slots_allocate(out);
     return true;
 }
 

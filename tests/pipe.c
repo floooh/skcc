@@ -255,10 +255,14 @@ static const char* oracle(slang_t sl, const char* st, const char* path, char* cm
             }
             return cmd;
         case FAMILY_WGSL:
-            if (!tool_exists(TOOLS "naga")) {
+            // naga, or naga inside Deno's WebGPU
+            if (tool_exists(TOOLS "naga")) {
+                snprintf(cmd, size, "'" TOOLS "naga' '%s' > /dev/null", path);
+            } else if (system("command -v deno > /dev/null") == 0) {
+                snprintf(cmd, size, "deno run --unstable-webgpu --allow-read '" SKCC_TEST_DIR "/wgsl_check.js' '%s'", path);
+            } else {
                 return "";
             }
-            snprintf(cmd, size, "'" TOOLS "naga' '%s' > /dev/null", path);
             return cmd;
         default:
             return "";

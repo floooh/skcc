@@ -6,7 +6,9 @@ Each text backend reads one optimized SPIR-V module (one stage) plus the
 reflection data, and writes source text. Reference behaviour: sokol-shdc
 `spirvcross.cc` (SPIRV-Cross options) and `wgsl.cc` (Tint). The output does
 not have to match their text, but the interface (names, bind slots,
-semantics) must match, because sokol_gfx.h depends on it.
+semantics) must match, because sokol_gfx.h depends on it. Backends take
+all bind numbers (registers, buffer indices, groups, sets, bindings) from
+the reflection data (`spirv/slots`); they don't compute them.
 
 ## Shared rules (`back/textgen`)
 
@@ -221,19 +223,59 @@ function).
 
 ## WGSL
 
-- First line: `diagnostic(off, derivative_uniformity);`.
-- Uniform blocks: `@group(0) @binding(n) var<uniform> <name> : <T>;`.
-- Textures: `texture_2d<f32>`, `texture_2d<i32>`, `texture_2d<u32>`,
-  `texture_cube<f32>`, `texture_3d<f32>`, `texture_2d_array<f32>`,
-  `texture_multisampled_2d<f32>`, `texture_depth_2d` (depth sample type).
-  `@group(1) @binding(n)`.
-- Samplers: `sampler` or `sampler_comparison`, `@group(1) @binding(32 + n)`.
-- Storage buffers: `var<storage, read>` or `var<storage, read_write>`.
-- Storage images: `texture_storage_2d<format, write>` or `read_write`.
-- Entry point `main`, `@vertex`, `@fragment`, `@compute @workgroup_size(x,y,z)`.
-  Parameters with `@location(N)` and `@builtin(...)`, return struct.
-- All conversions explicit. `?:` becomes `select()`. `switch` needs a
-  `default`. Switch fallthrough: the case body is duplicated.
+Module `back/wgsl`, entry `wgsl_gen()`. Needs the optimizer output (one
+function).
+
+- First line `diagnostic(off, derivative_uniformity);`, then
+  `enable dual_source_blending;` when a fragment output has `Index` 1.
+- Not supported (error): `double`, 64-bit integers, `inverse`,
+  `interpolateAt*`, `textureQueryLod`, image atomics, sampling integer
+  textures, `texelFetchOffset` on array textures, barriers outside compute
+  shaders, row_major matrices, buffer layouts WGSL can't express (array or
+  matrix strides other than the WGSL ones, members before the WGSL
+  alignment), copies of values with atomic members, interface blocks,
+  storage image formats without a WGSL name, built-ins without a WGSL form
+  (for example `gl_PointCoord`, `gl_SamplePosition`).
+- Bind groups and bindings come from the reflection fields `wgsl_group`
+  and `wgsl_binding` (see `06-reflection.md`). Uniform blocks
+  `var<uniform>`, storage buffers `var<storage, read>` (readonly) or
+  `var<storage, read_write>`, textures `texture_2d<f32|i32|u32>`,
+  `texture_cube`, `texture_3d`, `texture_2d_array`,
+  `texture_multisampled_2d`, depth sample type `texture_depth_*`, samplers
+  `sampler` or `sampler_comparison`, storage images
+  `texture_storage_<dim><format, write|read|read_write>`.
+- Structs: members `name : T,`; a gap before a member becomes `@size(n)`
+  on the member before it. Members and variables used by atomic functions
+  get the type `atomic<i32|u32>` (pre-scan); plain loads and stores of them
+  become `atomicLoad`/`atomicStore`.
+- Entry point `main`: `@vertex`, `@fragment`,
+  `@compute @workgroup_size(x, y, z)`. Inputs are the members of
+  `struct skcc_in` (parameter `stage_in`), outputs the members of
+  `struct skcc_out` (local `stage_out`, returned at each return). Vertex
+  inputs and varyings `@location(N)`; integer and `flat` varyings
+  `@interpolate(flat)`, else `linear`, `perspective, centroid`,
+  `perspective, sample` and so on. Fragment outputs `@location(N)`
+  (`@blend_src(1)` for dual-source). A vertex shader without a position
+  output gets `@builtin(position)`. `gl_PointSize` stores are removed.
+- Built-ins `@builtin(...)`: `position`, `frag_depth`, `vertex_index`,
+  `instance_index`, `front_facing`, `sample_index`, `sample_mask`,
+  `global_invocation_id`, `local_invocation_id`, `local_invocation_index`,
+  `workgroup_id`, `num_workgroups`. The `u32` index built-ins are read as
+  `i32(...)`.
+- Strict expressions: all conversions explicit; operands of different
+  signedness get `bitcast`; shift amounts are `u32`; bitwise operands and
+  `&&`/`||` mixes get parentheses; vector logical operators are `&` and
+  `|`; unsigned negate is `0u - x`. `?:` becomes `select()`; a select of
+  arrays or structs becomes `if`/`else`. `isnan`/`isinf` test the bits.
+  `modf`/`frexp` read `.fract`, `.whole` and `.exp` of the result struct.
+- Constant arrays and structs are module scope `const` values. Private
+  globals are `var<private>`, `shared` variables `var<workgroup>`.
+- `switch` gets a `default`. Fallthrough: the case body is duplicated.
+- Textures: `textureSample`, `textureSampleBias`, `textureSampleLevel`,
+  `textureSampleGrad`, `textureSampleCompare(Level)`, `textureGather(comp,
+  t, s, c)`, `textureGatherCompare`, `textureLoad`, `textureStore`,
+  `textureDimensions`, `textureNumLevels`, `textureNumLayers`,
+  `textureNumSamples`. Array layers are `i32(round(c.z))`.
 - Matrices: same as GLSL.
 
 ## SPIR-V (spirv_vk)

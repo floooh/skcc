@@ -30,6 +30,7 @@ void suite_back_textgen(void);
 void suite_back_glsl(void);
 void suite_back_hlsl(void);
 void suite_back_msl(void);
+void suite_back_wgsl(void);
 void suite_out_sokol(void);
 void suite_out_bare(void);
 void suite_driver_cli(void);
@@ -90,6 +91,7 @@ int main(int argc, char** argv) {
     suite_back_glsl();
     suite_back_hlsl();
     suite_back_msl();
+    suite_back_wgsl();
     suite_out_sokol();
     suite_out_bare();
     suite_driver_cli();

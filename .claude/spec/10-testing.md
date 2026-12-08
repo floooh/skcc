@@ -39,8 +39,10 @@ LLM maintained.
   the oracle: `glslangValidator -S vert|frag|comp` (GLSL),
   `glslangValidator -D -V -e main -S <stage>` (HLSL), `xcrun -sdk
   macosx metal -std=macos-metal1.2 -c` and `xcrun -sdk iphoneos metal
-  -std=ios-metal2.0 -c` (MSL), `naga` (WGSL, skipped when
-  `.tools/bin/naga` is missing). Errors "is not supported by <slang>" count
+  -std=ios-metal2.0 -c` (MSL), `naga` when `.tools/bin/naga`
+  exists, else Deno WebGPU (`deno run --unstable-webgpu --allow-read
+  tests/wgsl_check.js <file>`, which compiles the module on a device with
+  all adapter features) (WGSL). Errors "is not supported by <slang>" count
   as `unsupported`, not as failures. The script must report `fail=0` and
   `invalid-<phase>=0`. Files that test an error on purpose are listed in
   the script.
@@ -77,7 +79,7 @@ LLM maintained.
 | GLSL | `glslangValidator` |
 | MSL | `xcrun -sdk macosx metal -std=macos-metal1.2 -c` (iOS: `-std=ios-metal2.0`) |
 | HLSL | `fxc.exe` (Windows) or `dxc -T vs_6_0` as a syntax check |
-| WGSL | `naga` or `tint` |
+| WGSL | `naga`, or Deno WebGPU (`tests/wgsl_check.js`) |
 | reflection | `sokol-shdc` (from `sokol-tools-bin`) |
 
 The script `tests/oracle.sh` runs the oracles over the corpus output.
@@ -100,6 +102,15 @@ an own MSL form (findMSB, bitfield functions, packing, mod, outerProduct),
 packed `vec3` layouts, array and struct copies, shared memory and atomics
 (also atomicCompSwap) give equal buffers (bit for bit) with skcc and
 sokol-shdc output.
+
+WGSL (milestone 6): a Deno WebGPU runner (scratch) runs the same compute
+shaders (storage buffer at `@group(1) @binding(0)`). sokol-shdc (Tint)
+fails on both test shaders ("cannot take the address of a vector
+component", `atomicStore` on an `f32`), so the reference is the skcc MSL
+buffer.
+Result: all integer, packing, atomic and layout words are equal; only
+`radians`/`degrees` results differ by 1 to 2 ULP (WGSL built-ins against
+MSL multiplies, within the WGSL precision rules).
 
 ## Runtime test
 

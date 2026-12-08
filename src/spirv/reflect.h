@@ -66,6 +66,7 @@ typedef struct {
     bool flattened;         // GLSL: one vec4/ivec4 array
     refl_type_t layout;     // std140 layout of the members
     int hlsl_b, msl_buffer, wgsl_binding, spirv_binding;
+    int wgsl_group, spirv_set;              // see spirv/slots.c
     uint32_t var;           // variable id in the stage module
 } refl_ub_t;
 
@@ -77,6 +78,7 @@ typedef struct {
     sample_type_t sample_type;
     bool multisampled;
     int hlsl_t, msl_texture, wgsl_binding, spirv_binding;
+    int wgsl_group, spirv_set;              // see spirv/slots.c
     uint32_t var;
 } refl_texture_t;
 
@@ -86,6 +88,7 @@ typedef struct {
     str_t name;
     sampler_type_t type;
     int hlsl_s, msl_sampler, wgsl_binding, spirv_binding;
+    int wgsl_group, spirv_set;              // see spirv/slots.c
     uint32_t var;
 } refl_sampler_t;
 
@@ -97,6 +100,7 @@ typedef struct {
     bool readonly;
     refl_type_t layout;     // std430 layout, one item: the runtime array of structs
     int hlsl_t, hlsl_u, msl_buffer, wgsl_binding, spirv_binding, glsl_binding;
+    int wgsl_group, spirv_set;              // see spirv/slots.c
     uint32_t var;
 } refl_sbuf_t;
 
@@ -108,6 +112,7 @@ typedef struct {
     uint32_t format;        // SPIR-V image format
     bool writeonly;
     int hlsl_u, msl_texture, wgsl_binding, spirv_binding, glsl_binding;
+    int wgsl_group, spirv_set;              // see spirv/slots.c
     uint32_t var;
 } refl_simg_t;
 
