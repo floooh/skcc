@@ -68,9 +68,19 @@ LLM maintained.
   sokol-tools test files that test an error on purpose (for example
   `bind_limits_exceeded_*.glsl`, `inout_mismatch.glsl`); these must give
   the same error as sokol-shdc.
-- Golden reflection: compare the `sg_shader_desc` init lines (`desc.` lines)
-  and the `#define`/struct lines of the skcc header with the sokol-shdc
-  header. Shader source arrays are not compared.
+- Golden reflection: `tests/golden.sh [header|yaml]` (needs sokol-shdc,
+  `SOKOL_SHDC`). `header`: per slang, the header with `--reflection`
+  without the comment block, shader arrays and source/bytecode lines.
+  `yaml`: the `bare_yaml` reflection file and the list of written files,
+  with and without `--reflection`. Known differences are counted apart:
+  `inst` (GL instance names `_<id>` of anonymous uniform blocks: sokol-shdc
+  uses the glslang SPIR-V id, skcc its own; each tool's GLSL uses its own
+  name, so GL finds the uniforms) and `order` (same lines in another order:
+  sokol-shdc orders resources by first use, skcc by declaration). Any other
+  difference fails the script. Milestone 7 result: header same=950 inst=26
+  order=75 diff=0, yaml same=359 order=8 diff=0. Errors only in skcc:
+  `compute_int64.glsl` (spec 03); only in sokol-shdc: SPIRV-Cross limits
+  (compute in glsl300es, sample mask in hlsl4, Tint errors in WGSL).
 
 ## External oracles (optional, skipped when the tool is missing)
 

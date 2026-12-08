@@ -303,6 +303,25 @@ static bool is_dref(uint16_t op) {
            (op == SPV_OP_IMAGE_DREF_GATHER);
 }
 
+// declaration place of a resource variable (or of its block type), else the snippet place
+static src_loc_t resource_loc(const rc_t* c, str_t var_name, str_t block_name, src_loc_t snippet_loc) {
+    for (int i = 0; i < c->sema->globals.len; i++) {
+        const sym_t* s = c->sema->globals.items[i];
+        const type_t* t = s->type;
+        while (t && (t->kind == TYPE_ARRAY)) {
+            t = t->elem;
+        }
+        bool by_var = (var_name.len > 0) && str_eq(s->name, var_name);
+        bool by_block = (block_name.len > 0) && t && t->is_block && str_eq(t->name, block_name);
+        if (by_var || by_block) {
+            src_loc_t loc = s->loc;
+            loc.col = 0;
+            return loc;
+        }
+    }
+    return snippet_loc;
+}
+
 // the binding of a resource as written in the shader, -1 when missing
 static int declared_binding(const rc_t* c, str_t name, bool is_block) {
     for (int i = 0; i < c->sema->globals.len; i++) {
@@ -576,6 +595,7 @@ bool refl_stage(refl_stage_t* out, arena_t* a, diag_t* d, const spv_module_t* m,
     memset(view_slots, 0, sizeof(view_slots));
     memset(smp_slots, 0, sizeof(smp_slots));
     refl_bindings_t* b = &out->bindings;
+    const src_loc_t snippet_loc = c.loc;
     for (const spv_inst_t* v = m->sections[SPV_SEC_GLOBALS].first; v && c.ok; v = v->next) {
         if ((v->op != SPV_OP_VARIABLE) || !used[v->id]) {
             continue;
@@ -587,6 +607,8 @@ bool refl_stage(refl_stage_t* out, arena_t* a, diag_t* d, const spv_module_t* m,
         uint32_t tid = def(&c, v->type)->ops[1];
         const spv_inst_t* t = def(&c, tid);
         str_t vname = name_of(m, v->id);
+        // resource errors point at the declaration
+        c.loc = resource_loc(&c, vname, (sc == SPV_SC_UNIFORM) ? name_of(m, tid) : STR(""), snippet_loc);
         if (sc == SPV_SC_UNIFORM) {
             bool is_buffer = deco(m, tid, SPV_DECO_BUFFER_BLOCK, 0);
             str_t bname = name_of(m, tid);
@@ -718,6 +740,7 @@ bool refl_stage(refl_stage_t* out, arena_t* a, diag_t* d, const spv_module_t* m,
             arr_push(a, &b->textures, tx);
         }
     }
+    c.loc = snippet_loc;
     if (!c.ok) {
         return false;
     }
@@ -1040,104 +1063,3 @@ const char* refl_pixel_format_name(uint32_t format) {
     return (format < 40) ? names[format] : 0;
 }
 
-// --- dump ---
-
-static const char* stage_name(stage_t s) {
-    return (s == STAGE_VS) ? "vs" : (s == STAGE_FS) ? "fs" : "cs";
-}
-
-static void dump_type(strbuf_t* sb, const refl_type_t* t, int indent) {
-    sb_printf(sb, "%*s%.*s: %s", indent, "", STR_ARG(t->name), (t->base == REFL_BASE_STRUCT) ? "struct" : refl_type_glsl(t));
-    if (t->struct_name.len > 0) {
-        sb_printf(sb, " %.*s", STR_ARG(t->struct_name));
-    }
-    if (t->is_array) {
-        sb_printf(sb, "[%d] stride=%d", t->array_count, t->array_stride);
-    }
-    sb_printf(sb, " offset=%d size=%d align=%d", t->offset, t->size, t->align);
-    if (t->matrix_stride > 0) {
-        sb_printf(sb, " matrix_stride=%d", t->matrix_stride);
-    }
-    sb_putc(sb, '\n');
-    for (int i = 0; i < t->num_items; i++) {
-        dump_type(sb, &t->items[i], indent + 2);
-    }
-}
-
-static void dump_bindings(strbuf_t* sb, const refl_bindings_t* b, int indent) {
-    for (int i = 0; i < b->ubs.len; i++) {
-        const refl_ub_t* u = &b->ubs.items[i];
-        sb_printf(sb, "%*subo %.*s %s slot=%d inst=%.*s%s size=%d hlsl=b%d msl=%d wgsl=%d spirv=%d\n", indent, "", STR_ARG(u->name),
-            stage_name(u->stage), u->slot, STR_ARG(u->inst_name), u->flattened ? " flattened" : "", u->layout.size, u->hlsl_b,
-            u->msl_buffer, u->wgsl_binding, u->spirv_binding);
-        for (int k = 0; k < u->layout.num_items; k++) {
-            dump_type(sb, &u->layout.items[k], indent + 2);
-        }
-    }
-    for (int i = 0; i < b->sbufs.len; i++) {
-        const refl_sbuf_t* s = &b->sbufs.items[i];
-        sb_printf(sb, "%*ssbuf %.*s %s slot=%d inst=%.*s%s hlsl=t%d,u%d msl=%d wgsl=%d spirv=%d glsl=%d\n", indent, "", STR_ARG(s->name),
-            stage_name(s->stage), s->slot, STR_ARG(s->inst_name), s->readonly ? " readonly" : "", s->hlsl_t, s->hlsl_u, s->msl_buffer,
-            s->wgsl_binding, s->spirv_binding, s->glsl_binding);
-        for (int k = 0; k < s->layout.num_items; k++) {
-            dump_type(sb, &s->layout.items[k], indent + 2);
-        }
-    }
-    for (int i = 0; i < b->simgs.len; i++) {
-        const refl_simg_t* s = &b->simgs.items[i];
-        sb_printf(sb, "%*ssimg %.*s %s slot=%d %s %s%s hlsl=u%d msl=%d wgsl=%d spirv=%d glsl=%d\n", indent, "", STR_ARG(s->name),
-            stage_name(s->stage), s->slot, refl_image_type_name(s->type), refl_pixel_format_name(s->format),
-            s->writeonly ? " writeonly" : "", s->hlsl_u, s->msl_texture, s->wgsl_binding, s->spirv_binding, s->glsl_binding);
-    }
-    for (int i = 0; i < b->textures.len; i++) {
-        const refl_texture_t* t = &b->textures.items[i];
-        sb_printf(sb, "%*stex %.*s %s slot=%d %s %s%s hlsl=t%d msl=%d wgsl=%d spirv=%d\n", indent, "", STR_ARG(t->name),
-            stage_name(t->stage), t->slot, refl_image_type_name(t->type), sample_type_name(t->sample_type),
-            t->multisampled ? " ms" : "", t->hlsl_t, t->msl_texture, t->wgsl_binding, t->spirv_binding);
-    }
-    for (int i = 0; i < b->samplers.len; i++) {
-        const refl_sampler_t* s = &b->samplers.items[i];
-        sb_printf(sb, "%*ssmp %.*s %s slot=%d %s hlsl=s%d msl=%d wgsl=%d spirv=%d\n", indent, "", STR_ARG(s->name), stage_name(s->stage),
-            s->slot, sampler_type_name(s->type), s->hlsl_s, s->msl_sampler, s->wgsl_binding, s->spirv_binding);
-    }
-    for (int i = 0; i < b->pairs.len; i++) {
-        const refl_pair_t* p = &b->pairs.items[i];
-        sb_printf(sb, "%*spair %.*s %s slot=%d tex=%.*s smp=%.*s%s\n", indent, "", STR_ARG(p->name), stage_name(p->stage), p->slot,
-            STR_ARG(p->tex_name), STR_ARG(p->smp_name), p->shadow ? " shadow" : "");
-    }
-}
-
-void refl_dump(const refl_t* r, strbuf_t* sb) {
-    for (int i = 0; i < r->programs.len; i++) {
-        const refl_program_t* p = &r->programs.items[i];
-        sb_printf(sb, "program %.*s\n", STR_ARG(p->name));
-        for (int s = 0; s < STAGE_NUM; s++) {
-            const refl_stage_t* st = p->stages[s];
-            if (!st) {
-                continue;
-            }
-            sb_printf(sb, "  %s %.*s", stage_name(st->stage), STR_ARG(st->snippet_name));
-            if (st->stage == STAGE_CS) {
-                sb_printf(sb, " wg=%d,%d,%d", st->wg_size[0], st->wg_size[1], st->wg_size[2]);
-            }
-            sb_putc(sb, '\n');
-            for (int k = 0; k < REFL_MAX_ATTRS; k++) {
-                if (st->inputs[k].slot >= 0) {
-                    sb_printf(sb, "    in %d %.*s %s\n", k, STR_ARG(st->inputs[k].name), refl_type_glsl(&st->inputs[k].type));
-                }
-            }
-            for (int k = 0; k < REFL_MAX_ATTRS; k++) {
-                if (st->outputs[k].slot >= 0) {
-                    sb_printf(sb, "    out %d %.*s %s\n", k, STR_ARG(st->outputs[k].name), refl_type_glsl(&st->outputs[k].type));
-                }
-            }
-        }
-        dump_bindings(sb, &p->bindings, 2);
-    }
-    sb_puts(sb, "bindings\n");
-    dump_bindings(sb, &r->bindings, 2);
-    for (int i = 0; i < r->sbuf_structs.len; i++) {
-        sb_printf(sb, "sbuf struct %.*s\n", STR_ARG(r->sbuf_structs.items[i].struct_name));
-        dump_type(sb, &r->sbuf_structs.items[i], 2);
-    }
-}

@@ -178,5 +178,3 @@ const char* refl_type_glsl(const refl_type_t* t);
 // sokol_gfx names
 const char* refl_image_type_name(refl_image_type_t t);
 const char* refl_pixel_format_name(uint32_t format);   // NULL: not a storage format
-// text dump for tests and --x-stop-after reflect
-void refl_dump(const refl_t* r, strbuf_t* sb);

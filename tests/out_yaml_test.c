@@ -1,0 +1,69 @@
+// LLM maintained
+// YAML reflection writer tests, see .claude/spec/08-output-formats.md.
+#include "test.h"
+#include "pipe.h"
+#include "base/fs.h"
+
+static pipe_t p;
+
+#define YAML_OUT SKCC_TEST_DIR "/../.fibs/skcc-yaml-test"
+
+static const char* src =
+    "@module tc\n"
+    "@const int num 3\n"
+    "@vs vs\n"
+    "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
+    "in vec4 pos;\nout vec2 uv;\n"
+    "void main() { gl_Position = mvp * pos; uv = pos.xy; }\n"
+    "@end\n"
+    "@fs fs\n"
+    "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
+    "in vec2 uv;\nout vec4 frag_color;\n"
+    "void main() { frag_color = texture(sampler2D(tex, smp), uv); }\n"
+    "@end\n"
+    "@program texcube vs fs\n";
+
+#define T_YAML_HAS(s, text) T_ASSERT(pipe_has(s, text))
+
+TEST(yaml_keys) {
+    const uint32_t slangs = SLANG_BIT(SLANG_GLSL430) | SLANG_BIT(SLANG_HLSL5) | SLANG_BIT(SLANG_METAL_MACOS);
+    T_EQ_CSTR(pipe_run(&p, src, slangs, PIPE_BACKEND), "");
+    out_desc_t d = pipe_out_desc(&p, slangs, "x");
+    d.reflection = true;
+    str_t y = out_yaml(t_arena(), &d);
+    T_ASSERT(str_starts_with(y, STR("shaders:\n  -\n    slang: glsl430\n    programs:\n      -\n        name: texcube\n")));
+    T_YAML_HAS(y, "        vertex_func:\n          path: x_tc_texcube_glsl430_vertex.glsl\n          is_binary: false\n          entry_point: main\n");
+    T_YAML_HAS(y, "          entry_point: main0\n");
+    T_YAML_HAS(y, "          d3d11_target: ps_5_0\n");
+    T_YAML_HAS(y, "            slot: 0\n            type: vec4\n            base_type: Float\n            name: pos\n            glsl_name: pos\n");
+    T_YAML_HAS(y, "            hlsl_sem_name: TEXCOORD\n            hlsl_sem_index: 0\n");
+    // flattened uniform block, member list with --reflection
+    T_YAML_HAS(y, "            glsl_uniforms:\n              -\n                type: vec4\n                array_count: 4\n"
+        "                offset: 0\n                glsl_name: vs_params\n");
+    T_YAML_HAS(y, "            members:\n              -\n                name: mvp\n                type: mat4\n");
+    T_YAML_HAS(y, "            hlsl_register_b_n: 0\n");
+    T_YAML_HAS(y, "            texture:\n              slot: 0\n              stage: fragment\n              name: tex\n"
+        "              multisampled: false\n              type: 2d\n              sample_type: float\n");
+    T_YAML_HAS(y, "            sampler_type: filtering\n            msl_sampler_n: 0\n");
+    T_YAML_HAS(y, "            view_name: tex\n            sampler_name: smp\n            view_slot: 0\n            sampler_slot: 0\n"
+        "            glsl_name: tex_smp\n");
+    T_YAML_HAS(y, "consts:\n  -\n    name: num\n    type: int\n    value: 3\n");
+}
+
+TEST(yaml_files) {
+    T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_SPIRV_VK), PIPE_BACKEND), "");
+    out_desc_t d = pipe_out_desc(&p, SLANG_BIT(SLANG_SPIRV_VK), YAML_OUT);
+    T_ASSERT(out_bare_yaml(t_arena(), &p.diag, &d));
+    str_t text;
+    T_ASSERT(fs_read_file(t_arena(), STR(YAML_OUT "_tc_reflection.yaml"), &text));
+    T_YAML_HAS(text, "_tc_texcube_spirv_vk_fragment\n          is_binary: true\n");
+    T_YAML_HAS(text, "spirv_set0_binding_n: 0\n");
+    T_ASSERT(!pipe_has(text, "members:"));
+    T_ASSERT(fs_read_file(t_arena(), STR(YAML_OUT "_tc_texcube_spirv_vk_vertex"), &text));
+    T_ASSERT((text.len > 4) && ((uint8_t)text.ptr[0] == 0x03) && ((uint8_t)text.ptr[3] == 0x07));
+}
+
+void suite_out_yaml(void) {
+    RUN(yaml_keys);
+    RUN(yaml_files);
+}

@@ -1,7 +1,8 @@
 // LLM maintained
 // out: output writers, one .c file each: sokol.c (C header for sokol_gfx.h,
 // -f sokol, sokol_impl, sokol_decl), bare.c (one source file per program
-// stage and slang, -f bare). out.c has the shared parts.
+// stage and slang, -f bare), yaml.c (reflection file, -f bare_yaml).
+// out.c has the shared parts.
 // See .claude/spec/08-output-formats.md.
 #pragma once
 #include "spirv/reflect.h"
@@ -45,7 +46,22 @@ void out_bytes(strbuf_t* sb, str_t data);
 bool out_next_line(str_t* rest, str_t* line);
 // name prefix "<module>_" or "" (--module wins over @module)
 str_t out_prefix(arena_t* a, const out_desc_t* desc);
+// D3D11 compile target ("vs_5_0"), NULL for other slangs
+const char* out_hlsl_target(slang_t s, stage_t st);
+// entry point name: "main0" for MSL, else "main"
+const char* out_entry_name(slang_t s);
+// instance name of a uniform block in the slang's own module (GL uniform names)
+str_t out_ub_inst_name(const out_desc_t* desc, const refl_program_t* p, const refl_ub_t* ub, slang_t sl);
+// slot of a texture or sampler by name, -1 when not found
+int out_view_slot(const refl_bindings_t* b, str_t tex_name);
+int out_sampler_slot(const refl_bindings_t* b, str_t smp_name);
 // the header text
 str_t out_sokol(arena_t* a, const out_desc_t* desc);
 // writes "<output>_<module_><prog>_<slang>_<stage>.<ext>" files, false on a write error
 bool out_bare(arena_t* a, diag_t* d, const out_desc_t* desc);
+// path of a bare file
+str_t out_bare_path(arena_t* a, const out_desc_t* desc, str_t prog, slang_t sl, stage_t st);
+// the reflection YAML text (as sokol-shdc -f bare_yaml), stages may be NULL
+str_t out_yaml(arena_t* a, const out_desc_t* desc);
+// bare files and "<output>_<module_>reflection.yaml", false on a write error
+bool out_bare_yaml(arena_t* a, diag_t* d, const out_desc_t* desc);

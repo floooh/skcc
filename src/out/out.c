@@ -80,3 +80,45 @@ bool out_next_line(str_t* rest, str_t* line) {
     rest->len -= skip;
     return true;
 }
+
+const char* out_hlsl_target(slang_t s, stage_t st) {
+    static const char* t4[STAGE_NUM] = { "vs_4_0", "ps_4_0", "cs_4_0" };
+    static const char* t5[STAGE_NUM] = { "vs_5_0", "ps_5_0", "cs_5_0" };
+    return (s == SLANG_HLSL4) ? t4[st] : (s == SLANG_HLSL5) ? t5[st] : 0;
+}
+
+const char* out_entry_name(slang_t s) {
+    return (slang_family(s) == FAMILY_MSL) ? "main0" : "main";
+}
+
+str_t out_ub_inst_name(const out_desc_t* desc, const refl_program_t* p, const refl_ub_t* ub, slang_t sl) {
+    const refl_stage_t* st = p->stages[ub->stage];
+    if (st && desc->stages) {
+        const refl_stage_t* own = desc->stages[(int)sl * desc->num_snippets + st->snippet];
+        st = own ? own : st;
+    }
+    for (int i = 0; st && (i < st->bindings.ubs.len); i++) {
+        if (str_eq(st->bindings.ubs.items[i].name, ub->name)) {
+            return st->bindings.ubs.items[i].inst_name;
+        }
+    }
+    return ub->inst_name;
+}
+
+int out_view_slot(const refl_bindings_t* b, str_t tex_name) {
+    for (int i = 0; i < b->textures.len; i++) {
+        if (str_eq(b->textures.items[i].name, tex_name)) {
+            return b->textures.items[i].slot;
+        }
+    }
+    return -1;
+}
+
+int out_sampler_slot(const refl_bindings_t* b, str_t smp_name) {
+    for (int i = 0; i < b->samplers.len; i++) {
+        if (str_eq(b->samplers.items[i].name, smp_name)) {
+            return b->samplers.items[i].slot;
+        }
+    }
+    return -1;
+}

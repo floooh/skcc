@@ -17,7 +17,7 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `-o`, `--output <path>` | output file (or file prefix for `bare`) |
 | `-l`, `--slang <list>` | target languages, `:` separated; at most one of `hlsl4`/`hlsl5` and one of `glsl410`/`glsl430` (as sokol-shdc) |
 | `-f`, `--format <fmt>` | output format, default `sokol` |
-| `-b`, `--bytecode` | accepted for compatibility; bytecode is not supported, gives a warning when an HLSL or Metal language is selected (sokol-shdc writes bytecode only for those) |
+| `-b`, `--bytecode` | accepted for compatibility; skcc writes source code, which sokol_gfx compiles at runtime. No warning: build tools (fibs sokolshdc job) always pass `-b` |
 | `-e`, `--errfmt <gcc|msvc>` | diagnostic format, default `gcc` |
 | `-g`, `--genver <n>` | version number in the output header comment, default 1 (as sokol-shdc) |
 | `-d`, `--dump` | debug dump of input, reflection and SPIR-V to stderr |
@@ -35,7 +35,7 @@ skcc-only options (prefix `--x-`, never used by build tools):
 
 | Option | Meaning |
 |--------|---------|
-| `--x-stop-after <phase>` | stop after `input`, `lex`, `pp`, `parse`, `sema`, `lower`, `opt`, `reflect`; dump the result to stdout. Without `-l` the target is glsl410 |
+| `--x-stop-after <phase>` | stop after `input`, `lex`, `pp`, `parse`, `sema`, `lower`, `opt`, `reflect`; dump the result to stdout (`reflect`: the `bare_yaml` reflection with member lists). Without `-l` the target is glsl410 |
 | `--x-no-opt` | skip the optimizer (functions stay; GLSL output rejects texture and sampler parameters) |
 
 Exit codes: 0 success, 10 user error (diagnostics printed), 20 internal error.

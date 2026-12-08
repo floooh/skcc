@@ -152,7 +152,8 @@ static bool is_stage_snippet(const input_snippet_t* s) {
 static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, const refl_stage_t* const* stages) {
     const options_t* o = job->opts;
     bool bare = (o->format == FORMAT_BARE);
-    if (!bare && (o->format != FORMAT_SOKOL) && (o->format != FORMAT_SOKOL_IMPL) && (o->format != FORMAT_SOKOL_DECL)) {
+    bool yaml = (o->format == FORMAT_BARE_YAML);
+    if (!bare && !yaml && (o->format != FORMAT_SOKOL) && (o->format != FORMAT_SOKOL_IMPL) && (o->format != FORMAT_SOKOL_DECL)) {
         diag_error(&job->diag, no_loc, "output format '%s' is not implemented yet", format_name(o->format));
         return false;
     }
@@ -174,6 +175,9 @@ static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, c
     d.impl = (o->format == FORMAT_SOKOL_IMPL);
     if (bare) {
         return out_bare(&job->arena, &job->diag, &d);
+    }
+    if (yaml) {
+        return out_bare_yaml(&job->arena, &job->diag, &d);
     }
     str_t text = out_sokol(&job->arena, &d);
     if (!fs_write_file(o->output, text.ptr, (size_t)text.len)) {
@@ -198,12 +202,6 @@ int driver_run(const options_t* opts) {
     if (opts->stop_after == STOP_INPUT) {
         input_dump(&job.input, &job.dump);
         return finish(&job, SKCC_EXIT_OK);
-    }
-    // sokol-shdc writes bytecode only for HLSL and Metal
-    const uint32_t bc_slangs = SLANG_BIT(SLANG_HLSL4) | SLANG_BIT(SLANG_HLSL5) | SLANG_BIT(SLANG_METAL_MACOS) |
-        SLANG_BIT(SLANG_METAL_IOS) | SLANG_BIT(SLANG_METAL_SIM);
-    if (opts->bytecode && (opts->slangs & bc_slangs)) {
-        diag_warning(&job.diag, no_loc, "bytecode output (-b) is not supported, writing source code");
     }
     int n = job.num_snippets = job.input.snippets.len;
     size_t num_outs = (size_t)FAMILY_NUM * (size_t)SKCC_MAX(n, 1);
@@ -276,7 +274,16 @@ int driver_run(const options_t* opts) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
     if (opts->stop_after == STOP_REFLECT) {
-        refl_dump(&refl, &job.dump);
+        // the bare_yaml reflection with member lists
+        out_desc_t d;
+        memset(&d, 0, sizeof(d));
+        d.inp = &job.input;
+        d.refl = &refl;
+        d.slangs = opts->slangs;
+        d.output_path = STR("out");
+        d.module = opts->module;
+        d.reflection = true;
+        sb_puts(&job.dump, out_yaml(&job.arena, &d).ptr);
         return finish(&job, SKCC_EXIT_OK);
     }
 

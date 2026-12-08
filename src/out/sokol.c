@@ -64,12 +64,6 @@ static const char* backend_name(slang_t s) {
     }
 }
 
-static const char* hlsl_target(slang_t s, stage_t st) {
-    static const char* t4[STAGE_NUM] = { "vs_4_0", "ps_4_0", "cs_4_0" };
-    static const char* t5[STAGE_NUM] = { "vs_5_0", "ps_5_0", "cs_5_0" };
-    return (s == SLANG_HLSL4) ? t4[st] : (s == SLANG_HLSL5) ? t5[st] : 0;
-}
-
 static const char* stage_name(stage_t s) {
     static const char* names[STAGE_NUM] = { "SG_SHADERSTAGE_VERTEX", "SG_SHADERSTAGE_FRAGMENT", "SG_SHADERSTAGE_COMPUTE" };
     return names[s];
@@ -131,10 +125,6 @@ static const char* flattened_type(const refl_type_t* t) {
         return "SG_UNIFORMTYPE_INT4";
     }
     return "INVALID";
-}
-
-static const char* entry_name(slang_t s) {
-    return ((s == SLANG_METAL_MACOS) || (s == SLANG_METAL_IOS) || (s == SLANG_METAL_SIM)) ? "main0" : "main";
 }
 
 static bool is_glsl(slang_t s) {
@@ -541,29 +531,6 @@ static void gen_shader_arrays(gen_t* g) {
 
 // --- shader desc functions ---
 
-static const refl_stage_t* slang_stage(gen_t* g, slang_t sl, const refl_stage_t* st) {
-    const refl_stage_t* s = g->d->stages[(int)sl * g->d->num_snippets + st->snippet];
-    return s ? s : st;
-}
-
-static int find_tex_slot(const refl_bindings_t* b, str_t name) {
-    for (int i = 0; i < b->textures.len; i++) {
-        if (str_eq(b->textures.items[i].name, name)) {
-            return b->textures.items[i].slot;
-        }
-    }
-    return -1;
-}
-
-static int find_smp_slot(const refl_bindings_t* b, str_t name) {
-    for (int i = 0; i < b->samplers.len; i++) {
-        if (str_eq(b->samplers.items[i].name, name)) {
-            return b->samplers.items[i].slot;
-        }
-    }
-    return -1;
-}
-
 static void gen_desc_func(gen_t* g, const refl_program_t* p) {
     const out_desc_t* d = g->d;
     const refl_bindings_t* b = &p->bindings;
@@ -594,11 +561,11 @@ static void gen_desc_func(gen_t* g, const refl_program_t* p) {
             } else {
                 l(g, "%s.source = (const char*)%.*s%.*s_source_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
             }
-            const char* tgt = hlsl_target(sl, (stage_t)s);
+            const char* tgt = out_hlsl_target(sl, (stage_t)s);
             if (tgt) {
                 l(g, "%s.d3d11_target = \"%s\";\n", funcs[s], tgt);
             }
-            l(g, "%s.entry = \"%s\";\n", funcs[s], entry_name(sl));
+            l(g, "%s.entry = \"%s\";\n", funcs[s], out_entry_name(sl));
         }
         if (is_msl(sl) && p->stages[STAGE_CS]) {
             const refl_stage_t* cs = p->stages[STAGE_CS];
@@ -645,14 +612,7 @@ static void gen_desc_func(gen_t* g, const refl_program_t* p) {
                         l(g, "%.*s.glsl_uniforms[0].array_count = %d;\n", STR_ARG(ubn), roundup(ub->layout.size, 16) / 16);
                         l(g, "%.*s.glsl_uniforms[0].glsl_name = \"%.*s\";\n", STR_ARG(ubn), STR_ARG(ub->name));
                     } else {
-                        // the instance name of the slang's own module
-                        str_t inst = ub->inst_name;
-                        const refl_stage_t* st = p->stages[ub->stage] ? slang_stage(g, sl, p->stages[ub->stage]) : 0;
-                        for (int j = 0; st && (j < st->bindings.ubs.len); j++) {
-                            if (str_eq(st->bindings.ubs.items[j].name, ub->name)) {
-                                inst = st->bindings.ubs.items[j].inst_name;
-                            }
-                        }
+                        str_t inst = out_ub_inst_name(d, p, ub, sl);
                         for (int u = 0; u < ub->layout.num_items; u++) {
                             const refl_type_t* it = &ub->layout.items[u];
                             const char* ut = uniform_type(it);
@@ -762,8 +722,8 @@ static void gen_desc_func(gen_t* g, const refl_program_t* p) {
                 }
                 str_t tsn = str_fmt(g->a, "desc.texture_sampler_pairs[%d]", slot);
                 l(g, "%.*s.stage = %s;\n", STR_ARG(tsn), stage_name(tp->stage));
-                l(g, "%.*s.view_slot = %d;\n", STR_ARG(tsn), find_tex_slot(b, tp->tex_name));
-                l(g, "%.*s.sampler_slot = %d;\n", STR_ARG(tsn), find_smp_slot(b, tp->smp_name));
+                l(g, "%.*s.view_slot = %d;\n", STR_ARG(tsn), out_view_slot(b, tp->tex_name));
+                l(g, "%.*s.sampler_slot = %d;\n", STR_ARG(tsn), out_sampler_slot(b, tp->smp_name));
                 if (is_glsl(sl)) {
                     l(g, "%.*s.glsl_name = \"%.*s\";\n", STR_ARG(tsn), STR_ARG(tp->name));
                 }

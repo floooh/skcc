@@ -16,8 +16,8 @@ Golden reference: sokol-shdc output for the same input (see `10-testing.md`).
 |--------|--------|--------|
 | `sokol` | `out/sokol.c` (`out_sokol()`) | done (milestone 4) |
 | `sokol_impl`, `sokol_decl` | `out/sokol.c` | done; `sokol_decl` is an alias of `sokol`, as in sokol-shdc |
-| `bare` | `out/bare.c` (`out_bare()`) | done for GLSL |
-| `bare_yaml` | `out/yaml.c` | later |
+| `bare` | `out/bare.c` (`out_bare()`) | done |
+| `bare_yaml` | `out/yaml.c` (`out_bare_yaml()`, `out_yaml()`) | done (milestone 7) |
 | `sokol_zig` | `out/zig.c` | later (milestone 8) |
 | `sokol_odin`, `sokol_nim`, `sokol_rust`, `sokol_d`, `sokol_c3`, `sokol_c2`, `sokol_jai` | - | out of scope for now (user decision 2026-12-08); the CLI accepts the names and reports "not implemented" |
 
@@ -77,5 +77,16 @@ naming as sokol-shdc).
 
 ## bare_yaml
 
-`bare` plus a `<output>.yaml` file with the reflection data, same keys as
-sokol-shdc (`generators/yaml.cc`).
+`bare` plus `<output>_<module_>reflection.yaml` with the reflection data:
+same keys, order and indentation (2 spaces, `-` on its own line) as
+sokol-shdc (`generators/yaml.cc`). Per selected slang a `programs` list
+with the stage functions (`path` of the bare file, `is_binary` (true only
+for SPIR-V), `entry_point`, `d3d11_target`), `mtl_threads_per_threadgroup`
+(MSL compute), `attrs`, `uniform_blocks` (`glsl_uniforms` for GLSL,
+`members` with `--reflection`), `views` (by view slot), `samplers` and
+`texture_sampler_pairs`; then `consts`. Differences to sokol-shdc:
+`inst_name` values (`_<id>` of skcc's module), and no stray `;` after
+`spirv_set1_binding_n` values (a sokol-shdc bug).
+
+`--x-stop-after reflect` prints the same YAML (with member lists) to
+stdout, for paths with the output name `out`.

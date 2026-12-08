@@ -285,6 +285,23 @@ TEST(reflect_reserved_names) {
     T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].items[0].name, "_max");
 }
 
+// resource errors point at the declaration, not at the snippet
+TEST(reflect_error_line) {
+    REFLECT_ERR(
+        "@vs vs\n"
+        "void main() { gl_Position = vec4(1.0); }\n"
+        "@end\n"
+        "@fs fs\n"
+        "layout(binding=0) uniform sampler smp;\n"
+        "layout(binding=0) uniform texture2D textures[4];\n"
+        "out vec4 c;\n"
+        "void main() { c = texture(sampler2D(textures[1], smp), vec2(0.0)); }\n"
+        "@end\n"
+        "@program p vs fs\n",
+        "'textures': arrays of textures, samplers or images are not supported");
+    T_EQ_INT(p.diag.msgs.items[0].loc.line, 6);
+}
+
 void suite_spirv_reflect(void) {
     RUN(reflect_texcube);
     RUN(reflect_missing_binding);
@@ -296,4 +313,5 @@ void suite_spirv_reflect(void) {
     RUN(reflect_errors);
     RUN(reflect_program_order);
     RUN(reflect_reserved_names);
+    RUN(reflect_error_line);
 }

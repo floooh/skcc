@@ -23,7 +23,7 @@ static const opt_desc_t opt_descs[] = {
     { OPT_OUTPUT, "o", "output", true, "output file (or file prefix for bare formats)" },
     { OPT_SLANG, "l", "slang", true, "target languages, ':' separated (glsl410:glsl430:glsl300es:glsl310es:hlsl4:hlsl5:metal_macos:metal_ios:metal_sim:wgsl:spirv_vk)" },
     { OPT_FORMAT, "f", "format", true, "output format (default: sokol)" },
-    { OPT_BYTECODE, "b", "bytecode", false, "accepted for compatibility, not supported" },
+    { OPT_BYTECODE, "b", "bytecode", false, "accepted for compatibility, writes source code (sokol_gfx compiles it at runtime)" },
     { OPT_ERRFMT, "e", "errfmt", true, "error message format: gcc (default) or msvc" },
     { OPT_GENVER, "g", "genver", true, "version number in the output header comment (default: 1)" },
     { OPT_DUMP, "d", "dump", false, "debug dump to stderr" },
