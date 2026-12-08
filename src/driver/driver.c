@@ -153,7 +153,8 @@ static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, c
     const options_t* o = job->opts;
     bool bare = (o->format == FORMAT_BARE);
     bool yaml = (o->format == FORMAT_BARE_YAML);
-    if (!bare && !yaml && (o->format != FORMAT_SOKOL) && (o->format != FORMAT_SOKOL_IMPL) && (o->format != FORMAT_SOKOL_DECL)) {
+    bool zig = (o->format == FORMAT_SOKOL_ZIG);
+    if (!bare && !yaml && !zig && (o->format != FORMAT_SOKOL) && (o->format != FORMAT_SOKOL_IMPL) && (o->format != FORMAT_SOKOL_DECL)) {
         diag_error(&job->diag, no_loc, "output format '%s' is not implemented yet", format_name(o->format));
         return false;
     }
@@ -180,7 +181,7 @@ static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, c
     if (yaml) {
         return out_bare_yaml(&job->arena, &job->diag, &d);
     }
-    str_t text = out_sokol(&job->arena, &d);
+    str_t text = zig ? out_zig(&job->arena, &d) : out_clang(&job->arena, &d);
     if (!fs_write_file(o->output, text.ptr, (size_t)text.len)) {
         diag_error(&job->diag, no_loc, "can't write file '%.*s'", STR_ARG(o->output));
         return false;

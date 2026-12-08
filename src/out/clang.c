@@ -1,6 +1,6 @@
 // LLM maintained
 // sokol C header writer (-f sokol, sokol_impl, sokol_decl).
-#include "out/out.h"
+#include "out/common.h"
 #include <stdarg.h>
 #include <string.h>
 
@@ -349,7 +349,7 @@ static void gen_refl_funcs(gen_t* g, const refl_program_t* p) {
     l_close(g, "}\n");
 }
 
-str_t out_sokol(arena_t* a, const out_desc_t* desc) {
+str_t out_clang(arena_t* a, const out_desc_t* desc) {
     gen_t g;
     out_gen_init(&g, a, desc, OUT_LANG_C);
     g.func_prefix = desc->impl ? "" : "static inline ";

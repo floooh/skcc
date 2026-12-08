@@ -68,17 +68,20 @@ LLM maintained.
   sokol-tools test files that test an error on purpose (for example
   `bind_limits_exceeded_*.glsl`, `inout_mismatch.glsl`); these must give
   the same error as sokol-shdc.
-- Golden reflection: `tests/golden.sh [header|yaml]` (needs sokol-shdc,
+- Golden reflection: `tests/golden.sh [header|yaml|zig]` (needs sokol-shdc,
   `SOKOL_SHDC`). `header`: per slang, the header with `--reflection`
   without the comment block, shader arrays and source/bytecode lines.
   `yaml`: the `bare_yaml` reflection file and the list of written files,
-  with and without `--reflection`. Known differences are counted apart:
+  with and without `--reflection`. `zig`: `-f sokol_zig --reflection` with
+  the slang sets of `yaml`, including the overview comment, without the
+  shader comments, arrays and bytecode sizes. Known differences are counted apart:
   `inst` (GL instance names `_<id>` of anonymous uniform blocks: sokol-shdc
   uses the glslang SPIR-V id, skcc its own; each tool's GLSL uses its own
   name, so GL finds the uniforms) and `order` (same lines in another order:
   sokol-shdc orders resources by first use, skcc by declaration). Any other
   difference fails the script. Milestone 7 result: header same=950 inst=26
-  order=75 diff=0, yaml same=359 order=8 diff=0. Errors only in skcc:
+  order=75 diff=0, yaml same=359 order=8 diff=0. Milestone 8: zig same=238
+  inst=18 order=19 diff=0. Errors only in skcc:
   `compute_int64.glsl` (spec 03); only in sokol-shdc: SPIRV-Cross limits
   (compute in glsl300es, sample mask in hlsl4, Tint errors in WGSL).
 
@@ -127,3 +130,12 @@ MSL multiplies, within the WGSL precision rules).
 
 The final check: build sokol-samples with skcc in place of sokol-shdc
 (fibs-utils job option) and run the samples on each backend.
+
+## Zig build check (milestone 8, manual)
+
+A scratch copy of sokol-zig (`~/scratch/skcc-zig`) has its `shdc`
+dependency replaced by a local path whose `sokol-shdc` is a wrapper that
+runs skcc. `zig build examples` (Zig 0.18-dev) builds the 13 shader
+examples; an extra example references every declaration of every
+generated module, so the reflection functions are compiled too. The
+examples run without sokol_gfx validation errors on Metal.

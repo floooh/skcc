@@ -1,5 +1,5 @@
 // LLM maintained
-// sokol header writer tests, see doc/spec/08-output-formats.md.
+// C header writer (out/clang.c) tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
 #include <stdio.h>
@@ -64,7 +64,7 @@ static str_t header(const char* src, uint32_t slangs, void (*setup)(out_desc_t*)
     if (setup) {
         setup(&d);
     }
-    return out_sokol(t_arena(), &d);
+    return out_clang(t_arena(), &d);
 }
 
 TEST(sokol_sections) {
@@ -185,7 +185,7 @@ TEST(sokol_module_override) {
     T_HAS_NOT(h, "tc_texcube");
 }
 
-void suite_out_sokol(void) {
+void suite_out_clang(void) {
     RUN(sokol_sections);
     RUN(sokol_desc);
     RUN(sokol_spirv_bytecode);

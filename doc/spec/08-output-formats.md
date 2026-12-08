@@ -6,19 +6,23 @@ Module group `out/`: one `.c` file per output writer, declared in
 `out/out.h` (the shared `out_desc_t`). `out/out.c` holds the parts the
 writers share: the module name prefix, `out_shaders()` (the shader
 arrays in output order with kind, readable text and bytes; the SPIR-V
-listing is made here), `out_bytes()` (byte rows) and `out_next_line()`. Writers only add their
-language syntax (comments, byte arrays). Reference: `sokol-tools/src/shdc/generators/*.cc`.
+listing is made here), `out_bytes()` (byte rows) and `out_next_line()`.
+`out/common.c` (`out/common.h`) holds what the C and Zig writers share, as
+the sokol-shdc generator base class: the line writer (`out_gen_t`), the
+comment header, the shader arrays, the shader desc fields and the names.
+Enum values are made as C names and `out_enum()` gives the Zig form
+(`SG_IMAGETYPE_2D` -> `._2D`). Writers only add their language syntax. Reference: `sokol-tools/src/shdc/generators/*.cc`.
 Golden reference: sokol-shdc output for the same input (see `10-testing.md`).
 
 ## Formats (`-f`)
 
 | Format | Module | Status |
 |--------|--------|--------|
-| `sokol` | `out/sokol.c` (`out_sokol()`) | done (milestone 4) |
-| `sokol_impl`, `sokol_decl` | `out/sokol.c` | done; `sokol_decl` is an alias of `sokol`, as in sokol-shdc |
+| `sokol` | `out/clang.c` (`out_clang()`) | done (milestone 4) |
+| `sokol_impl`, `sokol_decl` | `out/clang.c` | done; `sokol_decl` is an alias of `sokol`, as in sokol-shdc |
 | `bare` | `out/bare.c` (`out_bare()`) | done |
 | `bare_yaml` | `out/yaml.c` (`out_bare_yaml()`, `out_yaml()`) | done (milestone 7) |
-| `sokol_zig` | `out/zig.c` | later (milestone 8) |
+| `sokol_zig` | `out/zig.c` (`out_zig()`) | done (milestone 8) |
 | `sokol_odin`, `sokol_nim`, `sokol_rust`, `sokol_d`, `sokol_c3`, `sokol_c2`, `sokol_jai` | - | out of scope for now (user decision 2026-12-08); the CLI accepts the names and reports "not implemented" |
 
 ## sokol C header (`-f sokol`)
@@ -69,6 +73,35 @@ GLSL uniform names in the desc: a flattened block gives one
 name = block name). A non-flattened block gives one entry per member, named
 `<inst>.<member>`; the instance name comes from the stage reflection of
 the slang's family.
+
+## sokol Zig module (`-f sokol_zig`)
+
+Same structure as sokol-shdc (`generators/sokolzig.cc`):
+
+1. `const sg = @import("sokol").gfx;`, `const std = @import("std");`, the
+   `@header` lines with a `;` added, then the comment header with `//`
+   lines (`Zig struct:`, Zig enum names, `shd.<prog>ShaderDesc(...)`).
+2. No module prefix: Zig files are namespaces. `@const` values as
+   `pub const <name>: i32|u32|bool = <value>;`, slots as
+   `pub const ATTR_<prog>_<attr> = N;`, `UB_`, `VIEW_`, `SMP_`.
+3. Structs as `pub const <PascalName> = extern struct { ... };`: the first
+   item `align(<struct align>)`, the others `align(1)`, padding as
+   `_pad_<offset>: [N]u8 align(1) = undefined,`. Uniform blocks are padded
+   to a multiple of 16. Default types `f32`, `[N]f32`, `i32`, `u32`, `i64`,
+   `u64` (bool as `i32`), `@ctype` types as given. Names: parts split at
+   `_`, first letter upper case, the rest lower case (pystring
+   `capitalize`, so `myUB` becomes `Myub`).
+4. Arrays `const <snippet>_source_<slang> = [N]u8 { ... };` (or
+   `_bytecode_`) after a `//` comment with the source.
+5. `pub fn <camelProg>ShaderDesc(backend: sg.Backend) sg.ShaderDesc`: the
+   label first, then `switch (backend)` with one branch per slang (the
+   shared desc fields, `.source = &<array>`), `else => {},`.
+6. With `--reflection`: `<camelProg>AttrSlot`, `TextureSlot`,
+   `SamplerSlot`, `UniformBlockSlot`, `UniformBlockSize`, `UniformOffset`,
+   `UniformDesc`, `StorageBufferSlot`, `StorageImageSlot`, each returning an
+   optional; unused parameters get `_ = <name>;`.
+
+`--ifdef` has no effect on Zig output (as sokol-shdc).
 
 ## bare (`-f bare`)
 

@@ -52,7 +52,7 @@ TEST(bytecode_metal) {
 #endif
     T_EQ_INT(bc(b, SLANG_METAL_SIM, 0).len, 0);
     d.bytecode = b;
-    str_t h = out_sokol(t_arena(), &d);
+    str_t h = out_clang(t_arena(), &d);
 #if defined(__APPLE__)
     T_ASSERT(pipe_has(h, "static const uint8_t tc_vs_bytecode_metal_macos["));
     T_ASSERT(pipe_has(h, "desc.vertex_func.bytecode.ptr = tc_vs_bytecode_metal_macos;"));

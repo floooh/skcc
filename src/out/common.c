@@ -1,8 +1,8 @@
 // LLM maintained
-// parts of the sokol writers that C (out/sokol.c) and Zig (out/zig.c) share,
+// parts of the sokol writers that C (out/clang.c) and Zig (out/zig.c) share,
 // as the sokol-shdc generator base class: line writer, names, comment header,
 // shader arrays and the fields of the shader desc.
-#include "out/out.h"
+#include "out/common.h"
 #include <ctype.h>
 #include <stdarg.h>
 #include <string.h>

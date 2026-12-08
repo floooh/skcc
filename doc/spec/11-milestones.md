@@ -12,7 +12,7 @@ LLM maintained. Update the status column when a milestone changes.
 | 5 | Optimizer | `opt/inline`, `opt/fold`, `opt/dce` | corpus outputs have one function, `spirv-val` passes | done (2026-12-08) |
 | 6 | All backends | `back/back`, `back/hlsl`, `back/msl`, `back/wgsl`, `back/spirv_vk`, `spirv/slots` | corpus outputs pass the external oracles | done (2026-12-08) |
 | 7 | Parity | `out/bare`, `out/yaml`, CLI parity, corpus golden tests | sokol-samples build and run with skcc on all backends | done (2026-12-08), run check only on the macOS backends, see below |
-| 8 | Zig output | `out/zig` | `-f sokol_zig` output matches sokol-shdc structure (other languages are out of scope for now, see `08-output-formats.md`) | open |
+| 8 | Zig output | `out/common`, `out/zig` | `-f sokol_zig` output matches sokol-shdc structure (other languages are out of scope for now, see `08-output-formats.md`) | done (2026-12-08) |
 
 ## Notes
 
@@ -38,3 +38,14 @@ LLM maintained. Update the status column when a milestone changes.
   (glsl410): 62 of 76 equal, the others are not built for macOS GL
   (compute), timing text, or sdf-sapp.
 - Not checked at runtime: WebGL2 and WebGPU in a browser, D3D11, Vulkan.
+
+## Milestone 8 result
+
+- `out/common.c` holds what the C writer (`out/clang.c`, renamed from
+  `out/sokol.c`) and the Zig writer share. The C header output did not
+  change (golden header diff=0).
+- Golden comparison (`tests/golden.sh zig`): same=238 inst=18 order=19
+  diff=0.
+- The sokol-zig examples (13 with shaders) build with skcc's Zig modules
+  and run on Metal without validation errors; all generated declarations,
+  reflection functions included, compile (`10-testing.md`).

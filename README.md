@@ -1,6 +1,6 @@
 <!-- LLM maintained. -->
 > [!WARNING]
-> **Vibe-coding alert!**
+> **!vibe slop alert!**
 
 # skcc
 
@@ -19,12 +19,14 @@ Works for all shaders in the sokol-samples and sokol-tools test files.
 
 - Targets: `glsl410`, `glsl430`, `glsl300es`, `glsl310es`, `hlsl4`, `hlsl5`,
   `metal_macos`, `metal_ios`, `metal_sim`, `wgsl`, `spirv_vk`
-- Output formats: `sokol`, `sokol_impl`, `sokol_decl`, `bare`, `bare_yaml`
-- Not yet: `sokol_zig` (next), the other language bindings (Odin, Nim,
-  Rust, D, C3, C2, Jai)
+- Output formats: `sokol`, `sokol_impl`, `sokol_decl`, `sokol_zig`, `bare`,
+  `bare_yaml`
+- Not supported: the other language bindings (Odin, Nim, Rust, D, C3, C2,
+  Jai)
 - Tested by running the sokol-samples on Metal and GL (macOS) and comparing
   screenshots with the sokol-shdc builds. D3D11, Vulkan and the web
-  backends are checked only with the shader validators.
+  backends are checked only with the shader validators. The sokol-zig
+  examples build and run with the Zig output (macOS, Metal).
 
 ## Differences to sokol-shdc
 
@@ -69,7 +71,7 @@ All sokol-shdc options work, see `skcc --help`.
 ```
 ./fibs run skcc-test            # unit tests
 bash tests/corpus.sh glsl       # compile the sample shaders, check with glslangValidator
-bash tests/golden.sh header     # compare the headers with sokol-shdc
+bash tests/golden.sh header     # compare the headers with sokol-shdc (also: yaml, zig)
 ```
 
 The corpus and golden tests expect sokol-samples and sokol-tools next to
@@ -85,7 +87,7 @@ src/front   input tags, preprocessor, lexer, parser, type checker
 src/spirv   SPIR-V module, GLSL to SPIR-V, reflection, bind slots
 src/opt     inlining, constant folding, dead code removal
 src/back    GLSL, HLSL, MSL, WGSL and SPIR-V writers, bytecode
-src/out     C header, bare files, YAML
+src/out     C header, Zig module, bare files, YAML
 src/driver  command line and pipeline
 ```
 

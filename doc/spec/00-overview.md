@@ -55,7 +55,7 @@ alternative to sokol-shdc (not a replacement).
  back/glsl | back/hlsl | back/msl | back/wgsl | spirv binary
  (text backends share back/textgen)
     |
- out/sokol (C header), out/bare, out/yaml, ...           -> output file(s)
+ out/clang (C header), out/zig, out/bare, out/yaml, ...           -> output file(s)
 ```
 
 The preprocessor runs once per target language family, because the input
