@@ -1,6 +1,6 @@
 // LLM maintained
 // Shared text backend tests (names, literals, control flow walker),
-// see .claude/spec/07-backends.md (Shared rules). The walker runs through
+// see doc/spec/07-backends.md (Shared rules). The walker runs through
 // the GLSL backend, the only backend with all hooks.
 #include "test.h"
 #include "pipe.h"

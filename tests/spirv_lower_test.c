@@ -1,5 +1,5 @@
 // LLM maintained
-// Lowering tests: one test per rule area of .claude/spec/04-spirv-ir.md.
+// Lowering tests: one test per rule area of doc/spec/04-spirv-ir.md.
 // Each module is also checked with spirv-val when .tools/bin/spirv-val
 // exists (see tests/build_tools.sh).
 #include "test.h"

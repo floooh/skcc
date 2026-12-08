@@ -1,5 +1,5 @@
 // LLM maintained
-// wgsl: WGSL backend. See .claude/spec/07-backends.md.
+// wgsl: WGSL backend. See doc/spec/07-backends.md.
 #pragma once
 #include "spirv/reflect.h"
 #include "base/target.h"

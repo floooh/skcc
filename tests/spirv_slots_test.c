@@ -1,5 +1,5 @@
 // LLM maintained
-// backend bind slot tests (spirv/slots), see .claude/spec/06-reflection.md.
+// backend bind slot tests (spirv/slots), see doc/spec/06-reflection.md.
 #include "test.h"
 #include "spirv/slots.h"
 #include <string.h>

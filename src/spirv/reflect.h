@@ -1,6 +1,6 @@
 // LLM maintained
 // reflect: reflection data of shader stages and programs, the sokol-shdc
-// resource rules and the backend bind slots. See .claude/spec/06-reflection.md.
+// resource rules and the backend bind slots. See doc/spec/06-reflection.md.
 #pragma once
 #include "spirv/spv.h"
 #include "front/sema.h"

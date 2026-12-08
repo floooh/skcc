@@ -1,5 +1,5 @@
 // LLM maintained
-// Reflection tests, see .claude/spec/06-reflection.md.
+// Reflection tests, see doc/spec/06-reflection.md.
 #include "test.h"
 #include "pipe.h"
 

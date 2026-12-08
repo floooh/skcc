@@ -1,5 +1,5 @@
 // LLM maintained
-// WGSL backend tests, see .claude/spec/07-backends.md.
+// WGSL backend tests, see doc/spec/07-backends.md.
 #include "test.h"
 #include "pipe.h"
 

@@ -1,6 +1,6 @@
 // LLM maintained
 // msl: Metal Shading Language backend (metal_macos, metal_ios, metal_sim).
-// See .claude/spec/07-backends.md.
+// See doc/spec/07-backends.md.
 #pragma once
 #include "spirv/reflect.h"
 #include "base/target.h"

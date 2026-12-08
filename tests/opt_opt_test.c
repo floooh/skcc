@@ -1,5 +1,5 @@
 // LLM maintained
-// Optimizer pass order tests, see .claude/spec/05-optimizer.md.
+// Optimizer pass order tests, see doc/spec/05-optimizer.md.
 #include "test.h"
 #include "pipe.h"
 #include "opt/opt.h"

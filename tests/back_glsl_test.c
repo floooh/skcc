@@ -1,5 +1,5 @@
 // LLM maintained
-// GLSL backend and textgen tests, see .claude/spec/07-backends.md.
+// GLSL backend and textgen tests, see doc/spec/07-backends.md.
 #include "test.h"
 #include "pipe.h"
 #include <string.h>

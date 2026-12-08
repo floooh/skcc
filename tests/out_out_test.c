@@ -1,5 +1,5 @@
 // LLM maintained
-// shared output writer parts (out/out.c), see .claude/spec/08-output-formats.md.
+// shared output writer parts (out/out.c), see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
 

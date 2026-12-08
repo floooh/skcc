@@ -1,5 +1,5 @@
 // LLM maintained
-// --bytecode tests (Metal on macOS), see .claude/spec/08-output-formats.md.
+// --bytecode tests (Metal on macOS), see doc/spec/08-output-formats.md.
 // Skipped when the Metal tools do not run.
 #include "test.h"
 #include "pipe.h"

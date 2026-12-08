@@ -1,5 +1,5 @@
 // LLM maintained
-// sokol header writer tests, see .claude/spec/08-output-formats.md.
+// sokol header writer tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
 #include <stdio.h>

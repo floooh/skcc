@@ -1,6 +1,6 @@
 // LLM maintained
 // fold: constant folding, branch folding and simple identities.
-// See .claude/spec/05-optimizer.md (opt/fold).
+// See doc/spec/05-optimizer.md (opt/fold).
 #pragma once
 #include "spirv/spv.h"
 

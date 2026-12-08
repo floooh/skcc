@@ -2,7 +2,7 @@
 // builtins: built-in functions, variables and constants of Vulkan GLSL 4.50
 // for the vertex, fragment and compute stages (GLSL 4.50 sections 7 and 8).
 // Signatures are made on demand per function name.
-// See .claude/spec/03-glsl-language.md (Built-ins).
+// See doc/spec/03-glsl-language.md (Built-ins).
 #pragma once
 #include "front/types.h"
 

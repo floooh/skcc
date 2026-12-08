@@ -1,5 +1,5 @@
 // LLM maintained
-// HLSL backend tests, see .claude/spec/07-backends.md.
+// HLSL backend tests, see doc/spec/07-backends.md.
 #include "test.h"
 #include "pipe.h"
 

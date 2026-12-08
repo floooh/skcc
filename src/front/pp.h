@@ -1,6 +1,6 @@
 // LLM maintained
 // pp: GLSL preprocessor on lexer tokens (directives, conditionals,
-// macro expansion). See .claude/spec/03-glsl-language.md.
+// macro expansion). See doc/spec/03-glsl-language.md.
 #pragma once
 #include "front/lex.h"
 

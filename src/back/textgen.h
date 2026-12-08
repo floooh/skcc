@@ -1,7 +1,7 @@
 // LLM maintained
 // textgen: shared parts of the text backends: names, use counts, expression
 // forwarding, temporaries and the structured control flow walker.
-// See .claude/spec/07-backends.md (Shared rules).
+// See doc/spec/07-backends.md (Shared rules).
 #pragma once
 #include "spirv/spv.h"
 #include "spirv/reflect.h"

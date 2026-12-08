@@ -1,5 +1,5 @@
 // LLM maintained
-// YAML reflection writer tests, see .claude/spec/08-output-formats.md.
+// YAML reflection writer tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
 #include "base/fs.h"

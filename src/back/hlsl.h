@@ -1,5 +1,5 @@
 // LLM maintained
-// hlsl: HLSL backend (hlsl4, hlsl5). See .claude/spec/07-backends.md.
+// hlsl: HLSL backend (hlsl4, hlsl5). See doc/spec/07-backends.md.
 #pragma once
 #include "spirv/reflect.h"
 #include "base/target.h"

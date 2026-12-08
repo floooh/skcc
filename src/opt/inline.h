@@ -1,6 +1,6 @@
 // LLM maintained
 // inline: inlines all function calls into the entry point.
-// See .claude/spec/05-optimizer.md (opt/inline).
+// See doc/spec/05-optimizer.md (opt/inline).
 #pragma once
 #include "spirv/spv.h"
 

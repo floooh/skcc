@@ -1,6 +1,6 @@
 // LLM maintained
 // input: read annotated GLSL, parse @tags, resolve @include, assemble
-// shader sources with a line map. See .claude/spec/02-input-format.md.
+// shader sources with a line map. See doc/spec/02-input-format.md.
 #pragma once
 #include "base/diag.h"
 #include "base/target.h"

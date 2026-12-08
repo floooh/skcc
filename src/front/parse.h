@@ -1,6 +1,6 @@
 // LLM maintained
 // parse: recursive descent parser for the complete GLSL 4.50 grammar
-// (section 9) with Vulkan changes. See .claude/spec/03-glsl-language.md.
+// (section 9) with Vulkan changes. See doc/spec/03-glsl-language.md.
 #pragma once
 #include "front/ast.h"
 #include "front/lex.h"

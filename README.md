@@ -89,4 +89,4 @@ src/out     C header, bare files, YAML
 src/driver  command line and pipeline
 ```
 
-The design documents are in `.claude/spec/`.
+The design documents are in `doc/spec/`.

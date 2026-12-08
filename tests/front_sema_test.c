@@ -1,6 +1,6 @@
 // LLM maintained
 // Semantic analysis tests: one test per rule area of
-// .claude/spec/03-glsl-language.md (Semantic analysis).
+// doc/spec/03-glsl-language.md (Semantic analysis).
 #include "test.h"
 #include "front/sema.h"
 #include "front/parse.h"

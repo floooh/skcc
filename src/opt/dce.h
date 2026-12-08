@@ -1,6 +1,6 @@
 // LLM maintained
 // dce: dead code elimination (functions, blocks, instructions, variables,
-// globals, names, decorations). See .claude/spec/05-optimizer.md (opt/dce).
+// globals, names, decorations). See doc/spec/05-optimizer.md (opt/dce).
 #pragma once
 #include "spirv/spv.h"
 

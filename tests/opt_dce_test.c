@@ -1,5 +1,5 @@
 // LLM maintained
-// Dead code elimination tests, see .claude/spec/05-optimizer.md (opt/dce).
+// Dead code elimination tests, see doc/spec/05-optimizer.md (opt/dce).
 #include "test.h"
 #include "pipe.h"
 #include "opt/dce.h"

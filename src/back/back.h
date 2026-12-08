@@ -1,5 +1,5 @@
 // LLM maintained
-// back: backend dispatch by shader language. See .claude/spec/07-backends.md.
+// back: backend dispatch by shader language. See doc/spec/07-backends.md.
 #pragma once
 #include "spirv/reflect.h"
 #include "base/target.h"

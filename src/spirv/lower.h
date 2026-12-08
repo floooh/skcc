@@ -1,6 +1,6 @@
 // LLM maintained
 // lower: typed AST of one stage to a SPIR-V module (structured control
-// flow, no OpPhi). See .claude/spec/04-spirv-ir.md.
+// flow, no OpPhi). See doc/spec/04-spirv-ir.md.
 #pragma once
 #include "front/sema.h"
 #include "spirv/spv.h"

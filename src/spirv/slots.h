@@ -1,7 +1,7 @@
 // LLM maintained
 // slots: backend bind slots of a stage (HLSL registers, MSL indices, WGSL
 // groups and bindings, SPIR-V sets and bindings, GLSL bindings). The only
-// place that knows the sokol_gfx.h binding model. See .claude/spec/06-reflection.md.
+// place that knows the sokol_gfx.h binding model. See doc/spec/06-reflection.md.
 #pragma once
 #include "spirv/reflect.h"
 

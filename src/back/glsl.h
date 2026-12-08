@@ -1,6 +1,6 @@
 // LLM maintained
 // glsl: GLSL backend (glsl410, glsl430, glsl300es, glsl310es).
-// See .claude/spec/07-backends.md.
+// See doc/spec/07-backends.md.
 #pragma once
 #include "spirv/reflect.h"
 #include "base/target.h"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # LLM maintained
 # Golden comparison with sokol-shdc over the sokol shader corpora, see
-# .claude/spec/10-testing.md.
+# doc/spec/10-testing.md.
 # Mode 'header' (default): -f sokol --reflection, one slang per run; the
 # comment block, shader arrays and bytecode/source lines are not compared.
 # Mode 'yaml': -f bare_yaml (with and without --reflection), all families

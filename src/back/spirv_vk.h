@@ -1,5 +1,5 @@
 // LLM maintained
-// spirv_vk: SPIR-V binary for sokol_gfx Vulkan. See .claude/spec/07-backends.md.
+// spirv_vk: SPIR-V binary for sokol_gfx Vulkan. See doc/spec/07-backends.md.
 #pragma once
 #include "spirv/reflect.h"
 

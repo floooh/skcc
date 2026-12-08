@@ -1,5 +1,5 @@
 // LLM maintained
-// Folding tests, see .claude/spec/05-optimizer.md (opt/fold). Most values
+// Folding tests, see doc/spec/05-optimizer.md (opt/fold). Most values
 // become constant only after inlining (the front end folds constant
 // expressions), so the tests run the full optimizer.
 #include "test.h"

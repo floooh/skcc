@@ -1,5 +1,5 @@
 // LLM maintained
-// cli: command line parsing (sokol-shdc compatible), see .claude/spec/09-cli.md.
+// cli: command line parsing (sokol-shdc compatible), see doc/spec/09-cli.md.
 #pragma once
 #include "base/diag.h"
 #include "base/target.h"

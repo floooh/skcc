@@ -3,7 +3,7 @@
 // selects overloads, checks the GLSL 4.50 rules and annotates the AST
 // (see the 'filled by front/sema' fields in front/ast.h). Inserts
 // AST_CONVERT nodes for implicit conversions and replaces initializer
-// lists with constructors. See .claude/spec/03-glsl-language.md.
+// lists with constructors. See doc/spec/03-glsl-language.md.
 #pragma once
 #include "front/ast.h"
 #include "front/builtins.h"

@@ -3,7 +3,7 @@
 // -f sokol, sokol_impl, sokol_decl), bare.c (one source file per program
 // stage and slang, -f bare), yaml.c (reflection file, -f bare_yaml).
 // out.c has the shared parts.
-// See .claude/spec/08-output-formats.md.
+// See doc/spec/08-output-formats.md.
 #pragma once
 #include "spirv/reflect.h"
 #include "base/target.h"

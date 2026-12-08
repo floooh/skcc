@@ -2,7 +2,7 @@
 // types: the GLSL type system. Types are unique: two equal types have the
 // same pointer (a struct type is equal only to itself). Memory layout
 // (std140, std430) and constant values.
-// See .claude/spec/03-glsl-language.md (Types).
+// See doc/spec/03-glsl-language.md (Types).
 #pragma once
 #include "base/diag.h"
 

@@ -1,5 +1,5 @@
 // LLM maintained
-// backend dispatch tests (back/back), see .claude/spec/07-backends.md.
+// backend dispatch tests (back/back), see doc/spec/07-backends.md.
 #include "test.h"
 #include "pipe.h"
 

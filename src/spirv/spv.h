@@ -1,6 +1,6 @@
 // LLM maintained
 // spv: in-memory SPIR-V module, builder, binary writer and reader, text dump.
-// Only the opcodes and enums that skcc uses. See .claude/spec/04-spirv-ir.md.
+// Only the opcodes and enums that skcc uses. See doc/spec/04-spirv-ir.md.
 #pragma once
 #include "base/str.h"
 #include "base/arr.h"

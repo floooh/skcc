@@ -1,5 +1,5 @@
 // LLM maintained
-// Inliner tests, see .claude/spec/05-optimizer.md (opt/inline).
+// Inliner tests, see doc/spec/05-optimizer.md (opt/inline).
 // Each shader runs the full pipeline (inline, fold, dce, GLSL backend) and
 // the results are checked with spirv-val and glslangValidator when built.
 #include "test.h"
