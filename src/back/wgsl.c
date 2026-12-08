@@ -1013,7 +1013,6 @@ static const char* interp_attr(wg_t* c, uint32_t id, uint32_t type) {
 // the stage input or output struct, members ordered by location, built-ins last
 static bool io_struct(wg_t* c, bool in) {
     tg_t* g = &c->g;
-    int num = 0;
     const char* var = in ? "stage_in" : "stage_out";
     bool has_pos = false;
     strbuf_t body;
@@ -1028,78 +1027,55 @@ static bool io_struct(wg_t* c, bool in) {
             }
         }
     }
-    for (int pass = 0; pass < 2; pass++) {
-        for (int loc = 0; loc < ((pass == 0) ? REFL_MAX_ATTRS : 1); loc++) {
-            for (int k = 0; k < g->num_iface; k++) {
-                const spv_inst_t* v = def(c, g->iface[k]);
-                if ((v->ops[0] == SPV_SC_INPUT) != in) {
-                    continue;
-                }
-                int b = tg_builtin(g, v->id);
-                uint32_t l = 0;
-                tg_deco(g, v->id, SPV_DECO_LOCATION, &l);
-                if (((pass == 0) && ((b >= 0) || ((int)l != loc))) || ((pass == 1) && (b < 0))) {
-                    continue;
-                }
-                uint32_t type = tg_pointee(g, v->type)->id;
-                if (b >= 0) {
-                    str_t bn = tg_opname(g, v->id);
-                    if (b == SPV_BUILTIN_POINT_SIZE) {
-                        tg_fix_name(g, v->id, STR("INVALID"));
-                        continue;
-                    }
-                    if (b == SPV_BUILTIN_SAMPLE_MASK) {
-                        // i32[1] in GLSL: a local array, copied in the prologue or before return
-                        tg_fix_name(g, v->id, bn);
-                        *(in ? &c->mask_in : &c->mask_out) = bn;
-                        sb_printf(&body, "    @builtin(sample_mask) %.*s : u32,\n", STR_ARG(bn));
-                        num++;
-                        continue;
-                    }
-                    const bi_t* bi = builtin_info(b);
-                    if (!bi) {
-                        need(c, str_fmt(g->a, "built-in variable %.*s", STR_ARG(bn)).ptr, false);
-                        continue;
-                    }
-                    str_t member = str_from_cstr((b == SPV_BUILTIN_POSITION) ? "gl_Position" : (b == SPV_BUILTIN_FRAG_COORD) ? "gl_FragCoord" : bn.ptr);
-                    str_t ref = str_fmt(g->a, "%s.%.*s", var, STR_ARG(member));
-                    tg_fix_name(g, v->id, bi->to_int ? str_fmt(g->a, "i32(%.*s)", STR_ARG(ref)) : ref);
-                    has_pos |= (b == SPV_BUILTIN_POSITION);
-                    sb_printf(&body, "    @builtin(%s) %.*s : %.*s,\n", bi->name, STR_ARG(member), STR_ARG(bi->to_int ? STR("u32") : type_str(c, type, false)));
-                    num++;
-                    continue;
-                }
-                if (def(c, type)->op == SPV_OP_TYPE_STRUCT) {
-                    need(c, "interface blocks", false);
-                    continue;
-                }
-                str_t member = tg_unique(g, tg_opname(g, v->id), v->id);
-                tg_fix_name(g, v->id, str_fmt(g->a, "%s.%.*s", var, STR_ARG(member)));
-                bool varying = (in && (c->stage == STAGE_FS)) || (!in && (c->stage == STAGE_VS));
-                const char* interp = varying ? interp_attr(c, v->id, type) : "";
-                uint32_t index = 0;
-                char blend[32] = "";
-                if (!in && c->dual_source && (l == 0)) {
-                    tg_deco(g, v->id, SPV_DECO_INDEX, &index);
-                    snprintf(blend, sizeof(blend), " @blend_src(%u)", index);
-                }
-                sb_printf(&body, "    @location(%u)%s%s %.*s : %.*s,\n", l, blend, interp, STR_ARG(member), STR_ARG(type_str(c, type, false)));
-                num++;
-            }
+    tg_ios_t ios = tg_io_vars(g, in, var);
+    for (int k = 0; k < ios.len; k++) {
+        const tg_io_t* io = &ios.items[k];
+        uint32_t id = io->var->id;
+        int b = io->builtin;
+        if (b == SPV_BUILTIN_POINT_SIZE) {
+            tg_fix_name(g, id, STR("INVALID"));
+            continue;
         }
+        if (b == SPV_BUILTIN_SAMPLE_MASK) {
+            // i32[1] in GLSL: a local array, copied in the prologue or before return
+            tg_fix_name(g, id, io->member);
+            *(in ? &c->mask_in : &c->mask_out) = io->member;
+            sb_printf(&body, "    @builtin(sample_mask) %.*s : u32,\n", STR_ARG(io->member));
+            continue;
+        }
+        if (b >= 0) {
+            const bi_t* bi = builtin_info(b);
+            if (!bi) {
+                need(c, str_fmt(g->a, "built-in variable %.*s", STR_ARG(io->member)).ptr, false);
+                continue;
+            }
+            str_t ref = str_fmt(g->a, "%s.%.*s", var, STR_ARG(io->member));
+            tg_fix_name(g, id, bi->to_int ? str_fmt(g->a, "i32(%.*s)", STR_ARG(ref)) : ref);
+            has_pos |= (b == SPV_BUILTIN_POSITION);
+            sb_printf(&body, "    @builtin(%s) %.*s : %.*s,\n", bi->name, STR_ARG(io->member), STR_ARG(bi->to_int ? STR("u32") : type_str(c, io->type, false)));
+            continue;
+        }
+        bool varying = (in && (c->stage == STAGE_FS)) || (!in && (c->stage == STAGE_VS));
+        const char* interp = varying ? interp_attr(c, id, io->type) : "";
+        uint32_t index = 0;
+        char blend[32] = "";
+        if (!in && c->dual_source && (io->loc == 0)) {
+            tg_deco(g, id, SPV_DECO_INDEX, &index);
+            snprintf(blend, sizeof(blend), " @blend_src(%u)", index);
+        }
+        sb_printf(&body, "    @location(%u)%s%s %.*s : %.*s,\n", io->loc, blend, interp, STR_ARG(io->member), STR_ARG(type_str(c, io->type, false)));
     }
     if (!in && (c->stage == STAGE_VS) && !has_pos) {
         // WGSL vertex shaders must return a position
         sb_puts(&body, "    @builtin(position) gl_Position : vec4f,\n");
-        num++;
     }
-    if (num > 0) {
+    if (body.len > 0) {
         tg_line(g, "struct skcc_%s {", in ? "in" : "out");
         sb_put(g->out, sb_str(&body));
         tg_line(g, "}");
         tg_line(g, "");
     }
-    return num > 0;
+    return body.len > 0;
 }
 
 static const char* storage_format(uint32_t format) {

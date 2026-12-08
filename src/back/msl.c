@@ -926,90 +926,61 @@ static const char* interp_attr(ms_t* c, uint32_t id) {
 // built-in inputs become entry point parameters
 static bool io_struct(ms_t* c, bool in) {
     tg_t* g = &c->g;
-    int num = 0;
     const char* var = in ? "in" : "out";
     strbuf_t body;
     sb_init(&body, g->a);
-    for (int pass = 0; pass < 2; pass++) {
-        for (int loc = 0; loc < ((pass == 0) ? REFL_MAX_ATTRS : 1); loc++) {
-            for (int k = 0; k < g->num_iface; k++) {
-                const spv_inst_t* v = def(c, g->iface[k]);
-                if ((v->ops[0] == SPV_SC_INPUT) != in) {
-                    continue;
-                }
-                int b = tg_builtin(g, v->id);
-                uint32_t l = 0;
-                tg_deco(g, v->id, SPV_DECO_LOCATION, &l);
-                if (((pass == 0) && ((b >= 0) || ((int)l != loc))) || ((pass == 1) && (b < 0))) {
-                    continue;
-                }
-                uint32_t type = tg_pointee(g, v->type)->id;
-                if (b >= 0) {
-                    str_t bn = tg_opname(g, v->id);
-                    if (b == SPV_BUILTIN_SAMPLE_MASK) {
-                        // int[1] in GLSL: a local array, copied in the prologue or before return
-                        tg_fix_name(g, v->id, bn);
-                        *(in ? &c->mask_in : &c->mask_out) = bn;
-                        if (in) {
-                            sb_printf(param(c), "uint %.*s_param [[sample_mask]]", STR_ARG(bn));
-                        } else {
-                            sb_printf(&body, "    uint %.*s [[sample_mask]];\n", STR_ARG(bn));
-                            num++;
-                        }
-                        continue;
-                    }
-                    const bi_t* bi = builtin_attr(b);
-                    if (!bi) {
-                        need(c, str_fmt(g->a, "built-in variable %.*s", STR_ARG(bn)).ptr, false);
-                        continue;
-                    }
-                    str_t member = str_from_cstr((b == SPV_BUILTIN_POSITION) ? "gl_Position" : (b == SPV_BUILTIN_FRAG_COORD) ? "gl_FragCoord" : bn.ptr);
-                    str_t d = bi->to_int ? str_fmt(g->a, "uint %.*s", STR_ARG(member)) : decl(g, type, member);
-                    if (in) {
-                        tg_fix_name(g, v->id, bi->to_int ? str_fmt(g->a, "int(%.*s)", STR_ARG(member)) : member);
-                        sb_printf(param(c), "%.*s [[%s]]", STR_ARG(d), bi->attr);
-                    } else {
-                        tg_fix_name(g, v->id, str_fmt(g->a, "out.%.*s", STR_ARG(member)));
-                        sb_printf(&body, "    %.*s [[%s]];\n", STR_ARG(d), bi->attr);
-                        num++;
-                    }
-                    if (b == SPV_BUILTIN_POSITION) {
-                        c->pos_var = v->id;
-                    }
-                    continue;
-                }
-                if (def(c, type)->op == SPV_OP_TYPE_STRUCT) {
-                    need(c, "interface blocks", false);
-                    continue;
-                }
-                str_t member = tg_unique(g, tg_opname(g, v->id), v->id);
-                tg_fix_name(g, v->id, str_fmt(g->a, "%s.%.*s", var, STR_ARG(member)));
-                const char* attr = "user(locn%u)%s";
-                if (in && (c->stage == STAGE_VS)) {
-                    attr = "attribute(%u)%s";
-                } else if (!in && (c->stage == STAGE_FS)) {
-                    attr = "color(%u)%s";
-                }
-                const char* extra = (in && (c->stage == STAGE_FS)) ? interp_attr(c, v->id) : "";
-                uint32_t index = 0;
-                if (!in && (c->stage == STAGE_FS) && tg_deco(g, v->id, SPV_DECO_INDEX, &index) && (index == 1)) {
-                    extra = ", index(1)";   // dual-source blending
-                }
-                char a[64];
-                snprintf(a, sizeof(a), attr, l, extra);
-                sb_printf(&body, "    %.*s [[%s]];\n", STR_ARG(decl(g, type, member)), a);
-                num++;
+    tg_ios_t ios = tg_io_vars(g, in, var);
+    for (int k = 0; k < ios.len; k++) {
+        const tg_io_t* io = &ios.items[k];
+        uint32_t id = io->var->id;
+        int b = io->builtin;
+        if (b == SPV_BUILTIN_SAMPLE_MASK) {
+            // int[1] in GLSL: a local array, copied in the prologue or before return
+            tg_fix_name(g, id, io->member);
+            *(in ? &c->mask_in : &c->mask_out) = io->member;
+            if (in) {
+                sb_printf(param(c), "uint %.*s_param [[sample_mask]]", STR_ARG(io->member));
+            } else {
+                sb_printf(&body, "    uint %.*s [[sample_mask]];\n", STR_ARG(io->member));
             }
+            continue;
         }
+        if (b >= 0) {
+            const bi_t* bi = builtin_attr(b);
+            if (!bi) {
+                need(c, str_fmt(g->a, "built-in variable %.*s", STR_ARG(io->member)).ptr, false);
+                continue;
+            }
+            str_t d = bi->to_int ? str_fmt(g->a, "uint %.*s", STR_ARG(io->member)) : decl(g, io->type, io->member);
+            if (in) {
+                tg_fix_name(g, id, bi->to_int ? str_fmt(g->a, "int(%.*s)", STR_ARG(io->member)) : io->member);
+                sb_printf(param(c), "%.*s [[%s]]", STR_ARG(d), bi->attr);
+            } else {
+                tg_fix_name(g, id, str_fmt(g->a, "out.%.*s", STR_ARG(io->member)));
+                sb_printf(&body, "    %.*s [[%s]];\n", STR_ARG(d), bi->attr);
+            }
+            if (b == SPV_BUILTIN_POSITION) {
+                c->pos_var = id;
+            }
+            continue;
+        }
+        const char* attr = "user(locn%u)%s";
+        if (in && (c->stage == STAGE_VS)) {
+            attr = "attribute(%u)%s";
+        } else if (!in && (c->stage == STAGE_FS)) {
+            attr = "color(%u)%s";
+        }
+        const char* extra = (in && (c->stage == STAGE_FS)) ? interp_attr(c, id) : "";
+        uint32_t index = 0;
+        if (!in && (c->stage == STAGE_FS) && tg_deco(g, id, SPV_DECO_INDEX, &index) && (index == 1)) {
+            extra = ", index(1)";   // dual-source blending
+        }
+        char a[64];
+        snprintf(a, sizeof(a), attr, io->loc, extra);
+        sb_printf(&body, "    %.*s [[%s]];\n", STR_ARG(decl(g, io->type, io->member)), a);
     }
-    if (num > 0) {
-        tg_line(g, "struct main0_%s", var);
-        tg_line(g, "{");
-        sb_put(g->out, sb_str(&body));
-        tg_line(g, "};");
-        tg_line(g, "");
-    }
-    return num > 0;
+    tg_struct_block(g, in ? "main0_in" : "main0_out", sb_str(&body));
+    return body.len > 0;
 }
 
 static str_t texture_type(ms_t* c, const refl_texture_t* t) {

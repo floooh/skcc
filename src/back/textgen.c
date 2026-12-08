@@ -1589,3 +1589,46 @@ str_t tg_subst(tg_t* g, const char* fmt, str_t a, str_t t) {
     }
     return sb_str(&sb);
 }
+
+tg_ios_t tg_io_vars(tg_t* g, bool in, const char* prefix) {
+    tg_ios_t res = { 0 };
+    for (int pass = 0; pass < 2; pass++) {
+        for (int loc = 0; loc < ((pass == 0) ? REFL_MAX_ATTRS : 1); loc++) {
+            for (int k = 0; k < g->num_iface; k++) {
+                const spv_inst_t* v = tg_def(g, g->iface[k]);
+                if ((v->ops[0] == SPV_SC_INPUT) != in) {
+                    continue;
+                }
+                tg_io_t io = { v, tg_pointee(g, v->type)->id, 0, tg_builtin(g, v->id), STR("") };
+                tg_deco(g, v->id, SPV_DECO_LOCATION, &io.loc);
+                if (((pass == 0) && ((io.builtin >= 0) || ((int)io.loc != loc))) || ((pass == 1) && (io.builtin < 0))) {
+                    continue;
+                }
+                if (io.builtin >= 0) {
+                    io.loc = 0;
+                    io.member = (io.builtin == SPV_BUILTIN_POSITION) ? STR("gl_Position")
+                              : (io.builtin == SPV_BUILTIN_FRAG_COORD) ? STR("gl_FragCoord") : tg_opname(g, v->id);
+                } else {
+                    if (tg_def(g, io.type)->op == SPV_OP_TYPE_STRUCT) {
+                        tg_need(g, "interface blocks", false);
+                        continue;
+                    }
+                    io.member = tg_unique(g, tg_opname(g, v->id), v->id);
+                    tg_fix_name(g, v->id, str_fmt(g->a, "%s.%.*s", prefix, STR_ARG(io.member)));
+                }
+                arr_push(g->a, &res, io);
+            }
+        }
+    }
+    return res;
+}
+
+void tg_struct_block(tg_t* g, const char* name, str_t body) {
+    if (body.len > 0) {
+        tg_line(g, "struct %s", name);
+        tg_line(g, "{");
+        sb_put(g->out, body);
+        tg_line(g, "};");
+        tg_line(g, "");
+    }
+}

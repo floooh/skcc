@@ -931,88 +931,58 @@ static void interp_quals(hl_t* c, strbuf_t* sb, uint32_t id) {
 // the stage input or output struct, members ordered by location, built-ins last
 static bool io_struct(hl_t* c, bool in) {
     tg_t* g = &c->g;
-    int num = 0;
     const char* var = in ? "stage_input" : "stage_output";
     strbuf_t body;
     sb_init(&body, g->a);
-    for (int pass = 0; pass < 2; pass++) {
-        for (int loc = 0; loc < ((pass == 0) ? REFL_MAX_ATTRS : 1); loc++) {
-            for (int k = 0; k < g->num_iface; k++) {
-                const spv_inst_t* v = def(c, g->iface[k]);
-                if ((v->ops[0] == SPV_SC_INPUT) != in) {
-                    continue;
-                }
-                int b = tg_builtin(g, v->id);
-                uint32_t l = 0;
-                tg_deco(g, v->id, SPV_DECO_LOCATION, &l);
-                if (((pass == 0) && ((b >= 0) || ((int)l != loc))) || ((pass == 1) && (b < 0))) {
-                    continue;
-                }
-                uint32_t type = tg_pointee(g, v->type)->id;
-                strbuf_t sb;
-                sb_init(&sb, g->a);
-                if (b >= 0) {
-                    if (b == SPV_BUILTIN_POINT_SIZE) {
-                        tg_fix_name(g, v->id, STR("INVALID"));
-                        continue;
-                    }
-                    const sv_t* sv = system_value(b);
-                    str_t bn = tg_opname(g, v->id);
-                    if (b == SPV_BUILTIN_SAMPLE_MASK) {
-                        // int[1] in GLSL: a local array, copied in the prologue or before return
-                        tg_fix_name(g, v->id, bn);
-                        *(in ? &c->mask_in : &c->mask_out) = bn;
-                        sb_printf(&body, "    uint %.*s : SV_Coverage;\n", STR_ARG(bn));
-                        num++;
-                        continue;
-                    }
-                    if (!sv) {
-                        need(c, str_fmt(g->a, "built-in variable %.*s", STR_ARG(bn)).ptr, false);
-                        continue;
-                    }
-                    if (b == SPV_BUILTIN_SAMPLE_ID) {
-                        need(c, "gl_SampleID", c->sm5);
-                    }
-                    str_t member = str_from_cstr((b == SPV_BUILTIN_POSITION) ? "gl_Position" : (b == SPV_BUILTIN_FRAG_COORD) ? "gl_FragCoord" : bn.ptr);
-                    str_t ref = str_fmt(g->a, "%s.%.*s", var, STR_ARG(member));
-                    tg_fix_name(g, v->id, sv->to_int ? str_fmt(g->a, "int(%.*s)", STR_ARG(ref)) : ref);
-                    sb_printf(&sb, "%s%.*s : %s;", sv->to_int ? "uint " : "", STR_ARG(sv->to_int ? member : decl(g, type, member)), sv->semantic);
-                    if (b == SPV_BUILTIN_POSITION) {
-                        c->pos_var = v->id;
-                    } else if (b == SPV_BUILTIN_FRAG_COORD) {
-                        c->coord_var = v->id;
-                    }
-                } else {
-                    if (def(c, type)->op == SPV_OP_TYPE_STRUCT) {
-                        need(c, "interface blocks", false);
-                        continue;
-                    }
-                    str_t member = tg_unique(g, tg_opname(g, v->id), v->id);
-                    tg_fix_name(g, v->id, str_fmt(g->a, "%s.%.*s", var, STR_ARG(member)));
-                    bool target = !in && (c->stage == STAGE_FS);
-                    if (!target) {
-                        interp_quals(c, &sb, v->id);
-                    }
-                    // dual-source blending: Index 1 is SV_Target1
-                    uint32_t index = 0;
-                    if (target) {
-                        tg_deco(g, v->id, SPV_DECO_INDEX, &index);
-                    }
-                    sb_printf(&sb, "%.*s : %s%u;", STR_ARG(decl(g, type, member)), target ? "SV_Target" : "TEXCOORD", l + index);
-                }
-                sb_printf(&body, "    %.*s\n", STR_ARG(sb_str(&sb)));
-                num++;
-            }
+    tg_ios_t ios = tg_io_vars(g, in, var);
+    for (int k = 0; k < ios.len; k++) {
+        const tg_io_t* io = &ios.items[k];
+        uint32_t id = io->var->id;
+        strbuf_t sb;
+        sb_init(&sb, g->a);
+        int b = io->builtin;
+        if (b == SPV_BUILTIN_POINT_SIZE) {
+            tg_fix_name(g, id, STR("INVALID"));
+            continue;
         }
+        if (b == SPV_BUILTIN_SAMPLE_MASK) {
+            // int[1] in GLSL: a local array, copied in the prologue or before return
+            tg_fix_name(g, id, io->member);
+            *(in ? &c->mask_in : &c->mask_out) = io->member;
+            sb_printf(&body, "    uint %.*s : SV_Coverage;\n", STR_ARG(io->member));
+            continue;
+        }
+        if (b >= 0) {
+            const sv_t* sv = system_value(b);
+            if (!sv) {
+                need(c, str_fmt(g->a, "built-in variable %.*s", STR_ARG(io->member)).ptr, false);
+                continue;
+            }
+            if (b == SPV_BUILTIN_SAMPLE_ID) {
+                need(c, "gl_SampleID", c->sm5);
+            }
+            str_t ref = str_fmt(g->a, "%s.%.*s", var, STR_ARG(io->member));
+            tg_fix_name(g, id, sv->to_int ? str_fmt(g->a, "int(%.*s)", STR_ARG(ref)) : ref);
+            sb_printf(&sb, "%s%.*s : %s;", sv->to_int ? "uint " : "", STR_ARG(sv->to_int ? io->member : decl(g, io->type, io->member)), sv->semantic);
+            if (b == SPV_BUILTIN_POSITION) {
+                c->pos_var = id;
+            } else if (b == SPV_BUILTIN_FRAG_COORD) {
+                c->coord_var = id;
+            }
+        } else {
+            bool target = !in && (c->stage == STAGE_FS);
+            uint32_t index = 0;
+            if (target) {
+                tg_deco(g, id, SPV_DECO_INDEX, &index);     // dual-source blending: Index 1 is SV_Target1
+            } else {
+                interp_quals(c, &sb, id);
+            }
+            sb_printf(&sb, "%.*s : %s%u;", STR_ARG(decl(g, io->type, io->member)), target ? "SV_Target" : "TEXCOORD", io->loc + index);
+        }
+        sb_printf(&body, "    %.*s\n", STR_ARG(sb_str(&sb)));
     }
-    if (num > 0) {
-        tg_line(g, "struct skcc_%s", in ? "input" : "output");
-        tg_line(g, "{");
-        sb_put(g->out, sb_str(&body));
-        tg_line(g, "};");
-        tg_line(g, "");
-    }
-    return num > 0;
+    tg_struct_block(g, in ? "skcc_input" : "skcc_output", sb_str(&body));
+    return body.len > 0;
 }
 
 static str_t texture_type(hl_t* c, const refl_texture_t* t) {

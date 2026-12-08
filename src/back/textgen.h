@@ -218,6 +218,21 @@ typedef struct {
 const tg_ext_func_t* tg_ext_func(uint32_t op);
 // direct call of a GLSL.std.450 instruction in a target; false when it has no direct name
 bool tg_ext_call(tg_t* g, const spv_inst_t* i, tg_lang_t lang, tg_expr_t* out);
+// a stage input or output variable
+typedef struct {
+    const spv_inst_t* var;
+    uint32_t type;          // pointee type
+    uint32_t loc;           // Location, 0 for built-ins
+    int builtin;            // -1: none
+    str_t member;           // struct member name (built-ins: "gl_Position", "gl_FragCoord" or the OpName)
+} tg_io_t;
+typedef ARR(tg_io_t) tg_ios_t;
+// interface variables of one direction in struct order: by location, then the
+// built-ins. Location variables get the fixed name "<prefix>.<member>";
+// interface blocks give an error and are skipped.
+tg_ios_t tg_io_vars(tg_t* g, bool in, const char* prefix);
+// "struct <name>\n{\n<body>};\n\n" when the body is not empty
+void tg_struct_block(tg_t* g, const char* name, str_t body);
 // fmt with '$' replaced by a and '@' by t
 str_t tg_subst(tg_t* g, const char* fmt, str_t a, str_t t);
 // "<function> is not supported" error for a GLSL.std.450 instruction, returns "0"
