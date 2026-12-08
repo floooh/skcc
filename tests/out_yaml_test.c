@@ -2,6 +2,7 @@
 // YAML reflection writer tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
+#include "out/yaml.h"
 #include "base/fs.h"
 
 static pipe_t p;

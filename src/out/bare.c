@@ -1,7 +1,7 @@
 // LLM maintained
 // bare writer (-f bare): one source file per program stage and slang
 // (SPIR-V: the binary, no extension; --bytecode: .fxc or .metallib).
-#include "out/out.h"
+#include "out/bare.h"
 #include "base/fs.h"
 
 static const char* bare_ext(slang_t s, bool binary) {

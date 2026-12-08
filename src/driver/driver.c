@@ -13,6 +13,8 @@
 #include "out/out.h"
 #include "out/clang.h"
 #include "out/zig.h"
+#include "out/bare.h"
+#include "out/yaml.h"
 #include "base/fs.h"
 #include <stdio.h>
 

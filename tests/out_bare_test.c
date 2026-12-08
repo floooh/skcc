@@ -2,6 +2,7 @@
 // bare writer tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
+#include "out/bare.h"
 #include "base/fs.h"
 #include <string.h>
 

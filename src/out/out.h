@@ -1,9 +1,9 @@
 // LLM maintained
 // out: output writers: clang.c/.h (C header for sokol_gfx.h, -f sokol,
-// sokol_impl, sokol_decl), zig.c/.h (Zig module, -f sokol_zig), bare.c (one
-// source file per program stage and slang, -f bare), yaml.c (reflection
-// file, -f bare_yaml). out.c has the shared parts, common.c/.h the parts of
-// clang.c and zig.c.
+// sokol_impl, sokol_decl), zig.c/.h (Zig module, -f sokol_zig), bare.c/.h
+// (one source file per program stage and slang, -f bare), yaml.c/.h
+// (reflection file, -f bare_yaml). out.c has the shared parts, common.c/.h
+// the parts of clang.c and zig.c.
 // See doc/spec/08-output-formats.md.
 #pragma once
 #include "spirv/reflect.h"
@@ -60,12 +60,3 @@ str_t out_ub_inst_name(const out_desc_t* desc, const refl_program_t* p, const re
 // slot of a texture or sampler by name, -1 when not found
 int out_view_slot(const refl_bindings_t* b, str_t tex_name);
 int out_sampler_slot(const refl_bindings_t* b, str_t smp_name);
-
-// writes "<output>_<module_><prog>_<slang>_<stage>.<ext>" files, false on a write error
-bool out_bare(arena_t* a, diag_t* d, const out_desc_t* desc);
-// path of a bare file (binary: ".fxc", ".metallib" or no extension)
-str_t out_bare_path(arena_t* a, const out_desc_t* desc, const refl_program_t* p, slang_t sl, stage_t st);
-// the reflection YAML text (as sokol-shdc -f bare_yaml), stages may be NULL
-str_t out_yaml(arena_t* a, const out_desc_t* desc);
-// bare files and "<output>_<module_>reflection.yaml", false on a write error
-bool out_bare_yaml(arena_t* a, diag_t* d, const out_desc_t* desc);

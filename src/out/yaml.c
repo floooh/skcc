@@ -1,7 +1,8 @@
 // LLM maintained
 // YAML reflection writer (-f bare_yaml): the bare files and a reflection
 // file with the keys of sokol-shdc generators/yaml.cc.
-#include "out/out.h"
+#include "out/yaml.h"
+#include "out/bare.h"
 #include "base/fs.h"
 #include <stdarg.h>
 #include <string.h>
