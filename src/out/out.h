@@ -1,9 +1,9 @@
 // LLM maintained
-// out: output writers, one .c file each: clang.c (C header for sokol_gfx.h,
-// -f sokol, sokol_impl, sokol_decl), zig.c (Zig module, -f sokol_zig),
-// bare.c (one source file per program stage and slang, -f bare), yaml.c
-// (reflection file, -f bare_yaml). out.c has the shared parts, common.c the
-// parts of clang.c and zig.c.
+// out: output writers: clang.c/.h (C header for sokol_gfx.h, -f sokol,
+// sokol_impl, sokol_decl), zig.c/.h (Zig module, -f sokol_zig), bare.c (one
+// source file per program stage and slang, -f bare), yaml.c (reflection
+// file, -f bare_yaml). out.c has the shared parts, common.c/.h the parts of
+// clang.c and zig.c.
 // See doc/spec/08-output-formats.md.
 #pragma once
 #include "spirv/reflect.h"
@@ -61,10 +61,6 @@ str_t out_ub_inst_name(const out_desc_t* desc, const refl_program_t* p, const re
 int out_view_slot(const refl_bindings_t* b, str_t tex_name);
 int out_sampler_slot(const refl_bindings_t* b, str_t smp_name);
 
-// the C header text (out/clang.c)
-str_t out_clang(arena_t* a, const out_desc_t* desc);
-// the Zig module text (-f sokol_zig, out/zig.c)
-str_t out_zig(arena_t* a, const out_desc_t* desc);
 // writes "<output>_<module_><prog>_<slang>_<stage>.<ext>" files, false on a write error
 bool out_bare(arena_t* a, diag_t* d, const out_desc_t* desc);
 // path of a bare file (binary: ".fxc", ".metallib" or no extension)

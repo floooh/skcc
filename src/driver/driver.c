@@ -11,6 +11,8 @@
 #include "back/back.h"
 #include "back/bytecode.h"
 #include "out/out.h"
+#include "out/clang.h"
+#include "out/zig.h"
 #include "base/fs.h"
 #include <stdio.h>
 

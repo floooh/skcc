@@ -1,5 +1,6 @@
 // LLM maintained
 // sokol C header writer (-f sokol, sokol_impl, sokol_decl).
+#include "out/clang.h"
 #include "out/common.h"
 #include <stdarg.h>
 

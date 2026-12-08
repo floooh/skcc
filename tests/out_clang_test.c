@@ -2,6 +2,7 @@
 // C header writer (out/clang.c) tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
+#include "out/clang.h"
 #include <stdio.h>
 #include <string.h>
 

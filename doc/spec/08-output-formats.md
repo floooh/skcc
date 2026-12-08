@@ -2,8 +2,9 @@
 
 LLM maintained.
 
-Module group `out/`: one `.c` file per output writer, declared in
-`out/out.h` (the shared `out_desc_t`). `out/out.c` holds the parts the
+Module group `out/`: one `.c` file per output writer. `out/out.h` has the
+shared `out_desc_t` and declares `bare.c` and `yaml.c`; `out/clang.h` and
+`out/zig.h` declare the C and Zig writers. `out/out.c` holds the parts the
 writers share: the module name prefix, `out_shaders()` (the shader
 arrays in output order with kind, readable text and bytes; the SPIR-V
 listing is made here), `out_bytes()` (byte rows) and `out_next_line()`.

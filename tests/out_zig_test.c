@@ -2,6 +2,7 @@
 // Zig module writer (out/zig.c) tests, see doc/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
+#include "out/zig.h"
 #include <string.h>
 
 static pipe_t p;

@@ -7,6 +7,7 @@
 #include "test.h"
 #include "pipe.h"
 #include "back/bytecode.h"
+#include "out/clang.h"
 #include "base/fs.h"
 #include <stdlib.h>
 #include <string.h>
