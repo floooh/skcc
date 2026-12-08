@@ -629,46 +629,8 @@ static tg_expr_t image_op(gl_t* c, const spv_inst_t* i) {
     }
 }
 
-typedef struct {
-    uint16_t op;
-    const char* name;
-    int core, es;       // minimum versions, es 0: not in GLSL ES
-} ext_func_t;
-
 static tg_expr_t ext_inst(gl_t* c, const spv_inst_t* i) {
     tg_t* g = &c->g;
-    static const ext_func_t funcs[] = {
-        { SPV_GLSL_ROUND, "round", 130, 300 }, { SPV_GLSL_ROUND_EVEN, "roundEven", 130, 300 }, { SPV_GLSL_TRUNC, "trunc", 130, 300 },
-        { SPV_GLSL_F_ABS, "abs", 110, 300 }, { SPV_GLSL_S_ABS, "abs", 130, 300 }, { SPV_GLSL_F_SIGN, "sign", 110, 300 },
-        { SPV_GLSL_S_SIGN, "sign", 130, 300 }, { SPV_GLSL_FLOOR, "floor", 110, 300 }, { SPV_GLSL_CEIL, "ceil", 110, 300 },
-        { SPV_GLSL_FRACT, "fract", 110, 300 }, { SPV_GLSL_RADIANS, "radians", 110, 300 }, { SPV_GLSL_DEGREES, "degrees", 110, 300 },
-        { SPV_GLSL_SIN, "sin", 110, 300 }, { SPV_GLSL_COS, "cos", 110, 300 }, { SPV_GLSL_TAN, "tan", 110, 300 },
-        { SPV_GLSL_ASIN, "asin", 110, 300 }, { SPV_GLSL_ACOS, "acos", 110, 300 }, { SPV_GLSL_ATAN, "atan", 110, 300 },
-        { SPV_GLSL_SINH, "sinh", 130, 300 }, { SPV_GLSL_COSH, "cosh", 130, 300 }, { SPV_GLSL_TANH, "tanh", 130, 300 },
-        { SPV_GLSL_ASINH, "asinh", 130, 300 }, { SPV_GLSL_ACOSH, "acosh", 130, 300 }, { SPV_GLSL_ATANH, "atanh", 130, 300 },
-        { SPV_GLSL_ATAN2, "atan", 110, 300 }, { SPV_GLSL_POW, "pow", 110, 300 }, { SPV_GLSL_EXP, "exp", 110, 300 },
-        { SPV_GLSL_LOG, "log", 110, 300 }, { SPV_GLSL_EXP2, "exp2", 110, 300 }, { SPV_GLSL_LOG2, "log2", 110, 300 },
-        { SPV_GLSL_SQRT, "sqrt", 110, 300 }, { SPV_GLSL_INVERSE_SQRT, "inversesqrt", 110, 300 },
-        { SPV_GLSL_DETERMINANT, "determinant", 150, 300 }, { SPV_GLSL_MATRIX_INVERSE, "inverse", 140, 300 },
-        { SPV_GLSL_F_MIN, "min", 110, 300 }, { SPV_GLSL_U_MIN, "min", 130, 300 }, { SPV_GLSL_S_MIN, "min", 130, 300 },
-        { SPV_GLSL_F_MAX, "max", 110, 300 }, { SPV_GLSL_U_MAX, "max", 130, 300 }, { SPV_GLSL_S_MAX, "max", 130, 300 },
-        { SPV_GLSL_F_CLAMP, "clamp", 110, 300 }, { SPV_GLSL_U_CLAMP, "clamp", 130, 300 }, { SPV_GLSL_S_CLAMP, "clamp", 130, 300 },
-        { SPV_GLSL_F_MIX, "mix", 110, 300 }, { SPV_GLSL_STEP, "step", 110, 300 }, { SPV_GLSL_SMOOTH_STEP, "smoothstep", 110, 300 },
-        { SPV_GLSL_LDEXP, "ldexp", 400, 310 }, { SPV_GLSL_PACK_SNORM_4X8, "packSnorm4x8", 400, 310 },
-        { SPV_GLSL_PACK_UNORM_4X8, "packUnorm4x8", 400, 310 }, { SPV_GLSL_PACK_SNORM_2X16, "packSnorm2x16", 420, 300 },
-        { SPV_GLSL_PACK_UNORM_2X16, "packUnorm2x16", 410, 300 }, { SPV_GLSL_PACK_HALF_2X16, "packHalf2x16", 420, 300 },
-        { SPV_GLSL_PACK_DOUBLE_2X32, "packDouble2x32", 400, 0 }, { SPV_GLSL_UNPACK_SNORM_2X16, "unpackSnorm2x16", 420, 300 },
-        { SPV_GLSL_UNPACK_UNORM_2X16, "unpackUnorm2x16", 410, 300 }, { SPV_GLSL_UNPACK_HALF_2X16, "unpackHalf2x16", 420, 300 },
-        { SPV_GLSL_UNPACK_SNORM_4X8, "unpackSnorm4x8", 400, 310 }, { SPV_GLSL_UNPACK_UNORM_4X8, "unpackUnorm4x8", 400, 310 },
-        { SPV_GLSL_UNPACK_DOUBLE_2X32, "unpackDouble2x32", 400, 0 }, { SPV_GLSL_LENGTH, "length", 110, 300 },
-        { SPV_GLSL_DISTANCE, "distance", 110, 300 }, { SPV_GLSL_CROSS, "cross", 110, 300 }, { SPV_GLSL_NORMALIZE, "normalize", 110, 300 },
-        { SPV_GLSL_FACE_FORWARD, "faceforward", 110, 300 }, { SPV_GLSL_REFLECT, "reflect", 110, 300 },
-        { SPV_GLSL_REFRACT, "refract", 110, 300 }, { SPV_GLSL_FIND_I_LSB, "findLSB", 400, 310 },
-        { SPV_GLSL_FIND_S_MSB, "findMSB", 400, 310 }, { SPV_GLSL_FIND_U_MSB, "findMSB", 400, 310 },
-        { SPV_GLSL_INTERPOLATE_AT_CENTROID, "interpolateAtCentroid", 400, 0 },
-        { SPV_GLSL_INTERPOLATE_AT_SAMPLE, "interpolateAtSample", 400, 0 },
-        { SPV_GLSL_INTERPOLATE_AT_OFFSET, "interpolateAtOffset", 400, 0 },
-    };
     uint32_t op = i->ops[1];
     if (op == SPV_GLSL_FMA) {
         // fma() is GLSL 4.00 and ES 3.20
@@ -681,19 +643,10 @@ static tg_expr_t ext_inst(gl_t* c, const spv_inst_t* i) {
         return tg_fmt(g, TG_PREC_ADD, "%.*s * %.*s + %.*s", STR_ARG(tg_operand(g, i->ops[2], TG_PREC_MUL)),
             STR_ARG(tg_operand(g, i->ops[3], TG_PREC_MUL + 1)), STR_ARG(tg_operand(g, i->ops[4], TG_PREC_ADD + 1)));
     }
-    for (int k = 0; k < SKCC_COUNTOF(funcs); k++) {
-        if (funcs[k].op != op) {
-            continue;
-        }
-        need(c, funcs[k].name, funcs[k].core, funcs[k].es);
-        strbuf_t sb;
-        sb_init(&sb, g->a);
-        sb_printf(&sb, "%s(", funcs[k].name);
-        for (int a = 2; a < i->num_ops; a++) {
-            sb_printf(&sb, "%s%.*s", (a > 2) ? ", " : "", STR_ARG(arg(c, i->ops[a])));
-        }
-        sb_putc(&sb, ')');
-        return tg_mk(sb_str(&sb), TG_PREC_POSTFIX);
+    const tg_ext_func_t* f = tg_ext_func(op);
+    if (f && f->name[TG_LANG_GLSL]) {
+        need(c, f->name[TG_LANG_GLSL], f->core, f->es);
+        return tg_call(g, f->name[TG_LANG_GLSL], &i->ops[2], i->num_ops - 2);
     }
     tg_error(g, "internal error: GLSL.std.450 instruction %u", op);
     return tg_mk(STR("0"), TG_PREC_PRIMARY);

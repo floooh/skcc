@@ -405,54 +405,12 @@ static tg_expr_t image_op(ms_t* c, const spv_inst_t* i) {
     }
 }
 
-typedef struct {
-    uint16_t op;
-    const char* name;
-} ext_func_t;
-
-// "fmt" with each '$' replaced by a
-static str_t subst(ms_t* c, const char* fmt, str_t a, str_t t) {
-    strbuf_t sb;
-    sb_init(&sb, c->g.a);
-    for (const char* f = fmt; *f; f++) {
-        if (*f == '$') {
-            sb_put(&sb, a);
-        } else if (*f == '@') {
-            sb_put(&sb, t);
-        } else {
-            sb_putc(&sb, *f);
-        }
-    }
-    return sb_str(&sb);
-}
-
 static tg_expr_t ext_inst(ms_t* c, const spv_inst_t* i) {
     tg_t* g = &c->g;
-    static const ext_func_t funcs[] = {
-        { SPV_GLSL_ROUND, "round" }, { SPV_GLSL_ROUND_EVEN, "rint" }, { SPV_GLSL_TRUNC, "trunc" }, { SPV_GLSL_F_ABS, "abs" },
-        { SPV_GLSL_S_ABS, "abs" }, { SPV_GLSL_F_SIGN, "sign" }, { SPV_GLSL_FLOOR, "floor" }, { SPV_GLSL_CEIL, "ceil" },
-        { SPV_GLSL_FRACT, "fract" }, { SPV_GLSL_SIN, "sin" }, { SPV_GLSL_COS, "cos" }, { SPV_GLSL_TAN, "tan" },
-        { SPV_GLSL_ASIN, "asin" }, { SPV_GLSL_ACOS, "acos" }, { SPV_GLSL_ATAN, "atan" }, { SPV_GLSL_SINH, "sinh" },
-        { SPV_GLSL_COSH, "cosh" }, { SPV_GLSL_TANH, "tanh" }, { SPV_GLSL_ASINH, "asinh" }, { SPV_GLSL_ACOSH, "acosh" },
-        { SPV_GLSL_ATANH, "atanh" }, { SPV_GLSL_ATAN2, "atan2" }, { SPV_GLSL_POW, "pow" }, { SPV_GLSL_EXP, "exp" },
-        { SPV_GLSL_LOG, "log" }, { SPV_GLSL_EXP2, "exp2" }, { SPV_GLSL_LOG2, "log2" }, { SPV_GLSL_SQRT, "sqrt" },
-        { SPV_GLSL_INVERSE_SQRT, "rsqrt" }, { SPV_GLSL_DETERMINANT, "determinant" }, { SPV_GLSL_F_MIN, "min" },
-        { SPV_GLSL_U_MIN, "min" }, { SPV_GLSL_S_MIN, "min" }, { SPV_GLSL_F_MAX, "max" }, { SPV_GLSL_U_MAX, "max" },
-        { SPV_GLSL_S_MAX, "max" }, { SPV_GLSL_F_CLAMP, "clamp" }, { SPV_GLSL_U_CLAMP, "clamp" }, { SPV_GLSL_S_CLAMP, "clamp" },
-        { SPV_GLSL_F_MIX, "mix" }, { SPV_GLSL_STEP, "step" }, { SPV_GLSL_SMOOTH_STEP, "smoothstep" }, { SPV_GLSL_FMA, "fma" },
-        { SPV_GLSL_LDEXP, "ldexp" }, { SPV_GLSL_LENGTH, "length" }, { SPV_GLSL_DISTANCE, "distance" }, { SPV_GLSL_CROSS, "cross" },
-        { SPV_GLSL_NORMALIZE, "normalize" }, { SPV_GLSL_FACE_FORWARD, "faceforward" }, { SPV_GLSL_REFLECT, "reflect" },
-        { SPV_GLSL_REFRACT, "refract" }, { SPV_GLSL_PACK_UNORM_4X8, "pack_float_to_unorm4x8" },
-        { SPV_GLSL_PACK_SNORM_4X8, "pack_float_to_snorm4x8" }, { SPV_GLSL_PACK_UNORM_2X16, "pack_float_to_unorm2x16" },
-        { SPV_GLSL_PACK_SNORM_2X16, "pack_float_to_snorm2x16" }, { SPV_GLSL_UNPACK_UNORM_4X8, "unpack_unorm4x8_to_float" },
-        { SPV_GLSL_UNPACK_SNORM_4X8, "unpack_snorm4x8_to_float" }, { SPV_GLSL_UNPACK_UNORM_2X16, "unpack_unorm2x16_to_float" },
-        { SPV_GLSL_UNPACK_SNORM_2X16, "unpack_snorm2x16_to_float" },
-    };
     uint32_t op = i->ops[1];
-    for (int k = 0; k < SKCC_COUNTOF(funcs); k++) {
-        if (funcs[k].op == op) {
-            return tg_call(g, funcs[k].name, &i->ops[2], i->num_ops - 2);
-        }
+    tg_expr_t e;
+    if (tg_ext_call(g, i, TG_LANG_MSL, &e)) {
+        return e;
     }
     // no MSL function: '$' is the argument, '@' the result type
     static const struct {
@@ -474,19 +432,10 @@ static tg_expr_t ext_inst(ms_t* c, const spv_inst_t* i) {
             bool once = (op == SPV_GLSL_RADIANS) || (op == SPV_GLSL_DEGREES) || (op == SPV_GLSL_PACK_HALF_2X16) || (op == SPV_GLSL_UNPACK_HALF_2X16);
             str_t a = once ? tg_operand(g, i->ops[2], (forms[k].prec == TG_PREC_MUL) ? TG_PREC_MUL : TG_PREC_LOWEST)
                            : tg_shared(g, i->ops[2], TG_PREC_REL + 1);
-            return tg_mk(subst(c, forms[k].fmt, a, base_name(c, i->type)), forms[k].prec);
+            return tg_mk(tg_subst(g, forms[k].fmt, a, base_name(c, i->type)), forms[k].prec);
         }
     }
-    const char* name = "this GLSL.std.450 function";
-    switch (op) {
-        case SPV_GLSL_MATRIX_INVERSE: name = "inverse"; break;
-        case SPV_GLSL_INTERPOLATE_AT_CENTROID:
-        case SPV_GLSL_INTERPOLATE_AT_SAMPLE:
-        case SPV_GLSL_INTERPOLATE_AT_OFFSET: name = "interpolateAt functions"; break;
-        default: break;
-    }
-    need(c, name, false);
-    return tg_mk(STR("0"), TG_PREC_PRIMARY);
+    return tg_ext_unsupported(g, op);
 }
 
 static const char* atomic_name(uint16_t op) {

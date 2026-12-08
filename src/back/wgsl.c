@@ -570,56 +570,18 @@ static tg_expr_t image_op(wg_t* c, const spv_inst_t* i) {
 
 // --- GLSL.std.450 ---
 
-typedef struct {
-    uint16_t op;
-    const char* name;
-} ext_func_t;
-
 static tg_expr_t ext_inst(wg_t* c, const spv_inst_t* i) {
     tg_t* g = &c->g;
-    static const ext_func_t funcs[] = {
-        { SPV_GLSL_ROUND, "round" }, { SPV_GLSL_ROUND_EVEN, "round" }, { SPV_GLSL_TRUNC, "trunc" }, { SPV_GLSL_F_ABS, "abs" },
-        { SPV_GLSL_S_ABS, "abs" }, { SPV_GLSL_F_SIGN, "sign" }, { SPV_GLSL_S_SIGN, "sign" }, { SPV_GLSL_FLOOR, "floor" },
-        { SPV_GLSL_CEIL, "ceil" }, { SPV_GLSL_FRACT, "fract" }, { SPV_GLSL_RADIANS, "radians" }, { SPV_GLSL_DEGREES, "degrees" },
-        { SPV_GLSL_SIN, "sin" }, { SPV_GLSL_COS, "cos" }, { SPV_GLSL_TAN, "tan" }, { SPV_GLSL_ASIN, "asin" },
-        { SPV_GLSL_ACOS, "acos" }, { SPV_GLSL_ATAN, "atan" }, { SPV_GLSL_SINH, "sinh" }, { SPV_GLSL_COSH, "cosh" },
-        { SPV_GLSL_TANH, "tanh" }, { SPV_GLSL_ASINH, "asinh" }, { SPV_GLSL_ACOSH, "acosh" }, { SPV_GLSL_ATANH, "atanh" },
-        { SPV_GLSL_ATAN2, "atan2" }, { SPV_GLSL_POW, "pow" }, { SPV_GLSL_EXP, "exp" }, { SPV_GLSL_LOG, "log" },
-        { SPV_GLSL_EXP2, "exp2" }, { SPV_GLSL_LOG2, "log2" }, { SPV_GLSL_SQRT, "sqrt" }, { SPV_GLSL_INVERSE_SQRT, "inverseSqrt" },
-        { SPV_GLSL_DETERMINANT, "determinant" }, { SPV_GLSL_F_MIN, "min" }, { SPV_GLSL_U_MIN, "min" }, { SPV_GLSL_S_MIN, "min" },
-        { SPV_GLSL_F_MAX, "max" }, { SPV_GLSL_U_MAX, "max" }, { SPV_GLSL_S_MAX, "max" }, { SPV_GLSL_F_CLAMP, "clamp" },
-        { SPV_GLSL_U_CLAMP, "clamp" }, { SPV_GLSL_S_CLAMP, "clamp" }, { SPV_GLSL_F_MIX, "mix" }, { SPV_GLSL_STEP, "step" },
-        { SPV_GLSL_SMOOTH_STEP, "smoothstep" }, { SPV_GLSL_FMA, "fma" }, { SPV_GLSL_LDEXP, "ldexp" }, { SPV_GLSL_LENGTH, "length" },
-        { SPV_GLSL_DISTANCE, "distance" }, { SPV_GLSL_CROSS, "cross" }, { SPV_GLSL_NORMALIZE, "normalize" },
-        { SPV_GLSL_FACE_FORWARD, "faceForward" }, { SPV_GLSL_REFLECT, "reflect" }, { SPV_GLSL_REFRACT, "refract" },
-        { SPV_GLSL_PACK_UNORM_4X8, "pack4x8unorm" }, { SPV_GLSL_PACK_SNORM_4X8, "pack4x8snorm" },
-        { SPV_GLSL_PACK_UNORM_2X16, "pack2x16unorm" }, { SPV_GLSL_PACK_SNORM_2X16, "pack2x16snorm" },
-        { SPV_GLSL_PACK_HALF_2X16, "pack2x16float" }, { SPV_GLSL_UNPACK_UNORM_4X8, "unpack4x8unorm" },
-        { SPV_GLSL_UNPACK_SNORM_4X8, "unpack4x8snorm" }, { SPV_GLSL_UNPACK_UNORM_2X16, "unpack2x16unorm" },
-        { SPV_GLSL_UNPACK_SNORM_2X16, "unpack2x16snorm" }, { SPV_GLSL_UNPACK_HALF_2X16, "unpack2x16float" },
-        { SPV_GLSL_FIND_I_LSB, "firstTrailingBit" }, { SPV_GLSL_FIND_S_MSB, "firstLeadingBit" }, { SPV_GLSL_FIND_U_MSB, "firstLeadingBit" },
-    };
     uint32_t op = i->ops[1];
-    for (int k = 0; k < SKCC_COUNTOF(funcs); k++) {
-        if (funcs[k].op == op) {
-            tg_expr_t e = tg_call(g, funcs[k].name, &i->ops[2], i->num_ops - 2);
-            uint32_t at = def(c, i->ops[2])->type;
-            if (!tg_is_float(g, i->type) && !tg_is_float(g, at) && (tg_is_signed(g, at) != tg_is_signed(g, i->type))) {
-                return to_result(c, e, at, i->type);     // findLSB/findMSB of uint give int
-            }
-            return e;
+    tg_expr_t e;
+    if (tg_ext_call(g, i, TG_LANG_WGSL, &e)) {
+        uint32_t at = def(c, i->ops[2])->type;
+        if (!tg_is_float(g, i->type) && !tg_is_float(g, at) && (tg_is_signed(g, at) != tg_is_signed(g, i->type))) {
+            return to_result(c, e, at, i->type);     // findLSB/findMSB of uint give int
         }
+        return e;
     }
-    const char* name = "this GLSL.std.450 function";
-    switch (op) {
-        case SPV_GLSL_MATRIX_INVERSE: name = "inverse"; break;
-        case SPV_GLSL_INTERPOLATE_AT_CENTROID:
-        case SPV_GLSL_INTERPOLATE_AT_SAMPLE:
-        case SPV_GLSL_INTERPOLATE_AT_OFFSET: name = "interpolateAt functions"; break;
-        default: break;
-    }
-    need(c, name, false);
-    return tg_mk(STR("0"), TG_PREC_PRIMARY);
+    return tg_ext_unsupported(g, op);
 }
 
 // isnan, isinf: bit tests (no WGSL functions)

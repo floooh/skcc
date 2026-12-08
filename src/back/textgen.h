@@ -205,6 +205,23 @@ tg_expr_t tg_shuffle(tg_t* g, const spv_inst_t* i);
 bool tg_common_expr(tg_t* g, const spv_inst_t* i, tg_expr_t* out);
 
 // --- shared backend helpers ---
+// target languages of the GLSL.std.450 table
+typedef enum { TG_LANG_GLSL, TG_LANG_HLSL, TG_LANG_MSL, TG_LANG_WGSL, TG_LANG_NUM } tg_lang_t;
+// a GLSL.std.450 function: GLSL versions (core, es; 0: not in ES) and the
+// direct function name per target (NULL: the backend writes another form)
+typedef struct {
+    uint16_t op;
+    int core, es;
+    const char* name[TG_LANG_NUM];
+} tg_ext_func_t;
+// table row of a GLSL.std.450 op, NULL when unknown
+const tg_ext_func_t* tg_ext_func(uint32_t op);
+// direct call of a GLSL.std.450 instruction in a target; false when it has no direct name
+bool tg_ext_call(tg_t* g, const spv_inst_t* i, tg_lang_t lang, tg_expr_t* out);
+// fmt with '$' replaced by a and '@' by t
+str_t tg_subst(tg_t* g, const char* fmt, str_t a, str_t t);
+// "<function> is not supported" error for a GLSL.std.450 instruction, returns "0"
+tg_expr_t tg_ext_unsupported(tg_t* g, uint32_t op);
 // error "<feature> is not supported by <target>" once per feature when ok is false; returns ok
 bool tg_need(tg_t* g, const char* feature, bool ok);
 // name of an atomic read-modify-write op, NULL for other ops; names in the order

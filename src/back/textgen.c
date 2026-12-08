@@ -1473,3 +1473,119 @@ void tg_fix_resource_names(tg_t* g, const refl_bindings_t* b, const char* const*
         tg_fix_name(g, b->samplers.items[k].var, b->samplers.items[k].name);
     }
 }
+
+static const tg_ext_func_t ext_funcs[] = {
+        { SPV_GLSL_ROUND, 130, 300, { "round", "round", "round", "round" } },
+        { SPV_GLSL_ROUND_EVEN, 130, 300, { "roundEven", "round", "rint", "round" } },
+        { SPV_GLSL_TRUNC, 130, 300, { "trunc", "trunc", "trunc", "trunc" } },
+        { SPV_GLSL_F_ABS, 110, 300, { "abs", "abs", "abs", "abs" } },
+        { SPV_GLSL_S_ABS, 130, 300, { "abs", "abs", "abs", "abs" } },
+        { SPV_GLSL_F_SIGN, 110, 300, { "sign", 0, "sign", "sign" } },
+        { SPV_GLSL_S_SIGN, 130, 300, { "sign", "sign", 0, "sign" } },
+        { SPV_GLSL_FLOOR, 110, 300, { "floor", "floor", "floor", "floor" } },
+        { SPV_GLSL_CEIL, 110, 300, { "ceil", "ceil", "ceil", "ceil" } },
+        { SPV_GLSL_FRACT, 110, 300, { "fract", "frac", "fract", "fract" } },
+        { SPV_GLSL_RADIANS, 110, 300, { "radians", "radians", 0, "radians" } },
+        { SPV_GLSL_DEGREES, 110, 300, { "degrees", "degrees", 0, "degrees" } },
+        { SPV_GLSL_SIN, 110, 300, { "sin", "sin", "sin", "sin" } },
+        { SPV_GLSL_COS, 110, 300, { "cos", "cos", "cos", "cos" } },
+        { SPV_GLSL_TAN, 110, 300, { "tan", "tan", "tan", "tan" } },
+        { SPV_GLSL_ASIN, 110, 300, { "asin", "asin", "asin", "asin" } },
+        { SPV_GLSL_ACOS, 110, 300, { "acos", "acos", "acos", "acos" } },
+        { SPV_GLSL_ATAN, 110, 300, { "atan", "atan", "atan", "atan" } },
+        { SPV_GLSL_SINH, 130, 300, { "sinh", "sinh", "sinh", "sinh" } },
+        { SPV_GLSL_COSH, 130, 300, { "cosh", "cosh", "cosh", "cosh" } },
+        { SPV_GLSL_TANH, 130, 300, { "tanh", "tanh", "tanh", "tanh" } },
+        { SPV_GLSL_ASINH, 130, 300, { "asinh", 0, "asinh", "asinh" } },
+        { SPV_GLSL_ACOSH, 130, 300, { "acosh", 0, "acosh", "acosh" } },
+        { SPV_GLSL_ATANH, 130, 300, { "atanh", 0, "atanh", "atanh" } },
+        { SPV_GLSL_ATAN2, 110, 300, { "atan", "atan2", "atan2", "atan2" } },
+        { SPV_GLSL_POW, 110, 300, { "pow", "pow", "pow", "pow" } },
+        { SPV_GLSL_EXP, 110, 300, { "exp", "exp", "exp", "exp" } },
+        { SPV_GLSL_LOG, 110, 300, { "log", "log", "log", "log" } },
+        { SPV_GLSL_EXP2, 110, 300, { "exp2", "exp2", "exp2", "exp2" } },
+        { SPV_GLSL_LOG2, 110, 300, { "log2", "log2", "log2", "log2" } },
+        { SPV_GLSL_SQRT, 110, 300, { "sqrt", "sqrt", "sqrt", "sqrt" } },
+        { SPV_GLSL_INVERSE_SQRT, 110, 300, { "inversesqrt", "rsqrt", "rsqrt", "inverseSqrt" } },
+        { SPV_GLSL_DETERMINANT, 150, 300, { "determinant", "determinant", "determinant", "determinant" } },
+        { SPV_GLSL_MATRIX_INVERSE, 140, 300, { "inverse", 0, 0, 0 } },
+        { SPV_GLSL_F_MIN, 110, 300, { "min", "min", "min", "min" } },
+        { SPV_GLSL_U_MIN, 130, 300, { "min", "min", "min", "min" } },
+        { SPV_GLSL_S_MIN, 130, 300, { "min", "min", "min", "min" } },
+        { SPV_GLSL_F_MAX, 110, 300, { "max", "max", "max", "max" } },
+        { SPV_GLSL_U_MAX, 130, 300, { "max", "max", "max", "max" } },
+        { SPV_GLSL_S_MAX, 130, 300, { "max", "max", "max", "max" } },
+        { SPV_GLSL_F_CLAMP, 110, 300, { "clamp", "clamp", "clamp", "clamp" } },
+        { SPV_GLSL_U_CLAMP, 130, 300, { "clamp", "clamp", "clamp", "clamp" } },
+        { SPV_GLSL_S_CLAMP, 130, 300, { "clamp", "clamp", "clamp", "clamp" } },
+        { SPV_GLSL_F_MIX, 110, 300, { "mix", "lerp", "mix", "mix" } },
+        { SPV_GLSL_STEP, 110, 300, { "step", "step", "step", "step" } },
+        { SPV_GLSL_SMOOTH_STEP, 110, 300, { "smoothstep", "smoothstep", "smoothstep", "smoothstep" } },
+        { SPV_GLSL_LDEXP, 400, 310, { "ldexp", "ldexp", "ldexp", "ldexp" } },
+        { SPV_GLSL_PACK_SNORM_4X8, 400, 310, { "packSnorm4x8", 0, "pack_float_to_snorm4x8", "pack4x8snorm" } },
+        { SPV_GLSL_PACK_UNORM_4X8, 400, 310, { "packUnorm4x8", 0, "pack_float_to_unorm4x8", "pack4x8unorm" } },
+        { SPV_GLSL_PACK_SNORM_2X16, 420, 300, { "packSnorm2x16", 0, "pack_float_to_snorm2x16", "pack2x16snorm" } },
+        { SPV_GLSL_PACK_UNORM_2X16, 410, 300, { "packUnorm2x16", 0, "pack_float_to_unorm2x16", "pack2x16unorm" } },
+        { SPV_GLSL_PACK_HALF_2X16, 420, 300, { "packHalf2x16", 0, 0, "pack2x16float" } },
+        { SPV_GLSL_PACK_DOUBLE_2X32, 400, 0, { "packDouble2x32", 0, 0, 0 } },
+        { SPV_GLSL_UNPACK_SNORM_2X16, 420, 300, { "unpackSnorm2x16", 0, "unpack_snorm2x16_to_float", "unpack2x16snorm" } },
+        { SPV_GLSL_UNPACK_UNORM_2X16, 410, 300, { "unpackUnorm2x16", 0, "unpack_unorm2x16_to_float", "unpack2x16unorm" } },
+        { SPV_GLSL_UNPACK_HALF_2X16, 420, 300, { "unpackHalf2x16", 0, 0, "unpack2x16float" } },
+        { SPV_GLSL_UNPACK_SNORM_4X8, 400, 310, { "unpackSnorm4x8", 0, "unpack_snorm4x8_to_float", "unpack4x8snorm" } },
+        { SPV_GLSL_UNPACK_UNORM_4X8, 400, 310, { "unpackUnorm4x8", 0, "unpack_unorm4x8_to_float", "unpack4x8unorm" } },
+        { SPV_GLSL_UNPACK_DOUBLE_2X32, 400, 0, { "unpackDouble2x32", 0, 0, 0 } },
+        { SPV_GLSL_LENGTH, 110, 300, { "length", "length", "length", "length" } },
+        { SPV_GLSL_DISTANCE, 110, 300, { "distance", "distance", "distance", "distance" } },
+        { SPV_GLSL_CROSS, 110, 300, { "cross", "cross", "cross", "cross" } },
+        { SPV_GLSL_NORMALIZE, 110, 300, { "normalize", "normalize", "normalize", "normalize" } },
+        { SPV_GLSL_FACE_FORWARD, 110, 300, { "faceforward", "faceforward", "faceforward", "faceForward" } },
+        { SPV_GLSL_REFLECT, 110, 300, { "reflect", "reflect", "reflect", "reflect" } },
+        { SPV_GLSL_REFRACT, 110, 300, { "refract", "refract", "refract", "refract" } },
+        { SPV_GLSL_FIND_I_LSB, 400, 310, { "findLSB", "firstbitlow", 0, "firstTrailingBit" } },
+        { SPV_GLSL_FIND_S_MSB, 400, 310, { "findMSB", "firstbithigh", 0, "firstLeadingBit" } },
+        { SPV_GLSL_FIND_U_MSB, 400, 310, { "findMSB", "firstbithigh", 0, "firstLeadingBit" } },
+        { SPV_GLSL_INTERPOLATE_AT_CENTROID, 400, 0, { "interpolateAtCentroid", 0, 0, 0 } },
+        { SPV_GLSL_INTERPOLATE_AT_SAMPLE, 400, 0, { "interpolateAtSample", 0, 0, 0 } },
+        { SPV_GLSL_INTERPOLATE_AT_OFFSET, 400, 0, { "interpolateAtOffset", 0, 0, 0 } },
+        { SPV_GLSL_FMA, 0, 0, { 0, "mad", "fma", "fma" } },
+};
+
+const tg_ext_func_t* tg_ext_func(uint32_t op) {
+    for (int k = 0; k < SKCC_COUNTOF(ext_funcs); k++) {
+        if (ext_funcs[k].op == op) {
+            return &ext_funcs[k];
+        }
+    }
+    return 0;
+}
+
+bool tg_ext_call(tg_t* g, const spv_inst_t* i, tg_lang_t lang, tg_expr_t* out) {
+    const tg_ext_func_t* f = tg_ext_func(i->ops[1]);
+    if (!f || !f->name[lang]) {
+        return false;
+    }
+    *out = tg_call(g, f->name[lang], &i->ops[2], i->num_ops - 2);
+    return true;
+}
+
+tg_expr_t tg_ext_unsupported(tg_t* g, uint32_t op) {
+    const tg_ext_func_t* f = tg_ext_func(op);
+    bool interp = (op == SPV_GLSL_INTERPOLATE_AT_CENTROID) || (op == SPV_GLSL_INTERPOLATE_AT_SAMPLE) || (op == SPV_GLSL_INTERPOLATE_AT_OFFSET);
+    tg_need(g, interp ? "interpolateAt functions" : (f && f->name[TG_LANG_GLSL]) ? f->name[TG_LANG_GLSL] : "this GLSL.std.450 function", false);
+    return tg_mk(STR("0"), TG_PREC_PRIMARY);
+}
+
+str_t tg_subst(tg_t* g, const char* fmt, str_t a, str_t t) {
+    strbuf_t sb;
+    sb_init(&sb, g->a);
+    for (const char* f = fmt; *f; f++) {
+        if (*f == '$') {
+            sb_put(&sb, a);
+        } else if (*f == '@') {
+            sb_put(&sb, t);
+        } else {
+            sb_putc(&sb, *f);
+        }
+    }
+    return sb_str(&sb);
+}
