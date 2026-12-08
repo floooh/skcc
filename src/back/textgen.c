@@ -466,6 +466,139 @@ str_t tg_access(tg_t* g, str_t base, uint32_t* type, const uint32_t* idx, int n,
     return sb_str(&sb);
 }
 
+tg_expr_t tg_shuffle(tg_t* g, const spv_inst_t* i) {
+    int n0 = tg_vec_size(g, tg_def(g, i->ops[0])->type);
+    int num = i->num_ops - 2;
+    bool from0 = true, from1 = true;
+    for (int k = 0; k < num; k++) {
+        uint32_t s = i->ops[2 + k];
+        from0 &= (s < (uint32_t)n0);
+        from1 &= (s >= (uint32_t)n0) && (s != 0xFFFFFFFFu);
+    }
+    if (from0 || from1) {
+        uint32_t src = from0 ? i->ops[0] : i->ops[1];
+        char sw[5] = { 0 };
+        bool identity = (num == tg_vec_size(g, tg_def(g, src)->type));
+        for (int k = 0; k < num; k++) {
+            uint32_t s = i->ops[2 + k] - (from0 ? 0 : (uint32_t)n0);
+            sw[k] = "xyzw"[s & 3];
+            identity &= (s == (uint32_t)k);
+        }
+        if (identity) {
+            return tg_value(g, src);
+        }
+        return tg_fmt(g, TG_PREC_POSTFIX, "%.*s.%s", STR_ARG(tg_operand(g, src, TG_PREC_POSTFIX)), sw);
+    }
+    str_t src_s[2] = { tg_shared(g, i->ops[0], TG_PREC_POSTFIX), tg_shared(g, i->ops[1], TG_PREC_POSTFIX) };
+    strbuf_t sb;
+    sb_init(&sb, g->a);
+    sb_printf(&sb, "%.*s(", STR_ARG(g->hooks.type_name(g, i->type)));
+    for (int k = 0; k < num; k++) {
+        uint32_t s = i->ops[2 + k];
+        bool second = (s != 0xFFFFFFFFu) && (s >= (uint32_t)n0);
+        uint32_t comp = (s == 0xFFFFFFFFu) ? 0 : second ? (s - (uint32_t)n0) : s;
+        sb_printf(&sb, "%s%.*s.%s", k ? ", " : "", STR_ARG(src_s[second ? 1 : 0]), tg_comp_name(comp));
+    }
+    sb_putc(&sb, ')');
+    return tg_mk(sb_str(&sb), TG_PREC_POSTFIX);
+}
+
+bool tg_common_expr(tg_t* g, const spv_inst_t* i, tg_expr_t* out) {
+    static const struct {
+        uint16_t op;
+        const char* text;
+        int prec;
+    } binops[] = {
+        { SPV_OP_I_ADD, "+", TG_PREC_ADD }, { SPV_OP_F_ADD, "+", TG_PREC_ADD }, { SPV_OP_I_SUB, "-", TG_PREC_ADD },
+        { SPV_OP_F_SUB, "-", TG_PREC_ADD }, { SPV_OP_I_MUL, "*", TG_PREC_MUL }, { SPV_OP_F_MUL, "*", TG_PREC_MUL },
+        { SPV_OP_VECTOR_TIMES_SCALAR, "*", TG_PREC_MUL }, { SPV_OP_MATRIX_TIMES_SCALAR, "*", TG_PREC_MUL },
+        { SPV_OP_U_DIV, "/", TG_PREC_MUL }, { SPV_OP_S_DIV, "/", TG_PREC_MUL }, { SPV_OP_F_DIV, "/", TG_PREC_MUL },
+        { SPV_OP_U_MOD, "%", TG_PREC_MUL }, { SPV_OP_S_REM, "%", TG_PREC_MUL }, { SPV_OP_S_MOD, "%", TG_PREC_MUL },
+        { SPV_OP_LOGICAL_EQUAL, "==", TG_PREC_EQ }, { SPV_OP_I_EQUAL, "==", TG_PREC_EQ }, { SPV_OP_F_ORD_EQUAL, "==", TG_PREC_EQ },
+        { SPV_OP_LOGICAL_NOT_EQUAL, "!=", TG_PREC_EQ }, { SPV_OP_I_NOT_EQUAL, "!=", TG_PREC_EQ },
+        { SPV_OP_F_ORD_NOT_EQUAL, "!=", TG_PREC_EQ }, { SPV_OP_F_UNORD_NOT_EQUAL, "!=", TG_PREC_EQ },
+        { SPV_OP_U_GREATER_THAN, ">", TG_PREC_REL }, { SPV_OP_S_GREATER_THAN, ">", TG_PREC_REL },
+        { SPV_OP_F_ORD_GREATER_THAN, ">", TG_PREC_REL }, { SPV_OP_U_GREATER_THAN_EQUAL, ">=", TG_PREC_REL },
+        { SPV_OP_S_GREATER_THAN_EQUAL, ">=", TG_PREC_REL }, { SPV_OP_F_ORD_GREATER_THAN_EQUAL, ">=", TG_PREC_REL },
+        { SPV_OP_U_LESS_THAN, "<", TG_PREC_REL }, { SPV_OP_S_LESS_THAN, "<", TG_PREC_REL }, { SPV_OP_F_ORD_LESS_THAN, "<", TG_PREC_REL },
+        { SPV_OP_U_LESS_THAN_EQUAL, "<=", TG_PREC_REL }, { SPV_OP_S_LESS_THAN_EQUAL, "<=", TG_PREC_REL },
+        { SPV_OP_F_ORD_LESS_THAN_EQUAL, "<=", TG_PREC_REL }, { SPV_OP_LOGICAL_OR, "||", TG_PREC_LOR },
+        { SPV_OP_LOGICAL_AND, "&&", TG_PREC_LAND }, { SPV_OP_SHIFT_LEFT_LOGICAL, "<<", TG_PREC_SHIFT },
+        { SPV_OP_BITWISE_OR, "|", TG_PREC_BOR }, { SPV_OP_BITWISE_XOR, "^", TG_PREC_BXOR }, { SPV_OP_BITWISE_AND, "&", TG_PREC_BAND },
+    };
+    for (int k = 0; k < SKCC_COUNTOF(binops); k++) {
+        if (binops[k].op == i->op) {
+            *out = tg_binop(g, i, binops[k].text, binops[k].prec);
+            return true;
+        }
+    }
+    switch (i->op) {
+        case SPV_OP_ACCESS_CHAIN: {
+            uint32_t type = tg_pointee(g, tg_def(g, i->ops[0])->type)->id;
+            *out = tg_mk(tg_access(g, tg_operand(g, i->ops[0], TG_PREC_POSTFIX), &type, &i->ops[1], i->num_ops - 1, false), TG_PREC_POSTFIX);
+            return true;
+        }
+        case SPV_OP_COMPOSITE_EXTRACT: {
+            uint32_t type = tg_def(g, i->ops[0])->type;
+            *out = tg_mk(tg_access(g, tg_operand(g, i->ops[0], TG_PREC_POSTFIX), &type, &i->ops[1], i->num_ops - 1, true), TG_PREC_POSTFIX);
+            return true;
+        }
+        case SPV_OP_VECTOR_EXTRACT_DYNAMIC: {
+            str_t ix = g->hooks.index ? g->hooks.index(g, i->ops[1]) : tg_value(g, i->ops[1]).s;
+            *out = tg_fmt(g, TG_PREC_POSTFIX, "%.*s[%.*s]", STR_ARG(tg_operand(g, i->ops[0], TG_PREC_POSTFIX)), STR_ARG(ix));
+            return true;
+        }
+        case SPV_OP_VECTOR_SHUFFLE:
+            *out = tg_shuffle(g, i);
+            return true;
+        case SPV_OP_COMPOSITE_CONSTRUCT:
+        case SPV_OP_CONVERT_F_TO_U:
+        case SPV_OP_CONVERT_F_TO_S:
+        case SPV_OP_CONVERT_S_TO_F:
+        case SPV_OP_CONVERT_U_TO_F:
+        case SPV_OP_F_CONVERT: {
+            bool ctor = (i->op == SPV_OP_COMPOSITE_CONSTRUCT);
+            *out = tg_call(g, g->hooks.type_name(g, i->type).ptr, ctor ? i->ops : &i->ops[0], ctor ? i->num_ops : 1);
+            return true;
+        }
+        case SPV_OP_COPY_OBJECT:
+            *out = tg_value(g, i->ops[0]);
+            return true;
+        case SPV_OP_S_NEGATE:
+        case SPV_OP_F_NEGATE:
+        case SPV_OP_NOT:
+        case SPV_OP_LOGICAL_NOT: {
+            const char* op = (i->op == SPV_OP_NOT) ? "~" : (i->op == SPV_OP_LOGICAL_NOT) ? "!" : "-";
+            *out = tg_fmt(g, TG_PREC_UNARY, "%s%.*s", op, STR_ARG(tg_operand(g, i->ops[0], TG_PREC_UNARY)));
+            return true;
+        }
+        case SPV_OP_DOT:
+            *out = tg_call2(g, "dot", i->ops[0], i->ops[1]);
+            return true;
+        case SPV_OP_ANY:
+            *out = tg_call1(g, "any", i->ops[0]);
+            return true;
+        case SPV_OP_ALL:
+            *out = tg_call1(g, "all", i->ops[0]);
+            return true;
+        case SPV_OP_IS_NAN:
+            *out = tg_call1(g, "isnan", i->ops[0]);
+            return true;
+        case SPV_OP_IS_INF:
+            *out = tg_call1(g, "isinf", i->ops[0]);
+            return true;
+        case SPV_OP_TRANSPOSE:
+            *out = tg_call1(g, "transpose", i->ops[0]);
+            return true;
+        case SPV_OP_VARIABLE:
+        case SPV_OP_FUNCTION_PARAMETER:
+            *out = tg_mk(tg_name(g, i->id), TG_PREC_PRIMARY);
+            return true;
+        default:
+            return false;
+    }
+}
+
 str_t tg_float_literal(tg_t* g, float f) {
     if (f != f) {
         return STR("(0.0 / 0.0)");

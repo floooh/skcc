@@ -62,6 +62,8 @@ typedef struct {
     str_t (*index)(tg_t* g, uint32_t id);
     // optional: statements at the start of the entry point (after the locals)
     void (*prologue)(tg_t* g);
+    // type name for constructors and conversions ("vec3", "float3x4")
+    str_t (*type_name)(tg_t* g, uint32_t type);
 } tg_hooks_t;
 
 typedef struct {
@@ -184,6 +186,11 @@ tg_expr_t tg_binop(tg_t* g, const spv_inst_t* i, const char* op, int prec);
 // updated to the result type; literal: indices are literals, not ids
 str_t tg_access(tg_t* g, str_t base, uint32_t* type, const uint32_t* idx, int n, bool literal);
 const char* tg_comp_name(uint32_t k);
+// vector shuffle: a swizzle, or a constructor of components
+tg_expr_t tg_shuffle(tg_t* g, const spv_inst_t* i);
+// expressions with the same text in the C-like targets (operators, access paths,
+// constructors, conversions); false when the instruction is not one of them
+bool tg_common_expr(tg_t* g, const spv_inst_t* i, tg_expr_t* out);
 
 // --- output ---
 void tg_line(tg_t* g, const char* fmt, ...);
