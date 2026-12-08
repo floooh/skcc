@@ -4,6 +4,7 @@
 #include "front/lex.h"
 #include "front/pp.h"
 #include "front/parse.h"
+#include "front/sema.h"
 #include <stdio.h>
 
 typedef struct {
@@ -59,6 +60,16 @@ static bool run_front(job_t* job, int snippet, family_t family) {
     if (o->stop_after == STOP_PARSE) {
         sb_printf(&job->dump, "// %s %.*s (%s)\n", snippet_kind_name(s->kind), STR_ARG(s->name), family_name(family));
         ast_dump(root, &job->dump);
+        return true;
+    }
+    stage_t stage = (s->kind == SNIPPET_VS) ? STAGE_VS : (s->kind == SNIPPET_FS) ? STAGE_FS : STAGE_CS;
+    sema_t sema;
+    if (!sema_run(&sema, &job->arena, &job->diag, root, stage)) {
+        return false;
+    }
+    if (o->stop_after == STOP_SEMA) {
+        sb_printf(&job->dump, "// %s %.*s (%s)\n", snippet_kind_name(s->kind), STR_ARG(s->name), family_name(family));
+        sema_dump(&sema, &job->dump);
     }
     return true;
 }
@@ -121,9 +132,9 @@ int driver_run(const options_t* opts) {
     if (!ok) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
-    if ((opts->stop_after == STOP_LEX) || (opts->stop_after == STOP_PP) || (opts->stop_after == STOP_PARSE)) {
+    if ((opts->stop_after == STOP_LEX) || (opts->stop_after == STOP_PP) || (opts->stop_after == STOP_PARSE) || (opts->stop_after == STOP_SEMA)) {
         return finish(&job, SKCC_EXIT_OK);
     }
-    fprintf(stderr, "skcc: phases after 'parse' are not implemented yet (milestone 1)\n");
+    fprintf(stderr, "skcc: phases after 'sema' are not implemented yet (milestone 2)\n");
     return finish(&job, SKCC_EXIT_INTERNAL_ERROR);
 }

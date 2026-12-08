@@ -16,7 +16,18 @@ CORE="GL_KHR_vulkan_glsl|GL_ARB_arrays_of_arrays|GL_ARB_compute_shader|GL_ARB_co
 #   the vulkan relaxed option (vk.relaxed.* files are skipped)
 # - glsl.-D-U.frag, glsl.-P.frag need glslang command line defines
 # - cppMerge.frag: glslang '##' quirk, skcc follows the C rule (spec 03)
-EXPECTED="spv.atomic.comp spv.noBuiltInLoc.vert spv.460.frag atomic_uint.frag glsl.-D-U.frag glsl.-P.frag cppMerge.frag"
+# - GLSL 4.60 built-ins: 460.vert, spv.460.vert, spv.460.comp
+# - OpenGL target (default-block uniforms): reflection*.vert, spv.uniformInitializer*.frag
+# - several compilation units (no main or functions in another file):
+#   glsl.-P.function.frag, spv.unit1.frag, spv.exportFunctions.comp
+#   (link.* and iomap.* files are skipped)
+# - glslang options: spv.hlslOffsets.vert (--hlsl-offsets)
+# - not supported (spec 03): opaque struct members (spv.functionNestedOpaque.vert),
+#   texelFetch on a texture without a sampler (spv.textureBuffer.vert)
+EXPECTED="spv.atomic.comp spv.noBuiltInLoc.vert spv.460.frag atomic_uint.frag glsl.-D-U.frag glsl.-P.frag cppMerge.frag
+ 460.vert spv.460.vert spv.460.comp reflection.vert reflection.options.vert spv.uniformInitializer.frag
+ spv.uniformInitializerStruct.frag glsl.-P.function.frag spv.unit1.frag spv.exportFunctions.comp
+ spv.hlslOffsets.vert spv.functionNestedOpaque.vert spv.textureBuffer.vert"
 OUT=$(mktemp -d)
 pass=0; fail=0; skip=0; expected=0
 for f in $T/*.vert $T/*.frag $T/*.comp; do
@@ -25,7 +36,7 @@ for f in $T/*.vert $T/*.frag $T/*.comp; do
     if ! head -5 "$f" | grep -q -E '^#version 4[3-6]0'; then skip=$((skip+1)); continue; fi
     if [ ! -f "$res" ] || grep -q 'ERROR' "$res"; then skip=$((skip+1)); continue; fi
     if grep '#extension' "$f" | grep -v -E "$CORE" | grep -q .; then skip=$((skip+1)); continue; fi
-    case $name in vk.relaxed.*) skip=$((skip+1)); continue ;; esac
+    case $name in vk.relaxed.*|link*|iomap.*) skip=$((skip+1)); continue ;; esac
     if grep -q -E '#include|^[[:space:]]*@' "$f"; then skip=$((skip+1)); continue; fi
     body=$(sed 's/^#version.*$//' "$f")
     case $name in

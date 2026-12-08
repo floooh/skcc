@@ -137,7 +137,7 @@ struct ast_node_t {
     // filled by front/sema
     const struct type_t* ty;            // expression type; declared type of declarations
     struct sym_t* sym;                  // AST_IDENT, AST_CALL (user function), declarations
-    const struct const_val_t* cval;     // value of a constant expression (when sema can fold it)
+    const struct const_val_t* cval;     // folded value of a constant expression (spec constants: with the default values)
     const struct builtin_sig_t* bsig;   // AST_CALL of a built-in function
     uint8_t constness;                  // AST_CONST_*
     int member;                         // AST_FIELD: struct member index, -1 for a swizzle

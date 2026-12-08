@@ -542,7 +542,7 @@ static int scalar_rank(type_kind_t from, type_kind_t to) {
         return 3;
     }
     if (((from == TYPE_INT) || (from == TYPE_UINT)) && (to == TYPE_DOUBLE)) {
-        return 3;
+        return 4;
     }
     return -1;
 }
@@ -554,7 +554,8 @@ int types_conversion_rank(const type_t* from, const type_t* to) {
     if (!types_is_basic(from) || !types_is_basic(to)) {
         return -1;
     }
-    if ((from->kind != to->kind) || (types_rows(from) != types_rows(to)) || (types_cols(from) != types_cols(to))) {
+    bool same_shape = (types_is_scalar(from) && types_is_scalar(to)) || (from->kind == to->kind);
+    if (!same_shape || (types_rows(from) != types_rows(to)) || (types_cols(from) != types_cols(to))) {
         return -1;
     }
     return scalar_rank(types_base(from), types_base(to));

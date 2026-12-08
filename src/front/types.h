@@ -142,8 +142,9 @@ int types_flat_size(const type_t* t);
 
 // implicit conversion of section 4.1.10 (also t == to)
 bool types_can_convert(const type_t* from, const type_t* to);
-// rank of the conversion from -> to for overload resolution:
-// 0 exact, 1 float to double, 2 int/uint to float, 3 other, -1 none
+// rank of the conversion from -> to for overload resolution: 0 exact,
+// 1 float to double, 2 int/uint to float, 3 int to uint,
+// 4 int/uint to double, -1 none
 int types_conversion_rank(const type_t* from, const type_t* to);
 
 // memory layout of a type in a uniform or buffer block
