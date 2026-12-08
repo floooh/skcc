@@ -38,7 +38,7 @@ void out_cbl(out_gen_t* g, const char* fmt, ...) {
     va_end(args);
     // as sokol-shdc: prefix, indentation and text, trailing white space removed
     int n = s.len;
-    while ((n > 0) && ((s.ptr[n - 1] == '\n') || (s.ptr[n - 1] == ' '))) {
+    while ((n > 0) && isspace((unsigned char)s.ptr[n - 1])) {
         n--;
     }
     sb_puts(&g->sb, (g->lang == OUT_LANG_ZIG) ? "//" : "");

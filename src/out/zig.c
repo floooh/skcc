@@ -2,7 +2,6 @@
 // sokol Zig module writer (-f sokol_zig), as sokol-shdc generators/sokolzig.cc.
 // The comment header, shader arrays and desc fields come from out/common.c.
 #include "out/common.h"
-#include <string.h>
 
 typedef out_gen_t gen_t;
 

@@ -1,10 +1,14 @@
 // LLM maintained
-// --bytecode tests (Metal on macOS), see doc/spec/08-output-formats.md.
+// --bytecode tests (Metal on macOS), see doc/spec/07-backends.md.
 // Skipped when the Metal tools do not run.
+#if defined(__APPLE__)
+#define _POSIX_C_SOURCE 200809L     // setenv
+#endif
 #include "test.h"
 #include "pipe.h"
-#include "back/back.h"
+#include "back/bytecode.h"
 #include "base/fs.h"
+#include <stdlib.h>
 #include <string.h>
 
 static pipe_t p;
@@ -30,7 +34,7 @@ static str_t bc(const str_t* b, slang_t sl, int snippet) {
     return b[(int)sl * p.num_snippets + snippet];
 }
 
-// runs out_bytecode, false when the Metal tools do not run (test skipped)
+// runs back_bytecode, false when the Metal tools do not run (test skipped)
 static bool run_bytecode(str_t* b, out_desc_t* d, bool* ok) {
     *ok = back_bytecode(b, t_arena(), &p.diag, &p.input, d->slangs, p.sources, d->output_path, STR(BC_TMP));
     return !pipe_has_warning(&p, "failed to run Metal tool");
@@ -89,7 +93,30 @@ TEST(bytecode_metal_error) {
 #endif
 }
 
+// the Metal tools do not run: one warning per slang, source code
+TEST(bytecode_no_tool) {
+#if defined(__APPLE__)
+    T_EQ_CSTR(pipe_run(&p, src, slangs, PIPE_BACKEND), "");
+    out_desc_t d = pipe_out_desc(&p, slangs, BC_OUT);
+    str_t* b = ARENA_NEW_N(t_arena(), str_t, SLANG_NUM * p.num_snippets);
+    const char* path = getenv("PATH");
+    str_t saved = str_dup(t_arena(), str_from_cstr(path ? path : ""));
+    setenv("PATH", "/nonexistent", 1);
+    bool ok = back_bytecode(b, t_arena(), &p.diag, &p.input, d.slangs, p.sources, d.output_path, STR(BC_TMP));
+    setenv("PATH", str_cstr(t_arena(), saved), 1);
+    T_ASSERT(ok);
+    int n = 0;
+    for (int i = 0; i < p.diag.msgs.len; i++) {
+        n += (p.diag.msgs.items[i].kind == DIAG_WARNING) && pipe_has(p.diag.msgs.items[i].msg, "failed to run Metal tool");
+    }
+    T_EQ_INT(n, 1);
+    T_EQ_INT(bc(b, SLANG_METAL_MACOS, 0).len, 0);
+    T_EQ_INT(bc(b, SLANG_METAL_MACOS, 1).len, 0);
+#endif
+}
+
 void suite_back_bytecode(void) {
     RUN(bytecode_metal);
     RUN(bytecode_metal_error);
+    RUN(bytecode_no_tool);
 }

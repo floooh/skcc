@@ -29,7 +29,8 @@ static str_t spirv_listing(arena_t* a, str_t bin) {
 str_t out_binary(const out_desc_t* desc, slang_t sl, int snippet) {
     int i = (int)sl * desc->num_snippets + snippet;
     if (slang_family(sl) == FAMILY_SPIRV) {
-        return desc->sources[i];
+        // no sources: the reflection dump (--x-stop-after reflect)
+        return desc->sources ? desc->sources[i] : STR("");
     }
     return desc->bytecode ? desc->bytecode[i] : STR("");
 }

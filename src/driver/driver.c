@@ -9,6 +9,7 @@
 #include "spirv/reflect.h"
 #include "opt/opt.h"
 #include "back/back.h"
+#include "back/bytecode.h"
 #include "out/out.h"
 #include "base/fs.h"
 #include <stdio.h>

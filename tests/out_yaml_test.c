@@ -50,6 +50,17 @@ TEST(yaml_keys) {
     T_YAML_HAS(y, "consts:\n  -\n    name: num\n    type: int\n    value: 3\n");
 }
 
+// --x-stop-after reflect: no sources and no stage reflection
+TEST(yaml_no_sources) {
+    T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_SPIRV_VK), PIPE_REFLECT), "");
+    out_desc_t d = pipe_out_desc(&p, SLANG_BIT(SLANG_SPIRV_VK), "out");
+    d.sources = 0;
+    d.stages = 0;
+    d.num_snippets = 0;
+    str_t y = out_yaml(t_arena(), &d);
+    T_YAML_HAS(y, "          path: out_tc_texcube_spirv_vk_vertex\n          is_binary: true\n");
+}
+
 TEST(yaml_files) {
     T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_SPIRV_VK), PIPE_BACKEND), "");
     out_desc_t d = pipe_out_desc(&p, SLANG_BIT(SLANG_SPIRV_VK), YAML_OUT);
@@ -65,5 +76,6 @@ TEST(yaml_files) {
 
 void suite_out_yaml(void) {
     RUN(yaml_keys);
+    RUN(yaml_no_sources);
     RUN(yaml_files);
 }

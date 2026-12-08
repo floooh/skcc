@@ -51,6 +51,7 @@ str_t out_prefix(arena_t* a, const out_desc_t* desc);
 // D3D11 compile target ("vs_5_0"), NULL for other slangs
 const char* out_hlsl_target(slang_t s, stage_t st);
 // binary of a stage snippet: SPIR-V or bytecode, len 0 for source code
+// (and for SPIR-V without sources)
 str_t out_binary(const out_desc_t* desc, slang_t sl, int snippet);
 // entry point name: "main0" for MSL, else "main"
 const char* out_entry_name(slang_t s);

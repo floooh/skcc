@@ -328,6 +328,6 @@ writers get the result in `out_desc_t.bytecode` (`08-output-formats.md`).
 - Compiler errors (`file:line:col: error: msg`, `file(line,col): error X: msg`)
   become skcc errors at the snippet, exit code 10. Tool warnings are
   dropped (skcc's own code is expected to compile cleanly).
-- A tool that does not run (no Xcode, no DLL) gives a warning, and the
-  output has source code for that target, as sokol-shdc.
+- A tool that does not run (no Xcode, no DLL) gives one warning per
+  slang, and the output has source code for that slang, as sokol-shdc.
 - Other targets and other hosts: source code, no warning.

@@ -2,7 +2,6 @@
 // sokol C header writer (-f sokol, sokol_impl, sokol_decl).
 #include "out/common.h"
 #include <stdarg.h>
-#include <string.h>
 
 typedef out_gen_t gen_t;
 

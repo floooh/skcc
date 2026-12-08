@@ -5,8 +5,8 @@
 #if defined(__APPLE__)
 #define _POSIX_C_SOURCE 200809L     // popen
 #endif
-#include "back/back.h"
-#include "front/input.h"
+#include "back/bytecode.h"
+#include "front/builtins.h"
 #include "base/fs.h"
 #include <stdio.h>
 #include <string.h>
@@ -100,19 +100,25 @@ static int run(arena_t* a, str_t cmd, str_t* output) {
     return code;
 }
 
+typedef enum {
+    MTL_OK,
+    MTL_ERROR,          // compile error (reported)
+    MTL_NO_TOOL,        // the tool does not run (warning reported, source code)
+} mtl_result_t;
+
 // a failed tool: the compiler errors, or a warning and source code when the tool does not run
-static bool tool_failed(diag_t* d, src_loc_t loc, const char* tool, str_t output) {
+static mtl_result_t tool_failed(diag_t* d, src_loc_t loc, const char* tool, str_t output) {
     if (report_errors(d, loc, tool, output) > 0) {
-        return false;
+        return MTL_ERROR;
     }
     str_t rest = output;
     str_t first = STR("");
     next_line(&rest, &first);
     diag_warning(d, loc, "failed to run Metal tool '%s', writing source code (%.*s)", tool, STR_ARG(first));
-    return true;
+    return MTL_NO_TOOL;
 }
 
-static bool metal_compile(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, slang_t sl, str_t src, str_t base) {
+static mtl_result_t metal_compile(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, slang_t sl, str_t src, str_t base) {
     const bool macos = (sl == SLANG_METAL_MACOS);
     const char* sdk = macos ? "macosx" : "iphoneos";
     const char* std = macos ? "-mmacosx-version-min=10.11 -std=macos-metal1.2" : "-miphoneos-version-min=9.0 -std=ios-metal2.0";
@@ -121,18 +127,18 @@ static bool metal_compile(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, slan
     str_t lib_path = str_fmt(a, "%.*s.metallib", STR_ARG(base));
     if (!fs_write_file(src_path, src.ptr, (size_t)src.len)) {
         diag_error(d, loc, "can't write file '%.*s'", STR_ARG(src_path));
-        return false;
+        return MTL_ERROR;
     }
     str_t output;
-    bool ok = true;
+    mtl_result_t res = MTL_OK;
     str_t cc = str_fmt(a, "xcrun --sdk %s metal -arch air64 -emit-llvm -ffast-math -c %s -o %.*s %.*s", sdk, std,
         STR_ARG(shell_quote(a, air_path)), STR_ARG(shell_quote(a, src_path)));
     if (run(a, cc, &output) != 0) {
-        ok = tool_failed(d, loc, "metal", output);
+        res = tool_failed(d, loc, "metal", output);
     } else {
         str_t link = str_fmt(a, "xcrun --sdk %s metallib -o %.*s %.*s", sdk, STR_ARG(shell_quote(a, lib_path)), STR_ARG(shell_quote(a, air_path)));
         if (run(a, link, &output) != 0) {
-            ok = tool_failed(d, loc, "metallib", output);
+            res = tool_failed(d, loc, "metallib", output);
         } else if (!fs_read_file(a, lib_path, out)) {
             diag_warning(d, loc, "can't read Metal bytecode file '%.*s', writing source code", STR_ARG(lib_path));
             *out = STR("");
@@ -141,7 +147,7 @@ static bool metal_compile(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, slan
     remove(str_cstr(a, src_path));
     remove(str_cstr(a, air_path));
     remove(str_cstr(a, lib_path));
-    return ok;
+    return res;
 }
 #endif
 
@@ -179,10 +185,16 @@ static bool d3d_compile(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, slang_
     if (FAILED(hr)) {
         str_t text = STR("");
         if (errors) {
-            text = str_dup(a, (str_t){ (const char*)ID3D10Blob_GetBufferPointer(errors), (int)ID3D10Blob_GetBufferSize(errors) });
+            // the error text ends with a 0
+            const char* ptr = (const char*)ID3D10Blob_GetBufferPointer(errors);
+            int len = (int)ID3D10Blob_GetBufferSize(errors);
+            while ((len > 0) && (ptr[len - 1] == 0)) {
+                len--;
+            }
+            text = str_dup(a, (str_t){ ptr, len });
         }
         if (report_errors(d, loc, "D3DCompile", text) == 0) {
-            diag_error(d, loc, "D3DCompile failed: %.*s", STR_ARG(str_trim(text)));
+            diag_error(d, loc, "D3DCompile failed (HRESULT 0x%08lx): %.*s", (unsigned long)hr, STR_ARG(str_trim(text)));
         }
         ok = false;
     } else if (code) {
@@ -237,7 +249,11 @@ bool back_bytecode(str_t* out, arena_t* a, diag_t* d, const input_t* inp, uint32
             }
 #if defined(__APPLE__)
             str_t base = fs_join(a, tmp_dir, str_fmt(a, "%.*s_%s_%.*s", STR_ARG(name), slang_name(sl), STR_ARG(s->name)));
-            ok &= metal_compile(&out[si * n + sn], a, d, s->loc, sl, src, base);
+            mtl_result_t res = metal_compile(&out[si * n + sn], a, d, s->loc, sl, src, base);
+            ok &= (res != MTL_ERROR);
+            if (res == MTL_NO_TOOL) {
+                break;      // one warning per slang, source code for all snippets
+            }
 #else
             (void)tmp_dir;
             ok &= d3d_compile(&out[si * n + sn], a, d, s->loc, sl, snippet_stage(s->kind), src);

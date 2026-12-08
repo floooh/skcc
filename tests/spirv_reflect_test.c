@@ -284,6 +284,15 @@ TEST(reflect_reserved_names) {
     T_EQ_CSTR(ub->layout.items[1].name, "filter_x");
     T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].items[0].name, "_max");
     T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].struct_name, "_sign");
+    // block names are not renamed (the bindings are found by the source name)
+    REFLECT(
+        "@vs vs\n"
+        "layout(binding=0) uniform sign { vec4 pos; };\n"
+        "void main() { gl_Position = pos; }\n"
+        "@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
+        "@program p vs fs\n");
+    T_EQ_CSTR(pipe_program(&p, "p")->bindings.ubs.items[0].name, "sign");
 }
 
 // resource errors point at the declaration, not at the snippet

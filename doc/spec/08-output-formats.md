@@ -65,6 +65,12 @@ Same structure as sokol-shdc:
    `_uniformblock_slot()`, `_uniformblock_size()`, `_uniform_offset()`,
    `_uniform_desc()`, `_storagebuffer_slot()`, ...), same signatures as sokol-shdc.
 
+Known sokol-shdc bug, kept for parity (C and Zig): in a std430 struct, an
+array of nested structs advances the offset by one element, not by the
+whole array, so the padding after it is too large (for `Inner inns[3]`
+with 32-byte elements the struct gets 64 bytes too many). skcc writes the
+same layout as sokol-shdc.
+
 `-f sokol_impl` writes the function declarations, then wraps the
 implementation in `#if defined(SOKOL_SHDC_IMPL)`. Same as sokol-shdc.
 
