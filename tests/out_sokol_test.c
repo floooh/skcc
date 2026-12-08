@@ -2,6 +2,7 @@
 // sokol header writer tests, see .claude/spec/08-output-formats.md.
 #include "test.h"
 #include "pipe.h"
+#include <stdio.h>
 #include <string.h>
 
 static pipe_t p;
@@ -115,6 +116,24 @@ TEST(sokol_desc) {
     T_HAS(h, "    return 0;\n}\n");
 }
 
+TEST(sokol_spirv_bytecode) {
+    // SPIR-V: binary array without a trailing 0, a listing as comment
+    str_t h = header(texcube_src, SLANG_BIT(SLANG_SPIRV_VK), 0);
+    str_t vs = pipe_source(&p, SLANG_SPIRV_VK, "vs");
+    char line[128];
+    snprintf(line, sizeof(line), "static const uint8_t tc_vs_bytecode_spirv_vk[%d] = {\n    0x03,0x02,0x23,0x07,", vs.len);
+    T_HAS(h, line);
+    snprintf(line, sizeof(line), "            desc.vertex_func.bytecode.ptr = tc_vs_bytecode_spirv_vk;\n"
+                                 "            desc.vertex_func.bytecode.size = %d;\n", vs.len);
+    T_HAS(h, line);
+    T_HAS(h, "            desc.vertex_func.entry = \"main\";\n");
+    T_HAS(h, "    if (backend == SG_BACKEND_VULKAN) {\n");
+    T_HAS(h, "            desc.samplers[0].spirv_set1_binding_n = 32;\n");
+    T_HAS(h, "    OpEntryPoint Vertex ");
+    T_HAS_NOT(h, "_source_spirv_vk");
+    T_HAS_NOT(h, ".source = ");
+}
+
 TEST(sokol_struct_ub_desc) {
     // non-flattened blocks list each member with the instance name
     str_t h = header(
@@ -169,6 +188,7 @@ TEST(sokol_module_override) {
 void suite_out_sokol(void) {
     RUN(sokol_sections);
     RUN(sokol_desc);
+    RUN(sokol_spirv_bytecode);
     RUN(sokol_struct_ub_desc);
     RUN(sokol_impl_reflection);
     RUN(sokol_ifdef);

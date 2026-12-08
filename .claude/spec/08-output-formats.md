@@ -38,8 +38,10 @@ Same structure as sokol-shdc:
    `@ctype` types, explicit `uint8_t _pad_<offset>[N]` padding, std140 offsets.
 7. Storage buffer item structs (std430), same rules.
 8. Shader sources as `static const uint8_t <stage>_source_<slang>[N] = { ... };`
-   (null terminated) and SPIR-V as bytecode arrays, each preceded by a comment
-   with the readable source.
+   (null terminated) and SPIR-V as `<stage>_bytecode_spirv_vk[N]` (the
+   binary, no trailing 0), each preceded by a comment with the readable
+   source (SPIR-V: the `spv_dump()` listing). The desc sets `.source` or
+   `.bytecode.ptr` and `.bytecode.size`.
 9. `static inline const sg_shader_desc* <prog>_shader_desc(sg_backend backend)`:
    a `static sg_shader_desc desc` per backend, filled once, with fields as in
    the reference output (functions and entry points, `d3d11_target`,
@@ -67,7 +69,8 @@ the slang's family.
 
 One file per program stage and target:
 `<output>_<module_><prog>_<slang>_<vertex|fragment|compute>.<ext>`, extension
-`.glsl`, `.hlsl`, `.metal`, `.wgsl`, `.spv` (same naming as sokol-shdc).
+`.glsl`, `.hlsl`, `.metal`, `.wgsl`; SPIR-V files have no extension (same
+naming as sokol-shdc).
 
 ## bare_yaml
 

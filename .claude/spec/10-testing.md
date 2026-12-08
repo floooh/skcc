@@ -34,7 +34,7 @@ LLM maintained.
   on it. They must report `invalid-spirv=0`. glslang test shaders that are
   invalid for Vulkan on purpose (rectangle textures, arrays of arrays of
   blocks; glslang makes the same SPIR-V) are listed in `EXPECTED_INVALID`.
-- Phases `glsl`, `hlsl`, `msl` and `wgsl` of `tests/corpus.sh`: write
+- Phases `glsl`, `hlsl`, `msl`, `wgsl` and `spirv` of `tests/corpus.sh`: write
   `-f bare` output for the targets of the language and check each file with
   the oracle: `glslangValidator -S vert|frag|comp` (GLSL),
   `glslangValidator -D -V -e main -S <stage>` (HLSL), `xcrun -sdk
@@ -42,7 +42,8 @@ LLM maintained.
   -std=ios-metal2.0 -c` (MSL), `naga` when `.tools/bin/naga`
   exists, else Deno WebGPU (`deno run --unstable-webgpu --allow-read
   tests/wgsl_check.js <file>`, which compiles the module on a device with
-  all adapter features) (WGSL). Errors "is not supported by <slang>" count
+  all adapter features) (WGSL), `spirv-val --target-env vulkan1.0`
+  (SPIR-V). Errors "is not supported by <slang>" count
   as `unsupported`, not as failures. The script must report `fail=0` and
   `invalid-<phase>=0`. Files that test an error on purpose are listed in
   the script.

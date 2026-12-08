@@ -264,6 +264,12 @@ static const char* oracle(slang_t sl, const char* st, const char* path, char* cm
                 return "";
             }
             return cmd;
+        case FAMILY_SPIRV:
+            if (!tool_exists(TOOLS "spirv-val")) {
+                return "";
+            }
+            snprintf(cmd, size, "'" TOOLS "spirv-val' --target-env vulkan1.0 '%s'", path);
+            return cmd;
         default:
             return "";
     }
@@ -294,7 +300,11 @@ bool pipe_src_valid(const pipe_t* p) {
                 return false;
             }
             if (system(c) != 0) {
-                fprintf(stderr, "invalid %s output:\n%.*s", slang_name((slang_t)sl), STR_ARG(src));
+                if (f == FAMILY_SPIRV) {
+                    fprintf(stderr, "invalid %s output\n", slang_name((slang_t)sl));
+                } else {
+                    fprintf(stderr, "invalid %s output:\n%.*s", slang_name((slang_t)sl), STR_ARG(src));
+                }
                 return false;
             }
         }

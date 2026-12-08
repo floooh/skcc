@@ -2,9 +2,10 @@
 # LLM maintained
 # Runs skcc up to a phase over the sokol shader corpora.
 # Phases from 'lower' on also run spirv-val on the SPIR-V (when it exists).
-# Phases 'glsl', 'hlsl', 'msl' and 'wgsl' run the full pipeline (-f bare) for
-# the targets of the language and check each output with the oracle
-# (glslangValidator, glslangValidator -D, xcrun metal, naga or Deno WebGPU); "not supported
+# Phases 'glsl', 'hlsl', 'msl', 'wgsl' and 'spirv' run the full pipeline (-f bare)
+# for the targets of the language and check each output with the oracle
+# (glslangValidator, glslangValidator -D, xcrun metal, naga or Deno WebGPU,
+# spirv-val --target-env vulkan1.0); "not supported
 # by <slang>" errors count as unsupported, not as failures.
 # Usage: tests/corpus.sh [phase] (default: parse)
 # Env: SKCC (binary), SOKOL_SAMPLES_DIR, SOKOL_TOOLS_DIR, SPIRV_VAL, GLSLANG, NAGA
@@ -21,7 +22,7 @@ TMP=$(mktemp)
 OUT=$(mktemp -d)
 # old copy without bindings, sokol-shdc fails too (by path: sapp has a valid copy)
 OLD_TEXCUBE="$TOOLS/test/texcube-sapp.glsl"
-case $PHASE in reflect|glsl|hlsl|msl|wgsl)
+case $PHASE in reflect|glsl|hlsl|msl|wgsl|spirv)
     # reflection errors on purpose (sokol-shdc fails too, or skcc coverage of rejected features)
     EXPECTED="$EXPECTED blocks.glsl images.glsl io.glsl textures.glsl bind_limits_exceeded_pairs.glsl
         bind_limits_exceeded_samplers.glsl bind_limits_exceeded_ub.glsl bind_limits_exceeded_views.glsl
@@ -32,6 +33,7 @@ case $PHASE in
     hlsl) SLANGS="hlsl4 hlsl5" ;;
     msl) SLANGS="metal_macos metal_ios" ;;
     wgsl) SLANGS="wgsl" ;;
+    spirv) SLANGS="spirv_vk" ;;
     *) SLANGS="" ;;
 esac
 GLSLANG=${GLSLANG:-$(dirname $0)/../.tools/bin/glslangValidator}
@@ -45,6 +47,7 @@ check() {
              xcrun -sdk $sdk metal -std=$std -c "$1" -o /dev/null ;;
         wgsl) if [ -x "$NAGA" ]; then "$NAGA" "$1"
               elif command -v deno > /dev/null; then deno run --unstable-webgpu --allow-read $(dirname $0)/wgsl_check.js "$1"; fi ;;
+        spirv) "$VAL" --target-env vulkan1.0 "$1" ;;
     esac
 }
 if [ -n "$SLANGS" ]; then
@@ -58,7 +61,7 @@ if [ -n "$SLANGS" ]; then
             if "$SKCC" -i "$f" -o "$OUT/x" -f bare -l $sl > /dev/null 2> "$TMP"; then
                 pass=$((pass+1))
                 for s in $(ls $OUT/x_* 2> /dev/null); do
-                    case $s in *_vertex.*) st=vert ;; *_fragment.*) st=frag ;; *) st=comp ;; esac
+                    case $s in *_vertex*) st=vert ;; *_fragment*) st=frag ;; *) st=comp ;; esac
                     if ! check "$s" $st $sl > "$TMP" 2>&1; then
                         bad=$((bad+1))
                         echo "BAD $f ($(basename $s))"

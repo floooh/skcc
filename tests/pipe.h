@@ -43,7 +43,8 @@ spv_module_t* pipe_module(pipe_t* p, const char* snippet);
 // true when spirv-val accepts a module (or is not built, see tests/build_tools.sh)
 bool pipe_spirv_valid(const spv_module_t* m);
 // true when the oracles accept all generated sources (missing oracles are skipped):
-// glslangValidator (GLSL, HLSL with -D), xcrun metal (MSL), naga (WGSL)
+// glslangValidator (GLSL, HLSL with -D), xcrun metal (MSL), naga or Deno (WGSL),
+// spirv-val --target-env vulkan1.0 (SPIR-V)
 bool pipe_src_valid(const pipe_t* p);
 
 // true when s contains text

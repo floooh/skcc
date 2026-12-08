@@ -498,6 +498,24 @@ static str_t source_of(gen_t* g, slang_t sl, int snippet) {
     return g->d->sources[(int)sl * g->d->num_snippets + snippet];
 }
 
+// "source" or "bytecode" (SPIR-V) in the array name
+static const char* array_kind(slang_t sl) {
+    return is_spirv(sl) ? "bytecode" : "source";
+}
+
+// text listing of a SPIR-V binary
+static str_t spirv_listing(gen_t* g, str_t bin) {
+    spv_module_t m;
+    strbuf_t err, sb;
+    sb_init(&err, g->a);
+    sb_init(&sb, g->a);
+    if (!spv_read(&m, g->a, (const uint32_t*)bin.ptr, bin.len / 4, &err)) {
+        return sb_str(&err);
+    }
+    spv_dump(&m, &sb);
+    return sb_str(&sb);
+}
+
 static void gen_shader_arrays(gen_t* g) {
     const out_desc_t* d = g->d;
     for (int sl = 0; sl < SLANG_NUM; sl++) {
@@ -510,19 +528,21 @@ static void gen_shader_arrays(gen_t* g) {
                 continue;
             }
             str_t src = source_of(g, (slang_t)sl, sn);
-            // source as comment, "/*" and "*/" and tabs replaced
+            // readable source as comment, "/*" and "*/" and tabs replaced;
+            // SPIR-V: a listing of the binary
+            str_t text = is_spirv((slang_t)sl) ? spirv_listing(g, src) : src;
             l(g, "/*\n");
             int start = 0;
-            for (int k = 0; k <= src.len; k++) {
-                if ((k == src.len) || (src.ptr[k] == '\n')) {
-                    if ((k == src.len) && (start == k)) {
+            for (int k = 0; k <= text.len; k++) {
+                if ((k == text.len) || (text.ptr[k] == '\n')) {
+                    if ((k == text.len) && (start == k)) {
                         break;
                     }
                     strbuf_t line;
                     sb_init(&line, g->a);
                     for (int j = start; j < k; j++) {
-                        char ch = src.ptr[j];
-                        char nx = (j + 1 < k) ? src.ptr[j + 1] : 0;
+                        char ch = text.ptr[j];
+                        char nx = (j + 1 < k) ? text.ptr[j + 1] : 0;
                         if ((ch == '/') && (nx == '*')) {
                             sb_puts(&line, "/_");
                             j++;
@@ -543,8 +563,9 @@ static void gen_shader_arrays(gen_t* g) {
             if (d->ifdef) {
                 l(g, "#if defined(%s)\n", slang_define((slang_t)sl));
             }
-            int len = src.len + 1;
-            l(g, "static const uint8_t %.*s%.*s_source_%s[%d] = {\n", STR_ARG(g->mod), STR_ARG(s->name), slang_name((slang_t)sl), len);
+            // text: null terminated source, SPIR-V: the binary
+            int len = is_spirv((slang_t)sl) ? src.len : (src.len + 1);
+            l(g, "static const uint8_t %.*s%.*s_%s_%s[%d] = {\n", STR_ARG(g->mod), STR_ARG(s->name), array_kind((slang_t)sl), slang_name((slang_t)sl), len);
             for (int k = 0; k < len; k++) {
                 if ((k & 15) == 0) {
                     l(g, "    ");
@@ -610,7 +631,13 @@ static void gen_desc_func(gen_t* g, const refl_program_t* p) {
             if (!st) {
                 continue;
             }
-            l(g, "%s.source = (const char*)%.*s%.*s_source_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
+            if (is_spirv(sl)) {
+                str_t bin = source_of(g, sl, st->snippet);
+                l(g, "%s.bytecode.ptr = %.*s%.*s_bytecode_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
+                l(g, "%s.bytecode.size = %d;\n", funcs[s], bin.len);
+            } else {
+                l(g, "%s.source = (const char*)%.*s%.*s_source_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
+            }
             const char* tgt = hlsl_target(sl, (stage_t)s);
             if (tgt) {
                 l(g, "%s.d3d11_target = \"%s\";\n", funcs[s], tgt);

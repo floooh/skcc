@@ -280,6 +280,18 @@ function).
 
 ## SPIR-V (spirv_vk)
 
-- The optimized module, bindings changed per `06-reflection.md`. Written as
-  a binary word stream.
-- Entry point `main`.
+Module `back/spirv_vk`, entry `spirv_vk_gen()`.
+
+- The optimized stage module as a binary word stream (`spv_write()`), as
+  bytes. The input is Vulkan GLSL (`gl_VertexIndex`, `gl_InstanceIndex`);
+  no `SOKOL_*` family define and no option tags apply (same as sokol-shdc).
+- The `DescriptorSet` and `Binding` decorations of each resource variable
+  get `spirv_set` and `spirv_binding` from the reflection data. The writer
+  patches the word stream; the stage module is shared with the other
+  targets and stays unchanged. A resource without both decorations is an
+  internal error.
+- Unused resources: the optimizer removes them. With `--x-no-opt` they stay
+  with their GLSL bindings (not used by the shader).
+- SPIR-V 1.0, entry point `main`. sokol-shdc makes SPIR-V 1.4 through
+  SPIRV-Cross and glslang; the bytes differ, the interface is the same.
+- Oracle: `spirv-val --target-env vulkan1.0`.
