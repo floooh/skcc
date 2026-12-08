@@ -82,8 +82,9 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
   ...) are an error "`<feature>` is not supported by `<slang>`", once per
   feature. Runtime features (compute, storage buffers and images, MSAA
   textures, dual-source blending, see `03-glsl-language.md`) give the same
-  text as a warning (`tg_runtime_feature`); after that, version checks in
-  the shader also only warn (`tg_t.lenient`). HLSL: the same for hlsl4.
+  text as a warning (`tg_runtime_feature`). The backend checks them before
+  it writes any code; when one is missing, all version checks in the
+  shader only warn (`tg_t.lenient`). HLSL: the same for hlsl4.
 - Uniform blocks become plain uniforms. A block whose members all have
   base type float (or all signed int) is flattened to `uniform vec4 <name>[N]`
   (`ivec4` for int). A member access becomes a byte offset: constant
