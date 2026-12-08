@@ -1,0 +1,36 @@
+# LLM maintained
+# Builds skcc and runs the unit tests on Linux, macOS and Windows.
+# The tests skip the external oracles (glslangValidator, spirv-val, Metal,
+# Deno WebGPU) when they are missing or do not work on the runner.
+name: build & test
+
+on: [push, pull_request]
+
+jobs:
+    build:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: ubuntu-latest
+                      platform: linux-ninja
+                    - os: macos-latest
+                      platform: macos-ninja
+                    - os: windows-latest
+                      platform: win-msvc
+        runs-on: ${{ matrix.os }}
+        steps:
+        - uses: actions/checkout@main
+        - uses: denoland/setup-deno@v2
+        - uses: ashutoshvarma/setup-ninja@master
+          if: matrix.os != 'windows-latest'
+        - name: ${{ matrix.platform }}-debug
+          run: |
+            ./fibs config ${{ matrix.platform }}-debug
+            ./fibs build
+            ./fibs run skcc-test
+        - name: ${{ matrix.platform }}-release
+          run: |
+            ./fibs config ${{ matrix.platform }}-release
+            ./fibs build
+            ./fibs run skcc-test

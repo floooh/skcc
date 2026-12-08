@@ -201,12 +201,50 @@ spv_module_t* pipe_module(pipe_t* p, const char* snippet) {
     return (i >= 0) ? &p->mods[i] : 0;
 }
 
+// the oracle commands use a POSIX shell: no oracles on Windows
 static bool tool_exists(const char* path) {
+#if defined(_WIN32)
+    (void)path;
+    return false;
+#else
     FILE* f = fopen(path, "rb");
     if (f) {
         fclose(f);
     }
     return f != 0;
+#endif
+}
+
+// true when a command runs without error, checked once (state: -1 unknown)
+static bool probe(int* state, const char* cmd) {
+#if defined(_WIN32)
+    (void)cmd;
+    *state = 0;
+#else
+    if (*state < 0) {
+        *state = (system(cmd) == 0) ? 1 : 0;
+    }
+#endif
+    return *state == 1;
+}
+
+// the Metal compiler runs (the Metal toolchain can be missing, for example on CI runners)
+static bool metal_works(bool macos) {
+    static int state[2] = { -1, -1 };
+    const char* path = SKCC_TEST_DIR "/../.fibs/skcc-probe.metal";
+    if ((state[macos] < 0) && tool_exists("/usr/bin/xcrun")) {
+        const char* src = "kernel void probe() {}\n";
+        fs_write_file(str_from_cstr(path), src, strlen(src));
+    }
+    return tool_exists("/usr/bin/xcrun") && probe(&state[macos], macos
+        ? "xcrun -sdk macosx metal -c '" SKCC_TEST_DIR "/../.fibs/skcc-probe.metal' -o /dev/null > /dev/null 2>&1"
+        : "xcrun -sdk iphoneos metal -c '" SKCC_TEST_DIR "/../.fibs/skcc-probe.metal' -o /dev/null > /dev/null 2>&1");
+}
+
+// Deno's WebGPU has an adapter (not on CI runners without a GPU)
+static bool deno_webgpu_works(void) {
+    static int state = -1;
+    return probe(&state, "deno run --unstable-webgpu --allow-read '" SKCC_TEST_DIR "/wgsl_check.js' > /dev/null 2>&1");
 }
 
 bool pipe_spirv_valid(const spv_module_t* m) {
@@ -244,7 +282,7 @@ static const char* oracle(slang_t sl, const char* st, const char* path, char* cm
             snprintf(cmd, size, "'" TOOLS "glslangValidator' -D -V -e main -S %s -o /dev/null '%s' > /dev/null", st, path);
             return cmd;
         case FAMILY_MSL:
-            if (!tool_exists("/usr/bin/xcrun")) {
+            if (!metal_works(sl == SLANG_METAL_MACOS)) {
                 return "";
             }
             // MSL 1.2 as SPIRV-Cross; iOS 2.0 for dual-source blending
@@ -258,7 +296,7 @@ static const char* oracle(slang_t sl, const char* st, const char* path, char* cm
             // naga, or naga inside Deno's WebGPU
             if (tool_exists(TOOLS "naga")) {
                 snprintf(cmd, size, "'" TOOLS "naga' '%s' > /dev/null", path);
-            } else if (system("command -v deno > /dev/null") == 0) {
+            } else if (deno_webgpu_works()) {
                 snprintf(cmd, size, "deno run --unstable-webgpu --allow-read '" SKCC_TEST_DIR "/wgsl_check.js' '%s'", path);
             } else {
                 return "";

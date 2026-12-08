@@ -139,3 +139,13 @@ runs skcc. `zig build examples` (Zig 0.18-dev) builds the 13 shader
 examples; an extra example references every declaration of every
 generated module, so the reflection functions are compiled too. The
 examples run without sokol_gfx validation errors on Metal.
+
+## CI
+
+`.github/workflows/build.yml` (GitHub Actions, on push and pull request):
+debug and release builds with `./fibs`, then `./fibs run skcc-test`, on
+`linux-ninja`, `macos-ninja` and `win-msvc`. The tests skip each external
+oracle when it is missing or does not work on the runner: `tests/pipe.c`
+probes the Metal compiler and Deno's WebGPU adapter once; on Windows all
+oracles are off (the oracle commands need a POSIX shell). The corpus and
+golden scripts need sokol-samples and sokol-tools and do not run on CI.

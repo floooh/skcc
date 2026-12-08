@@ -4,6 +4,8 @@
 
 # skcc
 
+[![build & test](https://github.com/floooh/skcc/actions/workflows/build.yml/badge.svg)](https://github.com/floooh/skcc/actions/workflows/build.yml)
+
 A shader compiler experiment for [sokol_gfx.h](https://github.com/floooh/sokol) in C99
 without dependencies. It is a minimal alternative to
 [sokol-shdc](https://github.com/floooh/sokol-tools), not a replacement, and

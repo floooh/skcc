@@ -24,17 +24,22 @@ export function build(b: Builder): void {
         t.addIncludeDirectories({ dirs: ['.'], scope: 'public' });
     });
 
+    // libm is a separate library on Linux
+    const libs = b.isLinux() ? ['skcc-lib', 'm'] : ['skcc-lib'];
+
     b.addTarget('skcc', 'plain-exe', (t) => {
         t.setDir('src/app');
         t.addSources(listSources(b, 'src/app'));
-        t.addLibraries(['skcc-lib']);
+        t.addLibraries(libs);
     });
 
     b.addTarget('skcc-test', 'plain-exe', (t) => {
         t.setDir('tests');
         t.addSources(listSources(b, 'tests'));
-        t.addLibraries(['skcc-lib']);
-        t.addCompileDefinitions({ SKCC_TEST_DIR: `\\"${b.projectDir()}/tests\\"` });
+        t.addLibraries(libs);
+        // forward slashes: Windows backslashes are escapes in a C string
+        const dir = b.projectDir().replaceAll('\\', '/');
+        t.addCompileDefinitions({ SKCC_TEST_DIR: `\\"${dir}/tests\\"` });
     });
 }
 
