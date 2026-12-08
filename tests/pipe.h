@@ -47,6 +47,9 @@ bool pipe_spirv_valid(const spv_module_t* m);
 // spirv-val --target-env vulkan1.0 (SPIR-V)
 bool pipe_src_valid(const pipe_t* p);
 
+// true when a warning contains text
+bool pipe_has_warning(const pipe_t* p, const char* text);
+
 // true when s contains text
 static inline bool pipe_has(str_t s, const char* text) {
     size_t n = strlen(text);

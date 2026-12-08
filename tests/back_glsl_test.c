@@ -147,9 +147,26 @@ TEST(glsl_version_errors) {
         "layout(binding=0) readonly buffer items { item data[]; };\n"
         "void main() { gl_Position = data[0].pos; }\n"
         "@end\n" TRIVIAL_FS PROG_TAIL;
-    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL410), "storage buffers is not supported by glsl410");
-    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL300ES), "storage buffers is not supported by glsl300es");
+    // runtime features (sokol_gfx feature flags) give a warning, the code is written (as sokol-shdc)
+    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL410), "");
+    T_ASSERT(pipe_has_warning(&p, "storage buffers is not supported by glsl410"));
+    T_SRC_HAS(SLANG_GLSL410, "vs", "#version 410\n");
+    T_SRC_HAS(SLANG_GLSL410, "vs", "readonly buffer items\n");
+    T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL300ES), "");
+    T_ASSERT(pipe_has_warning(&p, "storage buffers is not supported by glsl300es"));
     T_EQ_CSTR(gen(sbuf_src, SLANG_GLSL310ES), "");
+    T_ASSERT(!pipe_has_warning(&p, "not supported"));
+    // after a missing runtime feature, version checks only warn
+    T_EQ_CSTR(gen(
+        "@cs cs\n"
+        "layout(local_size_x=32) in;\n"
+        "struct item { uint n; };\n"
+        "layout(binding=0) buffer items { item data[]; };\n"
+        "void main() { atomicAdd(data[0].n, 1u); }\n"
+        "@end\n@program p cs\n", SLANG_GLSL410), "");
+    T_ASSERT(pipe_has_warning(&p, "compute shaders is not supported by glsl410"));
+    T_ASSERT(pipe_has_warning(&p, "atomic functions is not supported by glsl410"));
+    T_SRC_HAS(SLANG_GLSL410, "cs", "atomicAdd(");
     // each feature is reported once
     T_EQ_CSTR(gen(
         "@vs vs\n"
@@ -269,13 +286,14 @@ TEST(glsl_shared_operand) {
 }
 
 TEST(glsl_member_names) {
-    // members keep their names: sokol_gfx GL finds uniforms by name ("p.texture")
+    // members keep their names: sokol_gfx GL finds uniforms by name ("p._texture"),
+    // SPIRV-Cross reserved names get a '_' prefix like in sokol-shdc
     T_EQ_CSTR(gen(
         TRIVIAL_VS
         "@fs fs\nlayout(binding=0) uniform fs_params { int main; vec4 texture; } p;\nout vec4 c;\n"
         "void main() { c = p.texture * float(p.main); }\n@end\n" PROG_TAIL, SLANG_GLSL430), "");
-    T_SRC_HAS(SLANG_GLSL430, "fs", "    int main;\n    vec4 texture;\n");
-    T_SRC_HAS(SLANG_GLSL430, "fs", "p.texture * float(p.main)");
+    T_SRC_HAS(SLANG_GLSL430, "fs", "    int main;\n    vec4 _texture;\n");
+    T_SRC_HAS(SLANG_GLSL430, "fs", "p._texture * float(p.main)");
     T_ASSERT(pipe_src_valid(&p));
 }
 

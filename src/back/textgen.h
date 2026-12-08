@@ -121,6 +121,7 @@ struct tg_t {
     // features with an error already (tg_need)
     const char* reported[16];
     int num_reported;
+    bool lenient;               // a runtime feature is missing, version checks only warn
 };
 
 void tg_init(tg_t* g, arena_t* a, diag_t* d, src_loc_t loc, const spv_module_t* m, strbuf_t* out, const tg_hooks_t* hooks, void* user);
@@ -252,6 +253,10 @@ str_t tg_subst(tg_t* g, const char* fmt, str_t a, str_t t);
 tg_expr_t tg_ext_unsupported(tg_t* g, uint32_t op);
 // error "<feature> is not supported by <target>" once per feature when ok is false; returns ok
 bool tg_need(tg_t* g, const char* feature, bool ok);
+// like tg_need, but a warning for features that sokol_gfx checks at runtime
+// (compute, storage buffers and images, MSAA textures, dual-source blending):
+// the code is written anyway, as sokol-shdc does; sets g->lenient when not ok
+void tg_runtime_feature(tg_t* g, const char* feature, bool ok);
 // name of an atomic read-modify-write op, NULL for other ops; names in the order
 // exchange, compare-exchange, add, min, max, and, or, xor
 const char* tg_atomic_name(uint16_t op, const char* const names[8]);

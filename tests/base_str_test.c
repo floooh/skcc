@@ -9,6 +9,11 @@ TEST(str_compare) {
     T_ASSERT(str_starts_with(STR("@vs bla"), STR("@vs")));
     T_ASSERT(!str_starts_with(STR("@v"), STR("@vs")));
     T_ASSERT(str_ends_with(STR("file.glsl"), STR(".glsl")));
+    T_ASSERT(str_cmp(STR("abc"), STR("abd")) < 0);
+    T_ASSERT(str_cmp(STR("ab"), STR("abc")) < 0);
+    T_ASSERT(str_cmp(STR("b"), STR("abc")) > 0);
+    T_ASSERT(str_cmp(STR("abc"), STR("abc")) == 0);
+    T_ASSERT(str_cmp(STR(""), STR("")) == 0);
 }
 
 TEST(str_trim_sub_find) {

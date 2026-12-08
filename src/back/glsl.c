@@ -20,8 +20,22 @@ typedef struct {
 #define CTX(g) ((gl_t*)(g)->user)
 
 // error when a feature needs a newer GLSL version (es 0: not in GLSL ES)
+static bool has_version(const gl_t* c, int core, int es) {
+    return c->es ? ((es > 0) && (c->version >= es)) : (c->version >= core);
+}
+
+// a shader that already misses a runtime feature only gets warnings
 static bool need(gl_t* c, const char* feature, int core, int es) {
-    return tg_need(&c->g, feature, c->es ? ((es > 0) && (c->version >= es)) : (c->version >= core));
+    if (c->g.lenient) {
+        tg_runtime_feature(&c->g, feature, has_version(c, core, es));
+        return true;
+    }
+    return tg_need(&c->g, feature, has_version(c, core, es));
+}
+
+// a sokol_gfx runtime feature: warning, the code is written anyway
+static void need_rt(gl_t* c, const char* feature, int core, int es) {
+    tg_runtime_feature(&c->g, feature, has_version(c, core, es));
 }
 
 // --- types ---
@@ -68,7 +82,7 @@ static str_t opaque_name(gl_t* c, const spv_inst_t* img, bool sampler, bool shad
         need(c, "cube array textures", 400, 0);
     }
     if (ms) {
-        need(c, "multisampled textures", 150, 310);
+        need_rt(c, "multisampled textures", 150, 310);
     }
     return str_fmt(c->g.a, "%s%s%s%s%s%s", prefix, sampler ? "sampler" : "image", dim_name(dim), ms ? "MS" : "", arrayed ? "Array" : "",
         shadow ? "Shadow" : "");
@@ -1152,7 +1166,7 @@ static void global_decls(gl_t* c, const bool* used) {
     // storage buffers
     for (int k = 0; k < b->sbufs.len; k++) {
         const refl_sbuf_t* sb = &b->sbufs.items[k];
-        need(c, "storage buffers", 430, 310);
+        need_rt(c, "storage buffers", 430, 310);
         const spv_inst_t* st = tg_pointee(g, def(c, sb->var)->type);
         tg_line(g, "layout(binding = %d, std430) %sbuffer %.*s", sb->glsl_binding, sb->readonly ? "readonly " : "", STR_ARG(tg_name(g, st->id)));
         tg_line(g, "{");
@@ -1168,7 +1182,7 @@ static void global_decls(gl_t* c, const bool* used) {
     // storage images
     for (int k = 0; k < b->simgs.len; k++) {
         const refl_simg_t* si = &b->simgs.items[k];
-        need(c, "storage images", 430, 310);
+        need_rt(c, "storage images", 430, 310);
         const spv_inst_t* it = tg_pointee(g, def(c, si->var)->type);
         const char* fmt = spv_image_format_name(it->ops[6]);
         static const uint32_t es_formats[] = { 1, 2, 3, 4, 5, 21, 22, 23, 24, 30, 31, 32, 33 };
@@ -1235,7 +1249,7 @@ static void global_decls(gl_t* c, const bool* used) {
         sb_init(&sb, g->a);
         if (!varying || !c->es || (c->version >= 310)) {
             if (tg_deco(g, v->id, SPV_DECO_INDEX, &index)) {
-                need(c, "dual-source blending", 330, 0);
+                need_rt(c, "dual-source blending", 330, 0);
                 sb_printf(&sb, "layout(location = %u, index = %u) ", loc, index);
             } else {
                 sb_printf(&sb, "layout(location = %u) ", loc);
@@ -1297,7 +1311,7 @@ bool glsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
         return false;
     }
     if (c.stage == STAGE_CS) {
-        need(&c, "compute shaders", 430, 310);
+        need_rt(&c, "compute shaders", 430, 310);
     }
     const bool* used = g->used;
     // texel pointers are only used by image atomics (core in ES 3.2)

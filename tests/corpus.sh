@@ -6,7 +6,7 @@
 # for the targets of the language and check each output with the oracle
 # (glslangValidator, glslangValidator -D, xcrun metal, naga or Deno WebGPU,
 # spirv-val --target-env vulkan1.0); "not supported
-# by <slang>" errors count as unsupported, not as failures.
+# by <slang>" errors and warnings count as unsupported, not as failures.
 # Usage: tests/corpus.sh [phase] (default: parse)
 # Env: SKCC (binary), SOKOL_SAMPLES_DIR, SOKOL_TOOLS_DIR, SPIRV_VAL, GLSLANG, NAGA
 PHASE=${1:-parse}
@@ -59,6 +59,11 @@ if [ -n "$SLANGS" ]; then
         for sl in $SLANGS; do
             rm -f $OUT/x_*
             if "$SKCC" -i "$f" -o "$OUT/x" -f bare -l $sl > /dev/null 2> "$TMP"; then
+                if grep -q "is not supported by $sl" "$TMP"; then
+                    # runtime feature warning: code is written, the oracle would reject it
+                    unsup=$((unsup+1))
+                    continue
+                fi
                 pass=$((pass+1))
                 for s in $(ls $OUT/x_* 2> /dev/null); do
                     case $s in *_vertex*) st=vert ;; *_fragment*) st=frag ;; *) st=comp ;; esac

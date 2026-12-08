@@ -25,6 +25,11 @@ skcc does not include the Khronos headers (no external dependency).
   and `EarlyFragmentTests` from layout qualifiers; compute `LocalSize`.
 - Debug: `OpSource GLSL 450`, `OpName` for user variables, functions, struct
   types, and `OpMemberName` for struct members. Backends use these names.
+  Struct member names and `Input`/`Output` variable names that are in the
+  SPIRV-Cross GLSL reserved list (`CompilerGLSL::replace_illegal_names`,
+  for example `min`, `texture`, `filter`) get a `_` prefix, because
+  sokol-shdc reflects these renamed names into C structs, `ATTR_` defines
+  and GL uniform names.
 - Decorations: `Location`, `Component`, `Index`, `Binding`, `DescriptorSet`,
   `BuiltIn`, `Block`, `BufferBlock`, `Offset`, `ArrayStride`,
   `MatrixStride`, `ColMajor`, `RowMajor`, `Flat`, `NoPerspective`,

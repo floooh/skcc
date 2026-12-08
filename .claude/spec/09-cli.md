@@ -15,11 +15,11 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `-h`, `--help` | help text |
 | `-i`, `--input <path>` | input file |
 | `-o`, `--output <path>` | output file (or file prefix for `bare`) |
-| `-l`, `--slang <list>` | target languages, `:` separated |
+| `-l`, `--slang <list>` | target languages, `:` separated; at most one of `hlsl4`/`hlsl5` and one of `glsl410`/`glsl430` (as sokol-shdc) |
 | `-f`, `--format <fmt>` | output format, default `sokol` |
-| `-b`, `--bytecode` | accepted for compatibility; bytecode is not supported, gives a warning |
+| `-b`, `--bytecode` | accepted for compatibility; bytecode is not supported, gives a warning when an HLSL or Metal language is selected (sokol-shdc writes bytecode only for those) |
 | `-e`, `--errfmt <gcc|msvc>` | diagnostic format, default `gcc` |
-| `-g`, `--genver <n>` | version number in the output header comment |
+| `-g`, `--genver <n>` | version number in the output header comment, default 1 (as sokol-shdc) |
 | `-d`, `--dump` | debug dump of input, reflection and SPIR-V to stderr |
 | `--ifdef` | wrap each backend in `#if defined(SOKOL_<BACKEND>)` |
 | `--defines <a:b:c>` | extra preprocessor defines |

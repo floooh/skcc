@@ -234,6 +234,57 @@ TEST(reflect_errors) {
     }
 }
 
+// programs come in name order, like sokol-shdc
+TEST(reflect_program_order) {
+    REFLECT(
+        "@vs vs\n"
+        "in vec4 pos;\n"
+        "void main() { gl_Position = pos; }\n"
+        "@end\n"
+        "@fs fs\n"
+        "out vec4 frag_color;\n"
+        "void main() { frag_color = vec4(1.0); }\n"
+        "@end\n"
+        "@program zeta vs fs\n"
+        "@program alpha vs fs\n"
+        "@program mid vs fs\n");
+    T_EQ_INT(p.refl.programs.len, 3);
+    T_EQ_CSTR(p.refl.programs.items[0].name, "alpha");
+    T_EQ_CSTR(p.refl.programs.items[1].name, "mid");
+    T_EQ_CSTR(p.refl.programs.items[2].name, "zeta");
+    T_ASSERT(p.refl.programs.items[0].stages[STAGE_VS] != 0);
+}
+
+// SPIRV-Cross reserved names get a '_' prefix like in sokol-shdc
+TEST(reflect_reserved_names) {
+    REFLECT(
+        "@vs vs\n"
+        "layout(binding=0) uniform vs_params { vec4 min; vec4 filter_x; };\n"
+        "in vec4 position;\n"
+        "in vec4 normalize;\n"
+        "out vec4 mix;\n"
+        "void main() { gl_Position = position + min + normalize; mix = filter_x; }\n"
+        "@end\n"
+        "@fs fs\n"
+        "struct item_t { vec4 max; };\n"
+        "layout(binding=0) readonly buffer sb { item_t items[]; };\n"
+        "in vec4 mix;\n"
+        "out vec4 frag_color;\n"
+        "void main() { frag_color = mix + items[0].max; }\n"
+        "@end\n"
+        "@program kw vs fs\n");
+    const refl_program_t* prog = pipe_program(&p, "kw");
+    T_ASSERT(prog);
+    const refl_stage_t* vs = prog->stages[STAGE_VS];
+    T_EQ_CSTR(vs->inputs[0].name, "position");
+    T_EQ_CSTR(vs->inputs[1].name, "_normalize");
+    T_EQ_CSTR(vs->outputs[0].name, "_mix");
+    const refl_ub_t* ub = &prog->bindings.ubs.items[0];
+    T_EQ_CSTR(ub->layout.items[0].name, "_min");
+    T_EQ_CSTR(ub->layout.items[1].name, "filter_x");
+    T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].items[0].name, "_max");
+}
+
 void suite_spirv_reflect(void) {
     RUN(reflect_texcube);
     RUN(reflect_missing_binding);
@@ -243,4 +294,6 @@ void suite_spirv_reflect(void) {
     RUN(reflect_tags);
     RUN(reflect_storage_buffer);
     RUN(reflect_errors);
+    RUN(reflect_program_order);
+    RUN(reflect_reserved_names);
 }

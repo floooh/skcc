@@ -311,3 +311,13 @@ bool pipe_src_valid(const pipe_t* p) {
     }
     return true;
 }
+
+bool pipe_has_warning(const pipe_t* p, const char* text) {
+    for (int i = 0; i < p->diag.msgs.len; i++) {
+        const diag_msg_t* m = &p->diag.msgs.items[i];
+        if ((m->kind == DIAG_WARNING) && pipe_has(m->msg, text)) {
+            return true;
+        }
+    }
+    return false;
+}

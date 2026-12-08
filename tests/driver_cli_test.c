@@ -32,6 +32,7 @@ TEST(cli_shdc_short_options) {
     strbuf_t err;
     T_ASSERT(parse(SKCC_COUNTOF(argv), argv, &o, &err));
     T_EQ_CSTR(o.module, "mod");
+    T_EQ_INT(o.genver, 1);  // sokol-shdc default
     T_ASSERT(o.reflection);
     T_ASSERT(!o.ifdef);
 }
@@ -69,6 +70,8 @@ TEST(cli_errors) {
         { 3, { "skcc", "-f", "xml" }, "unknown output format 'xml'" },
         { 3, { "skcc", "-e", "clang" }, "unknown error format 'clang' (must be gcc or msvc)" },
         { 2, { "skcc", "file" }, "unexpected argument 'file'" },
+        { 3, { "skcc", "-l", "hlsl4:hlsl5" }, "only one of hlsl4 or hlsl5 output can be selected" },
+        { 3, { "skcc", "-l", "glsl430:glsl410" }, "only one of glsl410 or glsl430 output can be selected" },
     };
     for (int i = 0; i < SKCC_COUNTOF(cases); i++) {
         options_t o;

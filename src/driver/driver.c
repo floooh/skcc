@@ -199,7 +199,10 @@ int driver_run(const options_t* opts) {
         input_dump(&job.input, &job.dump);
         return finish(&job, SKCC_EXIT_OK);
     }
-    if (opts->bytecode) {
+    // sokol-shdc writes bytecode only for HLSL and Metal
+    const uint32_t bc_slangs = SLANG_BIT(SLANG_HLSL4) | SLANG_BIT(SLANG_HLSL5) | SLANG_BIT(SLANG_METAL_MACOS) |
+        SLANG_BIT(SLANG_METAL_IOS) | SLANG_BIT(SLANG_METAL_SIM);
+    if (opts->bytecode && (opts->slangs & bc_slangs)) {
         diag_warning(&job.diag, no_loc, "bytecode output (-b) is not supported, writing source code");
     }
     int n = job.num_snippets = job.input.snippets.len;

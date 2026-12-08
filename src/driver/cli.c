@@ -25,7 +25,7 @@ static const opt_desc_t opt_descs[] = {
     { OPT_FORMAT, "f", "format", true, "output format (default: sokol)" },
     { OPT_BYTECODE, "b", "bytecode", false, "accepted for compatibility, not supported" },
     { OPT_ERRFMT, "e", "errfmt", true, "error message format: gcc (default) or msvc" },
-    { OPT_GENVER, "g", "genver", true, "version number in the output header comment" },
+    { OPT_GENVER, "g", "genver", true, "version number in the output header comment (default: 1)" },
     { OPT_DUMP, "d", "dump", false, "debug dump to stderr" },
     { OPT_IFDEF, 0, "ifdef", false, "wrap backend code in #if defined(SOKOL_<BACKEND>)" },
     { OPT_DEFINES, 0, "defines", true, "extra preprocessor defines, ':' separated" },
@@ -159,6 +159,7 @@ bool cli_parse(arena_t* a, int argc, const char* const* argv, options_t* out, st
         sb_printf(&cmd, " %s", argv[i]);
     }
     out->cmdline = sb_str(&cmd);
+    out->genver = 1;
     for (int i = 1; i < argc; i++) {
         str_t arg = str_from_cstr(argv[i]);
         const opt_desc_t* od = 0;
@@ -218,6 +219,17 @@ bool cli_parse(arena_t* a, int argc, const char* const* argv, options_t* out, st
     }
     if (out->help || out->version) {
         return true;
+    }
+    // as sokol-shdc: one HLSL and one desktop GLSL version at most
+    const uint32_t hlsl = out->slangs & (SLANG_BIT(SLANG_HLSL4) | SLANG_BIT(SLANG_HLSL5));
+    const uint32_t glsl = out->slangs & (SLANG_BIT(SLANG_GLSL410) | SLANG_BIT(SLANG_GLSL430));
+    if (hlsl & (hlsl - 1)) {
+        sb_puts(err, "only one of hlsl4 or hlsl5 output can be selected");
+        return false;
+    }
+    if (glsl & (glsl - 1)) {
+        sb_puts(err, "only one of glsl410 or glsl430 output can be selected");
+        return false;
     }
     if (out->input.len == 0) {
         sb_puts(err, "no input file (-i)");

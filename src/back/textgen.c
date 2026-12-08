@@ -1342,21 +1342,36 @@ void tg_function_body(tg_t* g, const spv_func_t* f, bool entry) {
 
 // --- shared backend helpers ---
 
-bool tg_need(tg_t* g, const char* feature, bool ok) {
-    if (ok) {
-        return true;
-    }
+// true the first time a feature is reported
+static bool first_report(tg_t* g, const char* feature) {
     for (int i = 0; i < g->num_reported; i++) {
         if (strcmp(g->reported[i], feature) == 0) {
-            g->ok = false;
             return false;
         }
     }
     if (g->num_reported < SKCC_COUNTOF(g->reported)) {
         g->reported[g->num_reported++] = feature;
     }
-    tg_error(g, "%s is not supported by %s", feature, g->target);
+    return true;
+}
+
+bool tg_need(tg_t* g, const char* feature, bool ok) {
+    if (ok) {
+        return true;
+    }
+    if (first_report(g, feature)) {
+        tg_error(g, "%s is not supported by %s", feature, g->target);
+    }
+    g->ok = false;
     return false;
+}
+
+void tg_runtime_feature(tg_t* g, const char* feature, bool ok) {
+    g->lenient |= !ok;
+    if (!ok && first_report(g, feature)) {
+        diag_warning(g->d, g->loc, "%s is not supported by %s, writing the code anyway (sokol_gfx checks this feature at runtime)",
+            feature, g->target);
+    }
 }
 
 const char* tg_atomic_name(uint16_t op, const char* const names[8]) {

@@ -58,6 +58,11 @@ are checked here, on the reflection data, with the sokol-shdc error texts.
 
 ## Program merge
 
+- Programs are sorted by name (sokol-shdc keeps them in a `std::map`). The
+  output and the merge errors follow this order.
+- Resources stay in declaration order. sokol-shdc uses the SPIR-V id order
+  of glslang, which follows the first use; the order only changes the
+  order of `#define` lines and reflection-function branches, not slots.
 - Vertex outputs and fragment inputs match by location and name (as
   sokol-shdc, the type is not compared). A mismatch is an error.
 - Bind slots are per program, not per stage: two resources of one kind in

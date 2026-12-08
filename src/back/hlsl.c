@@ -25,6 +25,15 @@ static bool need(hl_t* c, const char* feature, bool ok) {
     return tg_need(&c->g, feature, ok);
 }
 
+// a Shader Model 5 feature; a shader that already misses a runtime feature only gets warnings
+static bool need_sm5(hl_t* c, const char* feature) {
+    if (c->g.lenient) {
+        tg_runtime_feature(&c->g, feature, c->sm5);
+        return true;
+    }
+    return tg_need(&c->g, feature, c->sm5);
+}
+
 static const spv_inst_t* def(hl_t* c, uint32_t id) {
     return tg_def(&c->g, id);
 }
@@ -398,7 +407,7 @@ static tg_expr_t image_op(hl_t* c, const spv_inst_t* i) {
         }
         case SPV_OP_IMAGE_GATHER:
         case SPV_OP_IMAGE_DREF_GATHER: {
-            need(c, "textureGather", c->sm5);
+            need_sm5(c, "textureGather");
             tg_img_ops_t io = tg_image_ops(g, i, 3);
             tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
             const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
@@ -434,7 +443,7 @@ static tg_expr_t image_op(hl_t* c, const spv_inst_t* i) {
             return tg_fmt(g, TG_PREC_POSTFIX, "%s4(%.*s, %s, %s, %s)", s, STR_ARG(v), zero, zero, one);
         }
         case SPV_OP_IMAGE_QUERY_LOD: {
-            need(c, "textureQueryLod", c->sm5);
+            need_sm5(c, "textureQueryLod");
             tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
             return tg_fmt(g, TG_PREC_POSTFIX, "%.*s.CalculateLevelOfDetail(%.*s, %.*s).xx", STR_ARG(tex), STR_ARG(smp), STR_ARG(arg(c, i->ops[1])));
         }
@@ -619,7 +628,7 @@ static tg_expr_t expr(tg_t* g, const spv_inst_t* i) {
         case SPV_OP_DPDX_COARSE:
         case SPV_OP_DPDY_FINE:
         case SPV_OP_DPDY_COARSE: {
-            need(c, "fine and coarse derivatives", c->sm5);
+            need_sm5(c, "fine and coarse derivatives");
             bool x = (i->op == SPV_OP_DPDX_FINE) || (i->op == SPV_OP_DPDX_COARSE);
             bool fine = (i->op == SPV_OP_DPDX_FINE) || (i->op == SPV_OP_DPDY_FINE);
             return tg_call1(g, x ? (fine ? "ddx_fine" : "ddx_coarse") : (fine ? "ddy_fine" : "ddy_coarse"), i->ops[0]);
@@ -924,7 +933,7 @@ static bool io_struct(hl_t* c, bool in) {
                 continue;
             }
             if (b == SPV_BUILTIN_SAMPLE_ID) {
-                need(c, "gl_SampleID", c->sm5);
+                need_sm5(c, "gl_SampleID");
             }
             str_t ref = str_fmt(g->a, "%s.%.*s", var, STR_ARG(io->member));
             tg_fix_name(g, id, sv->to_int ? str_fmt(g->a, "int(%.*s)", STR_ARG(ref)) : ref);
@@ -1013,7 +1022,7 @@ static void global_decls(hl_t* c) {
     any = false;
     for (int k = 0; k < b->sbufs.len; k++) {
         const refl_sbuf_t* sb = &b->sbufs.items[k];
-        need(c, "storage buffers", c->sm5);
+        tg_runtime_feature(&c->g, "storage buffers", c->sm5);
         if (sb->readonly) {
             tg_line(g, "ByteAddressBuffer %.*s : register(t%d);", STR_ARG(sb->inst_name), sb->hlsl_t);
         } else {
@@ -1023,7 +1032,7 @@ static void global_decls(hl_t* c) {
     }
     for (int k = 0; k < b->simgs.len; k++) {
         const refl_simg_t* si = &b->simgs.items[k];
-        need(c, "storage images", c->sm5);
+        tg_runtime_feature(&c->g, "storage images", c->sm5);
         const spv_inst_t* it = tg_pointee(g, def(c, si->var)->type);
         int n = format_comps(si->format);
         const char* s = scalar_name(c, it->ops[0]);
@@ -1104,7 +1113,7 @@ bool hlsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
         return false;
     }
     if (c.stage == STAGE_CS) {
-        need(&c, "compute shaders", c.sm5);
+        tg_runtime_feature(&c.g, "compute shaders", c.sm5);
     }
     fix_names(&c);
     // the IO structs go to a separate buffer: they name the interface variables

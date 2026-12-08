@@ -2,6 +2,8 @@
 #include "spirv/lower.h"
 #include "front/lex.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define MAX_CHAIN (16)
 #define MAX_ARGS (16)
@@ -160,6 +162,75 @@ static void branch_cond(lw_t* l, uint32_t cond, uint32_t t, uint32_t f) {
 
 // --- types ---
 
+// SPIRV-Cross GLSL reserved names (CompilerGLSL::replace_illegal_names), sorted,
+// sokol-shdc gives them a '_' prefix in members and vertex in/outs
+static const char* shdc_reserved[] = {
+    "EmitStreamVertex", "EmitVertex", "EndPrimitive", "EndStreamPrimitive", "abs", "acos", "acosh", "active", "all",
+    "any", "asin", "asinh", "asm", "atan", "atanh", "atomicAdd", "atomicCompSwap", "atomicCounter",
+    "atomicCounterDecrement", "atomicCounterIncrement", "atomicExchange", "atomicMax", "atomicMin", "atomicOr",
+    "atomicXor", "atomic_uint", "attribute", "bitCount", "bitfieldExtract", "bitfieldInsert", "bitfieldReverse", "bool",
+    "break", "buffer", "bvec2", "bvec3", "bvec4", "case", "cast", "ceil", "centroid", "class", "coherent", "common",
+    "const", "continue", "cos", "cosh", "cross", "dFdx", "dFdxCoarse", "dFdxFine", "dFdy", "dFdyCoarse", "dFdyFine",
+    "default", "degrees", "discard", "distance", "dmat2", "dmat2x2", "dmat2x3", "dmat2x4", "dmat3", "dmat3x2",
+    "dmat3x3", "dmat3x4", "dmat4", "dmat4x2", "dmat4x3", "dmat4x4", "do", "dot", "double", "dvec2", "dvec3", "dvec4",
+    "else", "enum", "equal", "exp", "exp2", "extern", "external", "faceforward", "false", "filter", "findLSB",
+    "findMSB", "fixed", "flat", "float", "float16BitsToInt16", "float16BitsToUint16", "floatBitsToInt",
+    "floatBitsToUint", "floor", "fma", "for", "fract", "frexp", "fvec2", "fvec3", "fvec4", "fwidth", "fwidthCoarse",
+    "fwidthFine", "goto", "greaterThan", "greaterThanEqual", "groupMemoryBarrier", "half", "highp", "hvec2", "hvec3",
+    "hvec4", "if", "iimage1D", "iimage1DArray", "iimage2D", "iimage2DArray", "iimage2DMS", "iimage2DMSArray",
+    "iimage2DRect", "iimage3D", "iimageBuffer", "iimageCube", "iimageCubeArray", "image1D", "image1DArray", "image2D",
+    "image2DArray", "image2DMS", "image2DMSArray", "image2DRect", "image3D", "imageAtomicAdd", "imageAtomicAnd",
+    "imageAtomicCompSwap", "imageAtomicExchange", "imageAtomicMax", "imageAtomicMin", "imageAtomicOr", "imageAtomicXor",
+    "imageBuffer", "imageCube", "imageCubeArray", "imageLoad", "imageSamples", "imageSize", "imageStore",
+    "imulExtended", "in", "inline", "inout", "input", "int", "int16BitsToFloat16", "intBitsToFloat", "interface",
+    "interpolateAtCentroid", "interpolateAtOffset", "interpolateAtSample", "invariant", "inverse", "inversesqrt",
+    "isampler1D", "isampler1DArray", "isampler2D", "isampler2DArray", "isampler2DMS", "isampler2DMSArray",
+    "isampler2DRect", "isampler3D", "isamplerBuffer", "isamplerCube", "isamplerCubeArray", "isinf", "isnan", "ivec2",
+    "ivec3", "ivec4", "layout", "ldexp", "length", "lessThan", "lessThanEqual", "log", "log2", "long", "lowp", "mat2",
+    "mat2x2", "mat2x3", "mat2x4", "mat3", "mat3x2", "mat3x3", "mat3x4", "mat4", "mat4x2", "mat4x3", "mat4x4",
+    "matrixCompMult", "max", "mediump", "memoryBarrier", "memoryBarrierAtomicCounter", "memoryBarrierBuffer",
+    "memoryBarrierImage", "memoryBarrierShared", "min", "mix", "mod", "modf", "namespace", "noinline", "noise",
+    "noise1", "noise2", "noise3", "noise4", "noperspective", "normalize", "not", "notEqual", "out", "outerProduct",
+    "output", "packDouble2x32", "packHalf2x16", "packInt2x16", "packInt4x16", "packSnorm2x16", "packSnorm4x8",
+    "packUint2x16", "packUint4x16", "packUnorm2x16", "packUnorm4x8", "packed", "partition", "patch", "pow", "precise",
+    "precision", "public", "radians", "readonly", "reflect", "refract", "resource", "restrict", "return", "round",
+    "roundEven", "sample", "sampler1D", "sampler1DArray", "sampler1DArrayShadow", "sampler1DShadow", "sampler2D",
+    "sampler2DArray", "sampler2DArrayShadow", "sampler2DMS", "sampler2DMSArray", "sampler2DRect", "sampler2DRectShadow",
+    "sampler2DShadow", "sampler3D", "sampler3DRect", "samplerBuffer", "samplerCube", "samplerCubeArray",
+    "samplerCubeArrayShadow", "samplerCubeShadow", "shared", "short", "sign", "sin", "sinh", "sizeof", "smooth",
+    "smoothstep", "sqrt", "static", "step", "struct", "subroutine", "superp", "switch", "tan", "tanh", "template",
+    "texelFetch", "texelFetchOffset", "texture", "textureGather", "textureGatherOffset", "textureGatherOffsets",
+    "textureGrad", "textureGradOffset", "textureLod", "textureLodOffset", "textureOffset", "textureProj",
+    "textureProjGrad", "textureProjGradOffset", "textureProjLod", "textureProjLodOffset", "textureProjOffset",
+    "textureQueryLevels", "textureQueryLod", "textureSamples", "textureSize", "this", "transpose", "true", "trunc",
+    "typedef", "uaddCarry", "uimage1D", "uimage1DArray", "uimage2D", "uimage2DArray", "uimage2DMS", "uimage2DMSArray",
+    "uimage2DRect", "uimage3D", "uimageBuffer", "uimageCube", "uimageCubeArray", "uint", "uint16BitsToFloat16",
+    "uintBitsToFloat", "umulExtended", "uniform", "union", "unpackDouble2x32", "unpackHalf2x16", "unpackInt2x16",
+    "unpackInt4x16", "unpackSnorm2x16", "unpackSnorm4x8", "unpackUint2x16", "unpackUint4x16", "unpackUnorm2x16",
+    "unpackUnorm4x8", "unsigned", "usampler1D", "usampler1DArray", "usampler2D", "usampler2DArray", "usampler2DMS",
+    "usampler2DMSArray", "usampler2DRect", "usampler3D", "usamplerBuffer", "usamplerCube", "usamplerCubeArray", "using",
+    "usubBorrow", "uvec2", "uvec3", "uvec4", "varying", "vec2", "vec3", "vec4", "void", "volatile", "while",
+    "writeonly",
+};
+
+static int cmp_reserved(const void* key, const void* item) {
+    return strcmp((const char*)key, *(const char* const*)item);
+}
+
+// name with the sokol-shdc '_' prefix when it is reserved
+static str_t shdc_name(lw_t* l, str_t name) {
+    char buf[32];
+    if ((name.len == 0) || (name.len >= (int)sizeof(buf))) {
+        return name;
+    }
+    memcpy(buf, name.ptr, (size_t)name.len);
+    buf[name.len] = 0;
+    if (!bsearch(buf, shdc_reserved, SKCC_COUNTOF(shdc_reserved), sizeof(shdc_reserved[0]), cmp_reserved)) {
+        return name;
+    }
+    return str_fmt(l->a, "_%.*s", STR_ARG(name));
+}
+
 static uint32_t ty_full(lw_t* l, const type_t* t, uint8_t rule, bool rm, uint32_t format);
 
 static uint32_t ty(lw_t* l, const type_t* t) {
@@ -248,7 +319,7 @@ static uint32_t struct_type(lw_t* l, const type_t* t, uint8_t rule, bool rm) {
     }
     int offset = 0;
     for (int i = 0; i < t->num_members; i++) {
-        spv_member_name(l->m, id, i, t->members[i].name);
+        spv_member_name(l->m, id, i, shdc_name(l, t->members[i].name));
         if (rule != RULE_NONE) {
             bool mrm = t->is_block ? t->members[i].row_major : rm;
             int moff = 0;
@@ -2231,7 +2302,7 @@ static void io_var(lw_t* l, sym_t* s) {
     uint32_t t = ty(l, s->type);
     v->sc = sc;
     v->ptr = spv_global_var(l->m, ptr_type(l, sc, t), sc, 0);
-    spv_name(l->m, v->ptr, s->name);
+    spv_name(l->m, v->ptr, shdc_name(l, s->name));
     const type_t* bt = array_base(s->type);
     if (!member_locations(bt)) {
         int loc = s->location;

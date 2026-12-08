@@ -82,9 +82,10 @@ TEST(hlsl_storage_buffers) {
     T_SRC_HAS(H5, "cs", ".Store2(");
     T_SRC_HAS(H5, "cs", ".GetDimensions(");
     T_ASSERT(pipe_src_valid(&p));
-    // hlsl4 has no compute shaders
-    T_ASSERT(pipe_has(gen(
-        "@cs cs\nlayout(local_size_x=64) in;\nvoid main() {}\n@end\n@program p cs\n", SLANG_BIT(SLANG_HLSL4)), "compute shaders is not supported by hlsl4"));
+    // hlsl4 has no compute shaders: a warning, the code is written (as sokol-shdc)
+    T_EQ_CSTR(gen("@cs cs\nlayout(local_size_x=64) in;\nvoid main() {}\n@end\n@program p cs\n", SLANG_BIT(SLANG_HLSL4)), "");
+    T_ASSERT(pipe_has_warning(&p, "compute shaders is not supported by hlsl4"));
+    T_SRC_HAS(SLANG_HLSL4, "cs", "[numthreads(64, 1, 1)]");
 }
 
 TEST(hlsl_vertex_pull) {
@@ -160,7 +161,7 @@ TEST(hlsl_names_and_math) {
         "    c = vec4(m * v.xyz, point + s.texture + s.line.y) + sign(v) + unpackUnorm4x8(uint(packed));\n"
         "}\n"
         "@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
-    T_SRC_HAS(H5, "fs", "    float texture_;\n    float2 line_;\n");
+    T_SRC_HAS(H5, "fs", "    float _texture;\n    float2 line_;\n");
     T_SRC_HAS(H5, "fs", "floor(");
     T_SRC_HAS(H5, "fs", "float4(sign(");
     T_SRC_HAS(H5, "fs", "mul(");

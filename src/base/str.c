@@ -15,6 +15,12 @@ bool str_eq_cstr(str_t a, const char* b) {
     return str_eq(a, str_from_cstr(b));
 }
 
+int str_cmp(str_t a, str_t b) {
+    int n = (a.len < b.len) ? a.len : b.len;
+    int r = (n > 0) ? memcmp(a.ptr, b.ptr, (size_t)n) : 0;
+    return (r != 0) ? r : (a.len - b.len);
+}
+
 bool str_starts_with(str_t s, str_t prefix) {
     return (s.len >= prefix.len) && ((prefix.len == 0) || (0 == memcmp(s.ptr, prefix.ptr, (size_t)prefix.len)));
 }

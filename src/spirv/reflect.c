@@ -882,7 +882,17 @@ static bool attr_equal(const refl_attr_t* a, const refl_attr_t* b) {
 bool refl_programs(refl_t* out, arena_t* a, diag_t* d, const input_t* inp, const refl_stage_t* (*stages)[STAGE_NUM]) {
     memset(out, 0, sizeof(*out));
     rc_t c = { a, d, 0, 0, inp, { DIAG_FILE_SKCC, 0, 0 }, true };
-    for (int pi = 0; pi < inp->programs.len; pi++) {
+    // sorted by name like sokol-shdc
+    int* order = ARENA_NEW_N(a, int, SKCC_MAX(inp->programs.len, 1));
+    for (int i = 0; i < inp->programs.len; i++) {
+        int k = i;
+        for (; (k > 0) && (str_cmp(inp->programs.items[order[k - 1]].name, inp->programs.items[i].name) > 0); k--) {
+            order[k] = order[k - 1];
+        }
+        order[k] = i;
+    }
+    for (int oi = 0; oi < inp->programs.len; oi++) {
+        const int pi = order[oi];
         const input_program_t* ip = &inp->programs.items[pi];
         refl_program_t p;
         memset(&p, 0, sizeof(p));
@@ -922,7 +932,7 @@ bool refl_programs(refl_t* out, arena_t* a, diag_t* d, const input_t* inp, const
     }
     c.loc = (src_loc_t){ DIAG_FILE_SKCC, 0, 0 };
     if (inp->programs.len > 0) {
-        c.loc = inp->programs.items[0].loc;
+        c.loc = inp->programs.items[order[0]].loc;
     }
     for (int i = 0; i < out->programs.len; i++) {
         if (!merge(&c, &out->bindings, &out->programs.items[i].bindings, false)) {

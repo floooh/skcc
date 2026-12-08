@@ -17,6 +17,8 @@ typedef struct {
 str_t str_from_cstr(const char* s);
 bool str_eq(str_t a, str_t b);
 bool str_eq_cstr(str_t a, const char* b);
+// byte order like strcmp: <0, 0 or >0
+int str_cmp(str_t a, str_t b);
 bool str_starts_with(str_t s, str_t prefix);
 bool str_ends_with(str_t s, str_t suffix);
 str_t str_sub(str_t s, int start, int len);
