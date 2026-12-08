@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 // per-id flags
 enum {
@@ -297,6 +298,11 @@ str_t tg_float_literal(tg_t* g, float f) {
         return (f > 0) ? STR("(1.0 / 0.0)") : STR("(-1.0 / 0.0)");
     }
     char buf[64];
+    if ((f == truncf(f)) && (fabsf(f) < 1e9f)) {
+        // integral: "10.0", not "1e+01"
+        snprintf(buf, sizeof(buf), "%.1f", (double)f);
+        return str_dup(g->a, str_from_cstr(buf));
+    }
     for (int p = 1; p <= 9; p++) {
         snprintf(buf, sizeof(buf), "%.*g", p, (double)f);
         if (strtof(buf, 0) == f) {

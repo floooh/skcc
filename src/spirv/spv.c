@@ -380,6 +380,14 @@ int spv_id_operands(const spv_inst_t* inst, int* idx) {
                 }
                 break;
             case 's':
+                // string: the last word has a zero byte
+                while (k < inst->num_ops) {
+                    uint32_t w = inst->ops[k++];
+                    if (!(w & 0xFFu) || !(w & 0xFF00u) || !(w & 0xFF0000u) || !(w & 0xFF000000u)) {
+                        break;
+                    }
+                }
+                break;
             case 'N':
             case 'e':
             case 'd':

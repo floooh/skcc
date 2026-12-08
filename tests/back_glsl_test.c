@@ -12,7 +12,16 @@ static pipe_t p;
 
 // runs the pipeline for one slang, returns the first error
 static str_t gen(const char* src, slang_t slang) {
+    p.no_opt = false;
     return pipe_run(&p, src, SLANG_BIT(slang), PIPE_BACKEND);
+}
+
+// without the optimizer: functions stay functions
+static str_t gen_no_opt(const char* src, slang_t slang) {
+    p.no_opt = true;
+    str_t err = pipe_run(&p, src, SLANG_BIT(slang), PIPE_BACKEND);
+    p.no_opt = false;
+    return err;
 }
 
 static bool has(str_t s, const char* text) {
@@ -101,7 +110,7 @@ TEST(glsl_texcube_300es) {
 }
 
 TEST(glsl_es_function_precision) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(gen_no_opt(
         TRIVIAL_VS
         "@fs fs\n"
         "out vec4 c;\n"
@@ -189,7 +198,7 @@ TEST(glsl_es_image_atomics) {
 }
 
 TEST(glsl_texture_param_error) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(gen_no_opt(
         TRIVIAL_VS
         "@fs fs\n"
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
@@ -197,6 +206,17 @@ TEST(glsl_texture_param_error) {
         "vec4 get(texture2D t, sampler s) { return texture(sampler2D(t, s), vec2(0.0)); }\n"
         "void main() { c = get(tex, smp); }\n"
         "@end\n" PROG_TAIL, SLANG_GLSL410), "functions with texture or sampler parameters are not supported yet");
+    // the inliner removes the function
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\n"
+        "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
+        "out vec4 c;\n"
+        "vec4 get(texture2D t, sampler s) { return texture(sampler2D(t, s), vec2(0.0)); }\n"
+        "void main() { c = get(tex, smp); }\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "fs", "c = texture(tex_smp, vec2(0.0, 0.0));");
+    T_HAS_NOT(SLANG_GLSL410, "fs", "get(");
 }
 
 TEST(glsl_shadow) {
@@ -240,7 +260,7 @@ TEST(glsl_control_flow) {
 
 TEST(glsl_names) {
     // a name used twice gets a '_<id>' suffix, '__' runs are collapsed
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(gen_no_opt(
         TRIVIAL_VS
         "@fs fs\n"
         "out vec4 c;\n"

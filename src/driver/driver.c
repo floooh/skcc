@@ -7,6 +7,7 @@
 #include "front/sema.h"
 #include "spirv/lower.h"
 #include "spirv/reflect.h"
+#include "opt/opt.h"
 #include "back/glsl.h"
 #include "out/out.h"
 #include "base/fs.h"
@@ -102,6 +103,9 @@ static bool run_front(job_t* job, int snippet, family_t family) {
     if (!lower_run(&so->sema, &job->arena, &job->diag, &so->mod)) {
         return false;
     }
+    if ((o->stop_after != STOP_LOWER) && !o->no_opt) {
+        opt_run(&so->mod);
+    }
     if (o->save_spirv && (o->output.len > 0)) {
         spv_words_t words = { 0 };
         spv_write(&so->mod, &job->arena, &words);
@@ -115,7 +119,7 @@ static bool run_front(job_t* job, int snippet, family_t family) {
             }
         }
     }
-    if (dump_phase(job, STOP_LOWER, snippet, family)) {
+    if (dump_phase(job, STOP_LOWER, snippet, family) || dump_phase(job, STOP_OPT, snippet, family)) {
         spv_dump(&so->mod, &job->dump);
     }
     so->ok = true;
@@ -229,12 +233,8 @@ int driver_run(const options_t* opts) {
     if (!ok) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
-    if ((opts->stop_after >= STOP_LEX) && (opts->stop_after <= STOP_LOWER)) {
+    if ((opts->stop_after >= STOP_LEX) && (opts->stop_after <= STOP_OPT)) {
         return finish(&job, SKCC_EXIT_OK);
-    }
-    if (opts->stop_after == STOP_OPT) {
-        diag_error(&job.diag, no_loc, "the optimizer is not implemented yet (milestone 5)");
-        return finish(&job, SKCC_EXIT_USER_ERROR);
     }
 
     // stage reflection; the other families add only new messages

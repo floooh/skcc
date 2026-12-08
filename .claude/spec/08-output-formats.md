@@ -15,7 +15,8 @@ Golden reference: sokol-shdc output for the same input (see `10-testing.md`).
 | `sokol_impl`, `sokol_decl` | `out/sokol.c` | done; `sokol_decl` is an alias of `sokol`, as in sokol-shdc |
 | `bare` | `out/bare.c` (`out_bare()`) | done for GLSL |
 | `bare_yaml` | `out/yaml.c` | later |
-| `sokol_zig`, `sokol_odin`, `sokol_nim`, `sokol_rust`, `sokol_d`, `sokol_c3`, `sokol_c2`, `sokol_jai` | `out/bind_<lang>.c` | later, one file per language |
+| `sokol_zig` | `out/zig.c` | later (milestone 8) |
+| `sokol_odin`, `sokol_nim`, `sokol_rust`, `sokol_d`, `sokol_c3`, `sokol_c2`, `sokol_jai` | - | out of scope for now (user decision 2026-12-08); the CLI accepts the names and reports "not implemented" |
 
 ## sokol C header (`-f sokol`)
 

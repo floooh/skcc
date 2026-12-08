@@ -50,7 +50,9 @@ TEST(textgen_float_literal) {
     T_EQ_CSTR(tg_float_literal(&g, 0.5f), "0.5");
     T_EQ_CSTR(tg_float_literal(&g, 0.1f), "0.1");
     T_EQ_CSTR(tg_float_literal(&g, 0.47942555f), "0.47942555");
+    T_EQ_CSTR(tg_float_literal(&g, 10.0f), "10.0");
     T_EQ_CSTR(tg_float_literal(&g, 1e10f), "1e+10");
+    T_EQ_CSTR(tg_float_literal(&g, 0.00001f), "1e-05");
     T_EQ_CSTR(tg_float_literal(&g, 1.0f / 0.0f), "(1.0 / 0.0)");
 }
 
@@ -61,6 +63,8 @@ static str_t gen_fs(const char* fs_body) {
         "@fs fs\nflat in int mode;\nout vec4 c;\nvoid main() {\n%s}\n@end\n@program p vs fs\n", fs_body);
     char* s = (char*)arena_alloc(t_arena(), strlen(src) + 1);
     memcpy(s, src, strlen(src) + 1);
+    // the walker and forwarding of textgen, without optimizer changes
+    p.no_opt = true;
     return pipe_run(&p, s, SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND);
 }
 

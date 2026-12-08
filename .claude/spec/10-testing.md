@@ -40,8 +40,10 @@ LLM maintained.
   <slang>" count as `unsupported`, not as failures. The script must report
   `fail=0` and `invalid-glsl=0`. Files that need the inliner (milestone 5)
   or test an error on purpose are listed in the script.
-- `tests/pipe.c`: in-memory pipeline (input to GLSL backend) for the
-  reflect, back and out unit tests.
+- `tests/pipe.c`: in-memory pipeline (input, front end, optimizer,
+  reflection, GLSL backend) for the opt, reflect, back and out unit
+  tests. `pipe_spirv_valid()` and `pipe_glsl_valid()` run spirv-val and
+  glslangValidator when they are built. `p.no_opt` skips the optimizer.
 - `tests/glsl/*.glsl`: skcc coverage shaders (control flow, types, blocks,
   textures, images, built-ins, stage interfaces). `tests/corpus.sh` runs
   them first.
@@ -74,6 +76,15 @@ LLM maintained.
 | reflection | `sokol-shdc` (from `sokol-tools-bin`) |
 
 The script `tests/oracle.sh` runs the oracles over the corpus output.
+
+## Runtime comparison (manual, from milestone 5)
+
+Build sokol-samples programs (GL, glsl410) in a scratch directory twice,
+with the skcc header and with the sokol-shdc header. A forced include
+replaces `sg_commit` and `sapp_frame_duration` (fixed 1/60 s), dumps the
+framebuffer at frame 20, and a small tool compares the dumps. The sample
+sources are not changed. Milestone 5 result: 22 samples equal (max delta 1),
+sdf-sapp differs in 3 edge pixels (float order in a raymarcher).
 
 ## Runtime test
 

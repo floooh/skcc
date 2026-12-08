@@ -28,8 +28,6 @@ case $PHASE in reflect|glsl)
 esac
 if [ "$PHASE" = "glsl" ]; then
     GLSLANG=${GLSLANG:-$(dirname $0)/../.tools/bin/glslangValidator}
-    # texture and sampler function parameters need the inliner (milestone 5)
-    EXPECTED="$EXPECTED box3d-simple-sapp.glsl shadows-sapp.glsl"
     pass=0; fail=0; unsup=0; bad=0
     for f in $(dirname $0)/glsl/*.glsl $SAMPLES/sapp/*.glsl $TOOLS/test/*.glsl $TOOLS/test/sapp/*.glsl; do
         [ -f "$f" ] || continue

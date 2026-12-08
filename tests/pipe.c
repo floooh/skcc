@@ -4,8 +4,15 @@
 #include "front/parse.h"
 #include "front/pp.h"
 #include "spirv/lower.h"
+#include "opt/opt.h"
 #include "back/glsl.h"
+#include "base/fs.h"
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define TOOLS SKCC_TEST_DIR "/../.tools/bin/"
+#define TMP_SPV SKCC_TEST_DIR "/../.fibs/skcc-pipe-test.spv"
 
 static bool read_mem(void* user, arena_t* a, str_t path, str_t* out_text) {
     (void)a;
@@ -50,12 +57,20 @@ static bool front(pipe_t* p, int i) {
     if (!sema_run(&p->sema[i], a, &p->diag, root, stage)) {
         return false;
     }
-    return lower_run(&p->sema[i], a, &p->diag, &p->mods[i]);
+    if (!lower_run(&p->sema[i], a, &p->diag, &p->mods[i])) {
+        return false;
+    }
+    if (!p->no_opt) {
+        opt_run(&p->mods[i]);
+    }
+    return true;
 }
 
 str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t stop) {
     arena_t* a = t_arena();
+    bool no_opt = p->no_opt;
     memset(p, 0, sizeof(*p));
+    p->no_opt = no_opt;
     diag_init(&p->diag, a);
     if (!input_parse(&p->input, a, &p->diag, STR("test.glsl"), read_mem, (void*)src)) {
         return first_error(p);
@@ -154,4 +169,89 @@ out_desc_t pipe_out_desc(const pipe_t* p, uint32_t slangs, const char* output) {
     d.cmdline = STR("skcc -i test.glsl");
     d.genver = 1;
     return d;
+}
+
+int pipe_count_op(const spv_module_t* m, uint16_t op) {
+    int n = 0;
+    for (int s = 0; s < SPV_SEC_NUM; s++) {
+        for (const spv_inst_t* i = m->sections[s].first; i; i = i->next) {
+            n += (i->op == op) ? 1 : 0;
+        }
+    }
+    for (const spv_func_t* f = m->first_func; f; f = f->next) {
+        for (const spv_block_t* b = f->first; b; b = b->next) {
+            for (const spv_inst_t* i = b->insts.first; i; i = i->next) {
+                n += (i->op == op) ? 1 : 0;
+            }
+        }
+    }
+    return n;
+}
+
+int pipe_count_funcs(const spv_module_t* m) {
+    int n = 0;
+    for (const spv_func_t* f = m->first_func; f; f = f->next) {
+        n++;
+    }
+    return n;
+}
+
+spv_module_t* pipe_module(pipe_t* p, const char* snippet) {
+    int i = input_find_snippet(&p->input, str_from_cstr(snippet));
+    return (i >= 0) ? &p->mods[i] : 0;
+}
+
+static bool tool_exists(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (f) {
+        fclose(f);
+    }
+    return f != 0;
+}
+
+bool pipe_spirv_valid(const spv_module_t* m) {
+    if (!tool_exists(TOOLS "spirv-val")) {
+        return true;
+    }
+    spv_words_t w = { 0 };
+    spv_write(m, t_arena(), &w);
+    if (!fs_write_file(STR(TMP_SPV), w.items, sizeof(uint32_t) * (size_t)w.len)) {
+        return false;
+    }
+    if (system("'" TOOLS "spirv-val' --target-env vulkan1.0 '" TMP_SPV "'") != 0) {
+        strbuf_t sb;
+        sb_init(&sb, t_arena());
+        spv_dump(m, &sb);
+        fprintf(stderr, "%.*s", STR_ARG(sb_str(&sb)));
+        return false;
+    }
+    return true;
+}
+
+bool pipe_glsl_valid(const pipe_t* p) {
+    if (!tool_exists(TOOLS "glslangValidator") || !p->sources) {
+        return true;
+    }
+    for (int sl = 0; sl < SLANG_NUM; sl++) {
+        for (int i = 0; i < p->num_snippets; i++) {
+            str_t src = p->sources[sl * p->num_snippets + i];
+            if (src.len == 0) {
+                continue;
+            }
+            const input_snippet_t* s = &p->input.snippets.items[i];
+            const char* st = (s->kind == SNIPPET_VS) ? "vert" : (s->kind == SNIPPET_FS) ? "frag" : "comp";
+            char path[512];
+            snprintf(path, sizeof(path), SKCC_TEST_DIR "/../.fibs/skcc-pipe-test.%s", st);
+            if (!fs_write_file(str_from_cstr(path), src.ptr, (size_t)src.len)) {
+                return false;
+            }
+            char cmd[1024];
+            snprintf(cmd, sizeof(cmd), "'" TOOLS "glslangValidator' '%s' > /dev/null", path);
+            if (system(cmd) != 0) {
+                fprintf(stderr, "invalid GLSL (%s):\n%.*s", slang_name((slang_t)sl), STR_ARG(src));
+                return false;
+            }
+        }
+    }
+    return true;
 }

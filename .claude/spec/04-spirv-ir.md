@@ -58,7 +58,7 @@ The front end and optimizer keep these rules. Backends assert them.
    only constant indices, they are evaluated in the same block
    (`OpLogicalAnd`, `OpLogicalOr`, `OpSelect`).
 3. All `OpVariable` with `Function` storage are in the first block.
-4. No pointers as function parameters after inlining. Before inlining,
+4. After inlining there is one function and no `OpFunctionCall`. Before inlining,
    all non-opaque parameters are `Function` pointers (the caller copies
    the arguments in and `out`/`inout` values back), and opaque parameters
    are `UniformConstant` pointers.
@@ -66,7 +66,8 @@ The front end and optimizer keep these rules. Backends assert them.
    `Uniform`, `PushConstant`, `UniformConstant`, `Workgroup` base storage.
 6. Images and samplers are loaded with `OpLoad` right before use and
    combined with `OpSampledImage` in the same block.
-7. Ids are dense. The id bound is the highest id + 1.
+7. The id bound is larger than every id. Lowering makes dense ids; the
+   optimizer leaves gaps (removed ids are not reused).
 8. Every block ends with one terminator. Code after `return`, `break`,
    `continue` or `discard` is not emitted. A merge block that no path
    reaches has only `OpUnreachable`; a continue target that no path reaches

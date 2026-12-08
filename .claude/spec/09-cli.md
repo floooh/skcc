@@ -36,6 +36,6 @@ skcc-only options (prefix `--x-`, never used by build tools):
 | Option | Meaning |
 |--------|---------|
 | `--x-stop-after <phase>` | stop after `input`, `lex`, `pp`, `parse`, `sema`, `lower`, `opt`, `reflect`; dump the result to stdout. Without `-l` the target is glsl410 |
-| `--x-no-opt` | skip the optimizer |
+| `--x-no-opt` | skip the optimizer (functions stay; GLSL output rejects texture and sampler parameters) |
 
 Exit codes: 0 success, 10 user error (diagnostics printed), 20 internal error.
