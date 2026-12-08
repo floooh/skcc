@@ -1,0 +1,68 @@
+// LLM maintained
+// skcc-test: runs all test suites. Usage: skcc-test [name-filter]
+#include "test.h"
+#include <stdarg.h>
+
+test_state_t test_state;
+
+void suite_base_arena(void);
+void suite_base_arr(void);
+void suite_base_str(void);
+void suite_base_diag(void);
+void suite_base_fs(void);
+void suite_base_target(void);
+void suite_front_input(void);
+void suite_front_lex(void);
+void suite_front_pp(void);
+void suite_front_ast(void);
+void suite_front_types(void);
+void suite_front_parse(void);
+void suite_driver_cli(void);
+
+arena_t* t_arena(void) {
+    return &test_state.arena;
+}
+
+void test_failf(const char* file, int line, const char* fmt, ...) {
+    test_state.cur_failed = true;
+    fprintf(stderr, "  FAILED %s:%d: ", file, line);
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(stderr, fmt, args);
+    va_end(args);
+    fprintf(stderr, "\n");
+}
+
+void test_run(const char* name, void (*fn)(void)) {
+    if (test_state.filter && !strstr(name, test_state.filter)) {
+        return;
+    }
+    test_state.num_run++;
+    test_state.cur_failed = false;
+    arena_init(&test_state.arena, 0);
+    fn();
+    arena_free(&test_state.arena);
+    if (test_state.cur_failed) {
+        test_state.num_failed++;
+        fprintf(stderr, "FAIL %s\n", name);
+    }
+}
+
+int main(int argc, char** argv) {
+    test_state.filter = (argc > 1) ? argv[1] : 0;
+    suite_base_arena();
+    suite_base_arr();
+    suite_base_str();
+    suite_base_diag();
+    suite_base_fs();
+    suite_base_target();
+    suite_front_input();
+    suite_front_lex();
+    suite_front_pp();
+    suite_front_ast();
+    suite_front_types();
+    suite_front_parse();
+    suite_driver_cli();
+    printf("%d tests, %d checks, %d failed\n", test_state.num_run, test_state.num_checks, test_state.num_failed);
+    return (test_state.num_failed == 0) ? 0 : 1;
+}

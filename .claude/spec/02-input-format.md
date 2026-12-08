@@ -1,0 +1,95 @@
+# Input format
+
+LLM maintained.
+
+Same as sokol-shdc: GLSL 450 with `@tag` lines. Reference:
+`sokol-tools/docs/sokol-shdc.md` and `sokol-tools/src/shdc/input.cc`.
+The module is `front/input`.
+
+## Reading lines
+
+1. Read the root file. Lines end at `\n`. Remove a `\r` before `\n`.
+2. Remove comments (`//...` and `/*...*/`) before tag detection. Block
+   comments that span lines leave empty lines, so line numbers stay valid.
+   A comment inside a string is not possible in GLSL, so no string handling.
+3. `@include path` (inside or outside a code block): insert the lines of the
+   file in place of the tag line. The path is relative to the directory of
+   the root file. No whitespace or quotes in the path. Includes can nest.
+   An include cycle is an error.
+4. Every line keeps its origin: file index and 1-based line number.
+   Diagnostics always use the origin.
+
+## Tag detection
+
+- A line is a tag line when its first whitespace-separated token starts
+  with `@`.
+- `#pragma sokol @tag args` is the same as `@tag args`. Whitespace between
+  `#` and `pragma` is allowed. `#pragma sokol` without `@tag` is an error.
+  Other `#pragma` lines are normal GLSL lines.
+- An unknown tag is an error: `unknown meta tag: @xyz`.
+
+## Tags
+
+| Tag | Args | Where | Effect |
+|-----|------|-------|--------|
+| `@module` | name | outside blocks, once | prefix for generated names |
+| `@ctype` | glsl_type c_type | outside blocks | C type for uniform members; glsl_type as accepted by sokol-shdc (float, vecN, bool, bvecN, int, ivecN, uint, uvecN, matN, matNxM, int64_t, uint64_t); no duplicates |
+| `@header` | text... | outside blocks | text line copied to the output header, in order |
+| `@block` | name | outside blocks | start a code block |
+| `@vs` | name | outside blocks | start a vertex shader |
+| `@fs` | name | outside blocks | start a fragment shader |
+| `@cs` | name | outside blocks | start a compute shader |
+| `@end` | - | inside a block | end the current block |
+| `@include_block` | name | inside a block | insert the lines of a previous `@block` |
+| `@include` | path | anywhere | insert a file (see above) |
+| `@program` | name vs fs, or name cs | outside blocks | define a program |
+| `@glsl_options`, `@hlsl_options`, `@msl_options` | `fixup_clipspace`, `flip_vert_y` (1 or more) | inside `@vs` | backend options for this shader |
+| `@image_sample_type` | texture type | anywhere | type: float, unfilterable_float, sint, uint, depth; texture name unique |
+| `@sampler_type` | sampler type | anywhere | type: filtering, nonfiltering, comparison; sampler name unique |
+| `@const` | type name value | outside blocks | type: int, uint, bool; see below |
+
+Rules:
+
+- Names of `@block`, `@vs`, `@fs`, `@cs` share one name space and are unique.
+- `@include_block` can only reference a block that is closed already.
+- `@program` must reference existing shaders of the correct stage. Program
+  names are unique. At least one `@program` must exist.
+- The file must not end inside a block: `final @end missing.`
+- Lines outside blocks that are not tags are ignored.
+- Error messages for tags use the same text as sokol-shdc (see `input.cc`),
+  so that existing tooling and users see the same errors.
+
+## @const
+
+- `int`: decimal or `0x` hex, 32-bit signed range.
+- `uint`: decimal or `0x` hex, 32-bit unsigned range. GLSL value gets a `u` suffix.
+- `bool`: `true` or `false`.
+- The name is a valid identifier, unique, and does not start with `gl_`.
+- Each const becomes a line `const <type> <name> = <value>;` at the start of
+  every shader source (after the defines, see below). The output header
+  also gets the const (see `08-output-formats.md`).
+
+## Shader source assembly
+
+For each `@vs`, `@fs`, `@cs` and each target language family, the input
+module makes one source text. The source has these lines, in order:
+
+1. `#define SOKOL_GLSL (1)` or `SOKOL_HLSL`, `SOKOL_MSL`, `SOKOL_WGSL`.
+   The spirv_vk target uses no family define (same as sokol-shdc).
+2. `#define <name> (1)` for each `--defines` name.
+3. The `@const` lines.
+4. The block lines (with `@include_block` expanded).
+
+skcc does not insert `#version 450`. The front end is always GLSL 450.
+The prefix lines (1. to 3.) get a synthetic origin (`<skcc>`). The line map
+maps every other line to its file and line.
+
+## Diagnostics
+
+Format, selected with `-e`/`--errfmt`:
+
+- gcc (default): `<file>:<line>:<col>: error: <message>`
+- msvc: `<file>(<line>): error: <message>`
+
+Warnings use `warning` in place of `error`. Column is 1-based. When the
+column is unknown, gcc format uses column 0.

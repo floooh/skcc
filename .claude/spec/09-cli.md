@@ -1,0 +1,40 @@
+# Command line
+
+LLM maintained.
+
+Compatible with sokol-shdc, so that build tools (fibs-utils, sokol-tools-bin
+wrappers) can call skcc in place of sokol-shdc. Module: `src/app/main.c`
+with argument parsing in `driver/cli`.
+
+```
+skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
+```
+
+| Option | Meaning |
+|--------|---------|
+| `-h`, `--help` | help text |
+| `-i`, `--input <path>` | input file |
+| `-o`, `--output <path>` | output file (or file prefix for `bare`) |
+| `-l`, `--slang <list>` | target languages, `:` separated |
+| `-f`, `--format <fmt>` | output format, default `sokol` |
+| `-b`, `--bytecode` | accepted for compatibility; bytecode is not supported, gives a warning |
+| `-e`, `--errfmt <gcc|msvc>` | diagnostic format, default `gcc` |
+| `-g`, `--genver <n>` | version number in the output header comment |
+| `-d`, `--dump` | debug dump of input, reflection and SPIR-V to stderr |
+| `--ifdef` | wrap each backend in `#if defined(SOKOL_<BACKEND>)` |
+| `--defines <a:b:c>` | extra preprocessor defines |
+| `--module <name>` | same as `@module`; the tag wins |
+| `--reflection` | write reflection functions |
+| `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files |
+| `--no-log-cmdline` | no command line in the output comment |
+| `--dependency-file <path>` | write a make-style dependency file |
+| `--tmpdir <dir>` | accepted and ignored |
+
+skcc-only options (prefix `--x-`, never used by build tools):
+
+| Option | Meaning |
+|--------|---------|
+| `--x-stop-after <phase>` | stop after `input`, `lex`, `pp`, `parse`, `sema`, `lower`, `opt`; dump the result to stdout. Without `-l` the target is glsl410 |
+| `--x-no-opt` | skip the optimizer |
+
+Exit codes: 0 success, 10 user error (diagnostics printed), 20 internal error.

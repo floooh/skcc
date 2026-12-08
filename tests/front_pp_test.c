@@ -1,0 +1,198 @@
+// LLM maintained
+#include "test.h"
+#include "front/pp.h"
+
+static diag_t diag;
+
+// preprocess, return the output as text (one line per source line)
+static str_t pp(const char* src, bool* ok) {
+    diag_init(&diag, t_arena());
+    token_arr_t raw = { 0 };
+    token_arr_t out = { 0 };
+    *ok = lex_run(t_arena(), &diag, str_from_cstr(src), 0, 0, &raw);
+    *ok = *ok && pp_run(t_arena(), &diag, &raw, &out);
+    strbuf_t sb;
+    sb_init(&sb, t_arena());
+    lex_dump_text(&out, &sb);
+    return str_trim(sb_str(&sb));
+}
+
+static str_t first_error(void) {
+    return (diag.msgs.len > 0) ? diag.msgs.items[0].msg : STR("");
+}
+
+TEST(pp_object_macro) {
+    bool ok;
+    T_EQ_CSTR(pp("#define N 4\nint a[N];\n", &ok), "int a[4];");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#define A B\n#define B 1\nA\n", &ok), "1");
+    T_EQ_CSTR(pp("#define EMPTY\na EMPTY b\n", &ok), "a b");
+}
+
+TEST(pp_function_macro) {
+    bool ok;
+    T_EQ_CSTR(pp("#define SQ(x) ((x)*(x))\nSQ(a+1)\n", &ok), "((a+1)*(a+1))");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#define ADD(a, b) (a + b)\nADD(f(1, 2), 3)\n", &ok), "(f(1, 2) + 3)");
+    T_EQ_CSTR(pp("#define F() 7\nF()\n", &ok), "7");
+    // function-like name without '(' is not expanded
+    T_EQ_CSTR(pp("#define F(x) x\nF + 1\n", &ok), "F + 1");
+    // '(' after a space in the define: object-like
+    T_EQ_CSTR(pp("#define G (x)\nG\n", &ok), "(x)");
+    // nested: args are expanded before substitution
+    T_EQ_CSTR(pp("#define N 2\n#define TWICE(x) x x\nTWICE(N)\n", &ok), "2 2");
+    // call over multiple lines
+    T_EQ_CSTR(pp("#define F(x) [x]\nF(\na)\n", &ok), "[a]");
+}
+
+TEST(pp_recursion_stops) {
+    bool ok;
+    T_EQ_CSTR(pp("#define A A + 1\nA\n", &ok), "A + 1");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#define A B\n#define B A\nA\n", &ok), "A");
+    T_EQ_CSTR(pp("#define f(x) x + f(x)\nf(1)\n", &ok), "1 + f(1)");
+}
+
+TEST(pp_conditionals) {
+    bool ok;
+    T_EQ_CSTR(pp("#define X\n#ifdef X\na\n#else\nb\n#endif\n", &ok), "a");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#ifdef X\na\n#else\nb\n#endif\n", &ok), "b");
+    T_EQ_CSTR(pp("#ifndef X\na\n#endif\n", &ok), "a");
+    T_EQ_CSTR(pp("#if 0\na\n#elif 1\nb\n#elif 1\nc\n#else\nd\n#endif\n", &ok), "b");
+    T_EQ_CSTR(pp("#if 0\n#if 1\na\n#else\nb\n#endif\n#else\nc\n#endif\n", &ok), "c");
+    T_EQ_CSTR(pp("#define V 3\n#if V > 2 && defined(V) && !defined NOPE\nyes\n#endif\n", &ok), "yes");
+    T_EQ_CSTR(pp("#if (1 + 2 * 3 == 7) && (0x10 >> 2 == 4) && (7 % 4 == 3) && (1 ? 1 : 0)\nok\n#endif\n", &ok), "ok");
+    T_EQ_CSTR(pp("#if UNKNOWN\na\n#else\nb\n#endif\n", &ok), "b");
+    T_EQ_CSTR(pp("#if __VERSION__ >= 450\nv\n#endif\n", &ok), "v");
+    // directives in a skipped block are not run
+    T_EQ_CSTR(pp("#if 0\n#error bad\n#define X 1\n#endif\nX\n", &ok), "X");
+    T_ASSERT(ok);
+}
+
+TEST(pp_undef_and_redefine) {
+    bool ok;
+    T_EQ_CSTR(pp("#define X 1\n#undef X\nX\n", &ok), "X");
+    T_ASSERT(ok);
+    pp("#define X 1\n#define X 1\n", &ok);
+    T_ASSERT(ok);
+    pp("#define X 1\n#define X 2\n", &ok);
+    T_ASSERT(!ok);
+    T_EQ_CSTR(first_error(), "macro 'X' redefined");
+}
+
+TEST(pp_directive_after_expansion) {
+    bool ok;
+    T_EQ_CSTR(pp("#define A a\nA\n#define B b\nB\n", &ok), "a\nb");
+    T_ASSERT(ok);
+}
+
+TEST(pp_line_macro_and_locs) {
+    diag_init(&diag, t_arena());
+    token_arr_t raw = { 0 };
+    token_arr_t out = { 0 };
+    T_ASSERT(lex_run(t_arena(), &diag, STR("#define N 4\n\nx N __LINE__\n"), 0, 0, &raw));
+    T_ASSERT(pp_run(t_arena(), &diag, &raw, &out));
+    T_EQ_INT(out.len, 4);
+    T_EQ_CSTR(out.items[1].text, "4");
+    T_EQ_INT(out.items[1].loc.line, 3);
+    T_EQ_CSTR(out.items[2].text, "3");
+    T_EQ_INT(out.items[3].kind, TOK_EOF);
+}
+
+TEST(pp_errors) {
+    static const struct { const char* src; const char* error; } cases[] = {
+        { "#if 1\na\n", "unterminated #if" },
+        { "#endif\n", "#endif without #if" },
+        { "#else\n", "#else without #if" },
+        { "#if 1\n#else\n#else\n#endif\n", "#else without #if" },
+        { "#error stop here\n", "#error stop here" },
+        { "#version 450\n", "#version is not allowed (skcc sets the version, use @include for includes)" },
+        { "#foo\n", "unknown preprocessor directive '#foo'" },
+        { "#define F(a, b) a\nF(1)\n", "macro 'F' expects 2 arguments, got 1" },
+        { "#define F(a) a\nF(1\n", "unterminated call of macro 'F'" },
+        { "#define C(a) #a\n", "'#' (stringizing) is not supported in GLSL" },
+        { "#define C(a) ## a\n", "'##' can't be at the start or end of a macro" },
+        { "#define C(a, b) a ## b\nC(+, /)\n", "pasting '+' and '/' does not give a valid token" },
+        { "#line\n", "#line needs a line number and an optional source string number" },
+        { "#extension GL_EXT_foo : require\n", "extension 'GL_EXT_foo' is not supported" },
+        { "#extension all : enable\n", "'#extension all' allows only warn or disable" },
+        { "#extension GL_ARB_gpu_shader5 : maybe\n", "unknown #extension behavior 'maybe' (must be require, enable, warn or disable)" },
+        { "#extension GL_ARB_gpu_shader5\n", "invalid #extension (use: #extension name : behavior)" },
+        { "#define __LINE__ 1\n", "predefined macro '__LINE__' can't be changed" },
+        { "#define GL_X 1\n", "macro name 'GL_X' is reserved" },
+        { "#if 1 +\n#endif\n", "invalid #if expression" },
+        { "#if 1 / 0\n#endif\n", "division by zero in #if" },
+        { "#undef __VERSION__\n", "predefined macro '__VERSION__' can't be changed" },
+    };
+    for (int i = 0; i < SKCC_COUNTOF(cases); i++) {
+        bool ok;
+        pp(cases[i].src, &ok);
+        T_ASSERT(!ok);
+        T_EQ_CSTR(first_error(), cases[i].error);
+    }
+}
+
+TEST(pp_token_pasting) {
+    bool ok;
+    T_EQ_CSTR(pp("#define CAT(a, b) a ## b\nCAT(foo, bar) CAT(x, 1) CAT(1, 2)\n", &ok), "foobar x1 12");
+    T_ASSERT(ok);
+    // operands of ## are not expanded, the result is rescanned
+    T_EQ_CSTR(pp("#define N 2\n#define CAT(a, b) a ## b\nCAT(N, N)\n", &ok), "NN");
+    T_EQ_CSTR(pp("#define NN 7\n#define CAT(a, b) a ## b\nCAT(N, N)\n", &ok), "7");
+    T_EQ_CSTR(pp("#define V(n) vec ## n\nV(4) x;\n", &ok), "vec4 x;");
+    T_EQ_CSTR(pp("#define OP(a) a ## =\nx OP(+) 1\n", &ok), "x += 1");
+    T_EQ_CSTR(pp("#define OBJ a ## b\nOBJ\n", &ok), "ab");
+    // C rule: args are expanded one level up, then pasted (glslang gives image1D, spec 03)
+    T_EQ_CSTR(pp("#define P(t, s) t ## s\n#define M(t, s) P(t, s)\n#define A imag\n#define B e1 D\nM(A, B)\n", &ok), "image1 D");
+    // empty argument: nothing to paste
+    T_EQ_CSTR(pp("#define CAT(a, b) a ## b\nCAT(x, )\n", &ok), "x");
+    T_ASSERT(ok);
+}
+
+TEST(pp_line_directive) {
+    diag_init(&diag, t_arena());
+    token_arr_t raw = { 0 };
+    token_arr_t out = { 0 };
+    T_ASSERT(lex_run(t_arena(), &diag, STR("a\n#line 100 5\nb __LINE__ __FILE__\nc\n"), 0, 0, &raw));
+    T_ASSERT(pp_run(t_arena(), &diag, &raw, &out));
+    T_EQ_INT(out.items[0].loc.line, 1);
+    T_EQ_CSTR(out.items[1].text, "b");
+    T_EQ_INT(out.items[1].loc.line, 100);
+    T_EQ_CSTR(out.items[2].text, "100");
+    T_EQ_CSTR(out.items[3].text, "5");
+    T_EQ_INT(out.items[4].loc.line, 101);
+    // errors after #line use the new numbers
+    diag_init(&diag, t_arena());
+    raw.len = 0;
+    out.len = 0;
+    T_ASSERT(lex_run(t_arena(), &diag, STR("#line 50\n#error x\n"), 0, 0, &raw));
+    T_ASSERT(!pp_run(t_arena(), &diag, &raw, &out));
+    T_EQ_INT(diag.msgs.items[0].loc.line, 50);
+}
+
+TEST(pp_extensions) {
+    bool ok;
+    T_EQ_CSTR(pp("#extension GL_ARB_separate_shader_objects : enable\n#extension all : warn\nx\n", &ok), "x");
+    T_ASSERT(ok);
+    T_EQ_INT(diag.msgs.len, 0);
+    T_EQ_CSTR(pp("#extension GL_EXT_foo : enable\nx\n", &ok), "x");
+    T_ASSERT(ok);
+    T_EQ_INT(diag.msgs.len, 1);
+    T_EQ_INT(diag.msgs.items[0].kind, DIAG_WARNING);
+    T_EQ_CSTR(pp("#ifdef GL_ARB_gpu_shader5\nyes\n#endif\n#if VULKAN == 100 && GL_core_profile\nvk\n#endif\n", &ok), "yes\nvk");
+}
+
+void suite_front_pp(void) {
+    RUN(pp_token_pasting);
+    RUN(pp_line_directive);
+    RUN(pp_extensions);
+    RUN(pp_object_macro);
+    RUN(pp_function_macro);
+    RUN(pp_recursion_stops);
+    RUN(pp_conditionals);
+    RUN(pp_undef_and_redefine);
+    RUN(pp_directive_after_expansion);
+    RUN(pp_line_macro_and_locs);
+    RUN(pp_errors);
+}
