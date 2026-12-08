@@ -20,6 +20,8 @@ LLM maintained.
 - `fibs.ts` finds the source files in each group directory. A new file
   needs `./fibs config` to be picked up (`./fibs build` alone does not).
 - Warnings: `-Wall -Wextra -Wpedantic -Wshadow`, errors in debug mode. `/W4` on MSVC.
+  Clang also gets `-Wunreachable-code-return`: `SKCC_UNREACHABLE()` is
+  noreturn, so a `return` after it is dead code (MSVC warning C4702).
 
 ## C style
 

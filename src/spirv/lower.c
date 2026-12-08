@@ -409,7 +409,6 @@ static uint32_t const_scalar(lw_t* l, type_kind_t k, scalar_val_t v) {
         }
         default:
             SKCC_UNREACHABLE();
-            return 0;
     }
 }
 
@@ -820,7 +819,7 @@ static uint16_t arith_op(int op, type_kind_t k) {
         case TOK_AMP: return SPV_OP_BITWISE_AND;
         case TOK_PIPE: return SPV_OP_BITWISE_OR;
         case TOK_CARET: return SPV_OP_BITWISE_XOR;
-        default: SKCC_UNREACHABLE(); return 0;
+        default: SKCC_UNREACHABLE();
     }
 }
 
@@ -1047,7 +1046,6 @@ static uint32_t unary(lw_t* l, ast_node_t* n) {
         }
         default:
             SKCC_UNREACHABLE();
-            return 0;
     }
 }
 
@@ -1063,7 +1061,7 @@ static int compound_base_op(int op) {
         case TOK_AMP_ASSIGN: return TOK_AMP;
         case TOK_PIPE_ASSIGN: return TOK_PIPE;
         case TOK_CARET_ASSIGN: return TOK_CARET;
-        default: SKCC_UNREACHABLE(); return 0;
+        default: SKCC_UNREACHABLE();
     }
 }
 
@@ -1591,7 +1589,6 @@ static uint32_t image_call(lw_t* l, ast_node_t* n, builtin_fn_t fn) {
         }
         default:
             SKCC_UNREACHABLE();
-            return 0;
     }
 }
 
@@ -1884,7 +1881,6 @@ static uint32_t expr(lw_t* l, ast_node_t* n) {
             return convert(l, expr(l, n->a), n->a->ty, n->ty);
         default:
             SKCC_UNREACHABLE();
-            return 0;
     }
 }
 

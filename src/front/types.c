@@ -668,7 +668,6 @@ type_kind_t types_flat_kind(const type_t* t, int index) {
         index -= n;
     }
     SKCC_UNREACHABLE();
-    return TYPE_VOID;
 }
 
 double types_val_as_double(type_kind_t k, scalar_val_t v) {
@@ -678,7 +677,7 @@ double types_val_as_double(type_kind_t k, scalar_val_t v) {
         case TYPE_UINT: return (double)v.u;
         case TYPE_FLOAT: return (double)v.f;
         case TYPE_DOUBLE: return v.d;
-        default: SKCC_UNREACHABLE(); return 0.0;
+        default: SKCC_UNREACHABLE();
     }
 }
 
@@ -689,7 +688,7 @@ int64_t types_val_as_int(type_kind_t k, scalar_val_t v) {
         case TYPE_UINT: return v.u;
         case TYPE_FLOAT: return (int64_t)v.f;
         case TYPE_DOUBLE: return (int64_t)v.d;
-        default: SKCC_UNREACHABLE(); return 0;
+        default: SKCC_UNREACHABLE();
     }
 }
 

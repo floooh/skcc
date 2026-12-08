@@ -37,7 +37,6 @@ const char* ast_qual_name(uint32_t bit) {
         }
     }
     SKCC_UNREACHABLE();
-    return 0;
 }
 
 const ast_layout_t* ast_find_layout(const ast_quals_t* q, const char* name) {

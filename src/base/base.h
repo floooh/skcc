@@ -19,10 +19,12 @@
 #define SKCC_MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define SKCC_MAX(a, b) (((a) > (b)) ? (a) : (b))
 
-// noreturn for GCC and clang (the static analyzer uses it); not for MSVC,
-// which then warns about unreachable code after SKCC_UNREACHABLE()
+// noreturn: code after SKCC_UNREACHABLE() is dead, do not write a 'return'
+// after it (MSVC C4702, clang -Wunreachable-code-return)
 #if defined(__GNUC__) || defined(__clang__)
 #define SKCC_NORETURN __attribute__((noreturn))
+#elif defined(_MSC_VER)
+#define SKCC_NORETURN __declspec(noreturn)
 #else
 #define SKCC_NORETURN
 #endif

@@ -23,6 +23,10 @@ export function addTargets(b: Builder, dir: string, tests: boolean): void {
             t.addCompileDefinitions({ _CRT_SECURE_NO_WARNINGS: '1' });
         } else {
             t.addCompileOptions(['-std=c99', '-Wall', '-Wextra', '-Wpedantic', '-Wshadow', '-Wno-unused-parameter']);
+            if (b.isClang()) {
+                // dead code after a noreturn call (MSVC warns with C4702)
+                t.addCompileOptions(['-Wunreachable-code-return']);
+            }
             t.addCompileOptions({ opts: ['-Werror'], buildMode: 'debug' });
         }
     };

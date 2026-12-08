@@ -215,7 +215,7 @@ const char* snippet_kind_name(snippet_kind_t k) {
         case SNIPPET_VS: return "vs";
         case SNIPPET_FS: return "fs";
         case SNIPPET_CS: return "cs";
-        default: SKCC_UNREACHABLE(); return 0;
+        default: SKCC_UNREACHABLE();
     }
 }
 
