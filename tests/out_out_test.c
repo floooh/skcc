@@ -23,6 +23,19 @@ TEST(out_lines) {
     T_ASSERT(!out_next_line(&rest, &line));
 }
 
+TEST(out_byte_rows) {
+    char data[17];
+    for (int i = 0; i < 17; i++) {
+        data[i] = (char)i;
+    }
+    strbuf_t sb;
+    sb_init(&sb, t_arena());
+    out_bytes(&sb, (str_t){ data, 17 });
+    T_EQ_CSTR(sb_str(&sb),
+        "    0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f,\n"
+        "    0x10,");
+}
+
 TEST(out_shader_list) {
     uint32_t slangs = SLANG_BIT(SLANG_GLSL410) | SLANG_BIT(SLANG_SPIRV_VK);
     T_EQ_CSTR(pipe_run(&p,
@@ -53,5 +66,6 @@ TEST(out_shader_list) {
 
 void suite_out_out(void) {
     RUN(out_lines);
+    RUN(out_byte_rows);
     RUN(out_shader_list);
 }

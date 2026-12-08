@@ -54,6 +54,18 @@ out_shaders_t out_shaders(arena_t* a, const out_desc_t* desc) {
     return res;
 }
 
+void out_bytes(strbuf_t* sb, str_t data) {
+    for (int k = 0; k < data.len; k++) {
+        if ((k & 15) == 0) {
+            sb_puts(sb, "    ");
+        }
+        sb_printf(sb, "0x%02x,", (unsigned char)data.ptr[k]);
+        if ((k & 15) == 15) {
+            sb_putc(sb, '\n');
+        }
+    }
+}
+
 bool out_next_line(str_t* rest, str_t* line) {
     if (rest->len == 0) {
         return false;

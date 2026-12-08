@@ -516,19 +516,6 @@ static str_t comment_safe(gen_t* g, str_t line) {
     return sb_str(&sb);
 }
 
-// array rows of 16 bytes
-static void gen_bytes(gen_t* g, str_t data) {
-    for (int k = 0; k < data.len; k++) {
-        if ((k & 15) == 0) {
-            l(g, "    ");
-        }
-        l(g, "0x%02x,", (unsigned char)data.ptr[k]);
-        if ((k & 15) == 15) {
-            l(g, "\n");
-        }
-    }
-}
-
 // each array: the readable source as a comment, then the bytes
 static void gen_shader_arrays(gen_t* g) {
     out_shaders_t shaders = out_shaders(g->a, g->d);
@@ -544,7 +531,7 @@ static void gen_shader_arrays(gen_t* g) {
             l(g, "#if defined(%s)\n", slang_define(s->slang));
         }
         l(g, "static const uint8_t %.*s%.*s_%s_%s[%d] = {\n", STR_ARG(g->mod), STR_ARG(s->snippet), s->kind, slang_name(s->slang), s->data.len);
-        gen_bytes(g, s->data);
+        out_bytes(&g->sb, s->data);
         l(g, "\n};\n");
         if (g->d->ifdef) {
             l(g, "#endif\n");
