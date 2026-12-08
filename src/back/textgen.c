@@ -1369,7 +1369,7 @@ bool tg_need(tg_t* g, const char* feature, bool ok) {
 void tg_runtime_feature(tg_t* g, const char* feature, bool ok) {
     g->lenient |= !ok;
     if (!ok && first_report(g, feature)) {
-        diag_warning(g->d, g->loc, "%s is not supported by %s, writing the code anyway (sokol_gfx checks this feature at runtime)",
+        diag_warning(g->d, g->loc, "%s is not supported by %s, writing the code anyway (the shader needs a feature that sokol_gfx checks at runtime)",
             feature, g->target);
     }
 }
