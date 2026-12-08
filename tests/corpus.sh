@@ -2,11 +2,12 @@
 # LLM maintained
 # Runs skcc up to a phase over the sokol shader corpora.
 # Phases from 'lower' on also run spirv-val on the SPIR-V (when it exists).
-# Phase 'glsl' runs the full pipeline (-f bare) for all GLSL targets and checks
-# each output with glslangValidator; "not supported by <slang>" errors count
-# as unsupported, not as failures.
+# Phases 'glsl', 'hlsl', 'msl' and 'wgsl' run the full pipeline (-f bare) for
+# the targets of the language and check each output with the oracle
+# (glslangValidator, glslangValidator -D, xcrun metal, naga); "not supported
+# by <slang>" errors count as unsupported, not as failures.
 # Usage: tests/corpus.sh [phase] (default: parse)
-# Env: SKCC (binary), SOKOL_SAMPLES_DIR, SOKOL_TOOLS_DIR, SPIRV_VAL, GLSLANG
+# Env: SKCC (binary), SOKOL_SAMPLES_DIR, SOKOL_TOOLS_DIR, SPIRV_VAL, GLSLANG, NAGA
 PHASE=${1:-parse}
 SKCC=${SKCC:-$(dirname $0)/../.fibs/dist/macos-ninja-debug/skcc}
 SAMPLES=${SOKOL_SAMPLES_DIR:-$HOME/projects/sokol-samples}
@@ -20,29 +21,47 @@ TMP=$(mktemp)
 OUT=$(mktemp -d)
 # old copy without bindings, sokol-shdc fails too (by path: sapp has a valid copy)
 OLD_TEXCUBE="$TOOLS/test/texcube-sapp.glsl"
-case $PHASE in reflect|glsl)
+case $PHASE in reflect|glsl|hlsl|msl|wgsl)
     # reflection errors on purpose (sokol-shdc fails too, or skcc coverage of rejected features)
     EXPECTED="$EXPECTED blocks.glsl images.glsl io.glsl textures.glsl bind_limits_exceeded_pairs.glsl
         bind_limits_exceeded_samplers.glsl bind_limits_exceeded_ub.glsl bind_limits_exceeded_views.glsl
         issue_104.glsl issue_109.glsl issue_141.glsl issue_86.glsl ssbo.glsl" ;;
 esac
-if [ "$PHASE" = "glsl" ]; then
-    GLSLANG=${GLSLANG:-$(dirname $0)/../.tools/bin/glslangValidator}
+case $PHASE in
+    glsl) SLANGS="glsl410 glsl430 glsl300es glsl310es" ;;
+    hlsl) SLANGS="hlsl4 hlsl5" ;;
+    msl) SLANGS="metal_macos metal_ios" ;;
+    wgsl) SLANGS="wgsl" ;;
+    *) SLANGS="" ;;
+esac
+GLSLANG=${GLSLANG:-$(dirname $0)/../.tools/bin/glslangValidator}
+NAGA=${NAGA:-$(dirname $0)/../.tools/bin/naga}
+# oracle check: file stage slang
+check() {
+    case $PHASE in
+        glsl) "$GLSLANG" -S $2 "$1" ;;
+        hlsl) "$GLSLANG" -D -V -e main -S $2 -o /dev/null "$1" ;;
+        msl) case $3 in metal_ios) sdk=iphoneos ;; *) sdk=macosx ;; esac
+             xcrun -sdk $sdk metal -c "$1" -o /dev/null ;;
+        wgsl) [ ! -x "$NAGA" ] || "$NAGA" "$1" ;;
+    esac
+}
+if [ -n "$SLANGS" ]; then
     pass=0; fail=0; unsup=0; bad=0
     for f in $(dirname $0)/glsl/*.glsl $SAMPLES/sapp/*.glsl $TOOLS/test/*.glsl $TOOLS/test/sapp/*.glsl; do
         [ -f "$f" ] || continue
         echo "$EXPECTED" | grep -q -w "$(basename $f)" && continue
         [ "$f" = "$OLD_TEXCUBE" ] && continue
-        for sl in glsl410 glsl430 glsl300es glsl310es; do
+        for sl in $SLANGS; do
             rm -f $OUT/x_*
             if "$SKCC" -i "$f" -o "$OUT/x" -f bare -l $sl > /dev/null 2> "$TMP"; then
                 pass=$((pass+1))
                 for s in $(ls $OUT/x_* 2> /dev/null); do
-                    case $s in *_vertex.glsl) st=vert ;; *_fragment.glsl) st=frag ;; *) st=comp ;; esac
-                    if ! "$GLSLANG" -S $st "$s" > "$TMP" 2>&1; then
+                    case $s in *_vertex.*) st=vert ;; *_fragment.*) st=frag ;; *) st=comp ;; esac
+                    if ! check "$s" $st $sl > "$TMP" 2>&1; then
                         bad=$((bad+1))
                         echo "BAD $f ($(basename $s))"
-                        grep -m3 ERROR "$TMP"
+                        grep -m3 -i error "$TMP"
                     fi
                 done
             elif grep -q "is not supported by $sl" "$TMP"; then
@@ -55,7 +74,7 @@ if [ "$PHASE" = "glsl" ]; then
         done
     done
     rm -rf "$TMP" "$OUT"
-    echo "corpus (glsl): pass=$pass unsupported=$unsup fail=$fail invalid-glsl=$bad"
+    echo "corpus ($PHASE): pass=$pass unsupported=$unsup fail=$fail invalid-$PHASE=$bad"
     [ $fail -eq 0 ] && [ $bad -eq 0 ]
     exit $?
 fi

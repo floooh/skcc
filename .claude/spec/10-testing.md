@@ -34,22 +34,26 @@ LLM maintained.
   on it. They must report `invalid-spirv=0`. glslang test shaders that are
   invalid for Vulkan on purpose (rectangle textures, arrays of arrays of
   blocks; glslang makes the same SPIR-V) are listed in `EXPECTED_INVALID`.
-- Phase `glsl` of `tests/corpus.sh`: writes `-f bare` output for glsl410,
-  glsl430, glsl300es and glsl310es and checks each file with
-  `glslangValidator -S vert|frag|comp`. Errors "is not supported by
-  <slang>" count as `unsupported`, not as failures. The script must report
-  `fail=0` and `invalid-glsl=0`. Files that need the inliner (milestone 5)
-  or test an error on purpose are listed in the script.
+- Phases `glsl`, `hlsl`, `msl` and `wgsl` of `tests/corpus.sh`: write
+  `-f bare` output for the targets of the language and check each file with
+  the oracle: `glslangValidator -S vert|frag|comp` (GLSL),
+  `glslangValidator -D -V -e main -S <stage>` (HLSL), `xcrun -sdk
+  macosx|iphoneos metal -c` (MSL), `naga` (WGSL, skipped when
+  `.tools/bin/naga` is missing). Errors "is not supported by <slang>" count
+  as `unsupported`, not as failures. The script must report `fail=0` and
+  `invalid-<phase>=0`. Files that test an error on purpose are listed in
+  the script.
 - `tests/pipe.c`: in-memory pipeline (input, front end, optimizer,
-  reflection, GLSL backend) for the opt, reflect, back and out unit
-  tests. `pipe_spirv_valid()` and `pipe_glsl_valid()` run spirv-val and
-  glslangValidator when they are built. `p.no_opt` skips the optimizer.
+  reflection, backends through `back_gen()`) for the opt, reflect, back and
+  out unit tests. `pipe_spirv_valid()` and `pipe_src_valid()` run spirv-val
+  and the oracles of the phases above when they exist. `p.no_opt` skips the
+  optimizer. `T_SRC_HAS`/`T_SRC_HAS_NOT` check generated sources.
 - `tests/glsl/*.glsl`: skcc coverage shaders (control flow, types, blocks,
   textures, images, built-ins, stage interfaces). `tests/corpus.sh` runs
   them first.
 - `tests/build_tools.sh` builds `spirv-val`, `spirv-dis` and
-  `glslangValidator` from the `sokol-tools/ext` sources into `.tools/bin`
-  (not in git). The scripts and `tests/spirv_lower_test.c` use
+  `glslangValidator` (with the HLSL front end) from the `sokol-tools/ext`
+  sources into `.tools/bin` (not in git). The scripts and `tests/spirv_lower_test.c` use
   `.tools/bin/spirv-val` when it exists.
 
 ## Corpus tests (milestone 7)

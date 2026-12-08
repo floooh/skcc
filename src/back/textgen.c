@@ -77,7 +77,7 @@ str_t tg_member_name(const tg_t* g, uint32_t sid, int idx) {
         if ((i->op == SPV_OP_MEMBER_NAME) && (i->ops[0] == sid) && (i->ops[1] == (uint32_t)idx)) {
             str_t s = tg_string(i, 2);
             if (s.len > 0) {
-                return s;
+                return (g->hooks.reserved && g->hooks.reserved(s)) ? str_fmt(g->a, "%.*s_", STR_ARG(s)) : s;
             }
         }
     }
@@ -1156,6 +1156,9 @@ void tg_function_body(tg_t* g, const spv_func_t* f, bool entry) {
                 tg_line(g, "%.*s;", STR_ARG(d));
             }
         }
+    }
+    if (entry && g->hooks.prologue) {
+        g->hooks.prologue(g);
     }
     if (f->first) {
         walk(g, f->first->label, 0);

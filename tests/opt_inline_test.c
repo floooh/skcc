@@ -44,7 +44,7 @@ static bool has(str_t s, const char* text) {
     T_EQ_INT(pipe_count_funcs(m_), 1); \
     T_EQ_INT(pipe_count_op(m_, SPV_OP_FUNCTION_CALL), 0); \
     T_ASSERT(pipe_spirv_valid(m_)); \
-    T_ASSERT(pipe_glsl_valid(&p)); \
+    T_ASSERT(pipe_src_valid(&p)); \
 } while (0)
 
 #define FS_LOOPS() pipe_count_op(pipe_module(&p, "fs"), SPV_OP_LOOP_MERGE)
@@ -124,7 +124,7 @@ TEST(inline_opaque_params) {
         "void main() { c = get(tex, smp, vec2(float(mode))); }\n"
         "@end\n@program p vs fs\n", SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND), "");
     T_ASSERT(pipe_spirv_valid(pipe_module(&p, "fs")));
-    T_ASSERT(pipe_glsl_valid(&p));
+    T_ASSERT(pipe_src_valid(&p));
     T_HAS("texture(tex_smp, ");
 }
 

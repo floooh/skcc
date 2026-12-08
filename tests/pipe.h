@@ -1,9 +1,11 @@
 // LLM maintained
 // pipe: in-memory compiler pipeline for the reflect, back and out tests.
-// Runs input, front end, lowering, reflection and the GLSL backend.
+// Runs input, front end, lowering, optimizer, reflection and the backends.
 #pragma once
 #include "spirv/reflect.h"
 #include "out/out.h"
+#include "test.h"
+#include <string.h>
 
 typedef struct {
     bool no_opt;                    // input: skip the optimizer (kept by pipe_run)
@@ -21,7 +23,7 @@ typedef struct {
 
 typedef enum {
     PIPE_REFLECT,                   // stop after refl_programs
-    PIPE_BACKEND,                   // also run glsl_gen for the slangs
+    PIPE_BACKEND,                   // also run back_gen for the slangs
 } pipe_stop_t;
 
 // returns the first error message, "" on success
@@ -40,5 +42,30 @@ int pipe_count_funcs(const spv_module_t* m);
 spv_module_t* pipe_module(pipe_t* p, const char* snippet);
 // true when spirv-val accepts a module (or is not built, see tests/build_tools.sh)
 bool pipe_spirv_valid(const spv_module_t* m);
-// true when glslangValidator accepts all generated GLSL sources (or is not built)
-bool pipe_glsl_valid(const pipe_t* p);
+// true when the oracles accept all generated sources (missing oracles are skipped):
+// glslangValidator (GLSL, HLSL with -D), xcrun metal (MSL), naga (WGSL)
+bool pipe_src_valid(const pipe_t* p);
+
+// true when s contains text
+static inline bool pipe_has(str_t s, const char* text) {
+    size_t n = strlen(text);
+    for (int i = 0; i + (int)n <= s.len; i++) {
+        if (memcmp(s.ptr + i, text, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// fails when the generated source of a snippet lacks a text (needs a pipe_t p)
+#define T_SRC_HAS(slang, snippet, text) do { \
+    str_t s_ = pipe_source(&p, slang, snippet); \
+    test_state.num_checks++; \
+    if (!pipe_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, STR_ARG(s_)); return; } \
+} while (0)
+
+#define T_SRC_HAS_NOT(slang, snippet, text) do { \
+    str_t s_ = pipe_source(&p, slang, snippet); \
+    test_state.num_checks++; \
+    if (pipe_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, STR_ARG(s_)); return; } \
+} while (0)

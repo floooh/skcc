@@ -28,6 +28,7 @@ void suite_opt_dce(void);
 void suite_opt_opt(void);
 void suite_back_textgen(void);
 void suite_back_glsl(void);
+void suite_back_hlsl(void);
 void suite_out_sokol(void);
 void suite_out_bare(void);
 void suite_driver_cli(void);
@@ -86,6 +87,7 @@ int main(int argc, char** argv) {
     suite_opt_opt();
     suite_back_textgen();
     suite_back_glsl();
+    suite_back_hlsl();
     suite_out_sokol();
     suite_out_bare();
     suite_driver_cli();

@@ -60,6 +60,8 @@ typedef struct {
     bool (*reserved)(str_t name);
     // optional: index expression in an access path, default tg_value
     str_t (*index)(tg_t* g, uint32_t id);
+    // optional: statements at the start of the entry point (after the locals)
+    void (*prologue)(tg_t* g);
 } tg_hooks_t;
 
 typedef struct {

@@ -44,7 +44,7 @@ static bool has(str_t s, const char* text) {
 #define T_OK(funcs, body) do { \
     T_EQ_CSTR(run(funcs, body), ""); \
     T_ASSERT(pipe_spirv_valid(pipe_module(&p, "fs"))); \
-    T_ASSERT(pipe_glsl_valid(&p)); \
+    T_ASSERT(pipe_src_valid(&p)); \
 } while (0)
 
 TEST(fold_arith_after_inline) {

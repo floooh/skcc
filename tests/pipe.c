@@ -5,7 +5,7 @@
 #include "front/pp.h"
 #include "spirv/lower.h"
 #include "opt/opt.h"
-#include "back/glsl.h"
+#include "back/back.h"
 #include "base/fs.h"
 #include <string.h>
 #include <stdio.h>
@@ -133,7 +133,7 @@ str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t stop) {
             }
             const input_snippet_t* s = &p->input.snippets.items[i];
             p->src_stages[sl * n + i] = &p->stages[i];
-            ok &= glsl_gen(&p->sources[sl * n + i], a, &p->diag, s->loc, &p->mods[i], &p->stages[i], (slang_t)sl, s->opts[OPTS_GLSL]);
+            ok &= back_gen(&p->sources[sl * n + i], a, &p->diag, s->loc, &p->mods[i], &p->stages[i], (slang_t)sl, s->opts);
         }
     }
     return first_error(p);
@@ -228,10 +228,43 @@ bool pipe_spirv_valid(const spv_module_t* m) {
     return true;
 }
 
-bool pipe_glsl_valid(const pipe_t* p) {
-    if (!tool_exists(TOOLS "glslangValidator") || !p->sources) {
+// oracle command for a source file of a slang, "" when the oracle is missing
+static const char* oracle(slang_t sl, const char* st, const char* path, char* cmd, size_t size) {
+    switch (slang_family(sl)) {
+        case FAMILY_GLSL:
+            if (!tool_exists(TOOLS "glslangValidator")) {
+                return "";
+            }
+            snprintf(cmd, size, "'" TOOLS "glslangValidator' '%s' > /dev/null", path);
+            return cmd;
+        case FAMILY_HLSL:
+            if (!tool_exists(TOOLS "glslangValidator")) {
+                return "";
+            }
+            snprintf(cmd, size, "'" TOOLS "glslangValidator' -D -V -e main -S %s -o /dev/null '%s' > /dev/null", st, path);
+            return cmd;
+        case FAMILY_MSL:
+            if (!tool_exists("/usr/bin/xcrun")) {
+                return "";
+            }
+            snprintf(cmd, size, "xcrun -sdk macosx metal -c '%s' -o /dev/null", path);
+            return cmd;
+        case FAMILY_WGSL:
+            if (!tool_exists(TOOLS "naga")) {
+                return "";
+            }
+            snprintf(cmd, size, "'" TOOLS "naga' '%s' > /dev/null", path);
+            return cmd;
+        default:
+            return "";
+    }
+}
+
+bool pipe_src_valid(const pipe_t* p) {
+    if (!p->sources) {
         return true;
     }
+    static const char* exts[FAMILY_NUM] = { "", "hlsl", "metal", "wgsl", "spv" };
     for (int sl = 0; sl < SLANG_NUM; sl++) {
         for (int i = 0; i < p->num_snippets; i++) {
             str_t src = p->sources[sl * p->num_snippets + i];
@@ -240,15 +273,19 @@ bool pipe_glsl_valid(const pipe_t* p) {
             }
             const input_snippet_t* s = &p->input.snippets.items[i];
             const char* st = (s->kind == SNIPPET_VS) ? "vert" : (s->kind == SNIPPET_FS) ? "frag" : "comp";
+            family_t f = slang_family((slang_t)sl);
             char path[512];
-            snprintf(path, sizeof(path), SKCC_TEST_DIR "/../.fibs/skcc-pipe-test.%s", st);
+            snprintf(path, sizeof(path), SKCC_TEST_DIR "/../.fibs/skcc-pipe-test.%s", (f == FAMILY_GLSL) ? st : exts[f]);
+            char cmd[1024];
+            const char* c = oracle((slang_t)sl, st, path, cmd, sizeof(cmd));
+            if (c[0] == 0) {
+                continue;
+            }
             if (!fs_write_file(str_from_cstr(path), src.ptr, (size_t)src.len)) {
                 return false;
             }
-            char cmd[1024];
-            snprintf(cmd, sizeof(cmd), "'" TOOLS "glslangValidator' '%s' > /dev/null", path);
-            if (system(cmd) != 0) {
-                fprintf(stderr, "invalid GLSL (%s):\n%.*s", slang_name((slang_t)sl), STR_ARG(src));
+            if (system(c) != 0) {
+                fprintf(stderr, "invalid %s output:\n%.*s", slang_name((slang_t)sl), STR_ARG(src));
                 return false;
             }
         }

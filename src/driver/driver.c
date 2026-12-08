@@ -8,7 +8,7 @@
 #include "spirv/lower.h"
 #include "spirv/reflect.h"
 #include "opt/opt.h"
-#include "back/glsl.h"
+#include "back/back.h"
 #include "out/out.h"
 #include "base/fs.h"
 #include <stdio.h>
@@ -288,11 +288,6 @@ int driver_run(const options_t* opts) {
             continue;
         }
         family_t f = slang_family((slang_t)sl);
-        if (f != FAMILY_GLSL) {
-            diag_error(&job.diag, no_loc, "%s output is not implemented yet (milestone 6)", slang_name((slang_t)sl));
-            ok = false;
-            continue;
-        }
         for (int i = 0; i < n; i++) {
             stage_out_t* so = stage_out(&job, f, i);
             if (!so->ok) {
@@ -300,7 +295,7 @@ int driver_run(const options_t* opts) {
             }
             const input_snippet_t* s = &job.input.snippets.items[i];
             stages[sl * n + i] = &so->refl;
-            ok &= glsl_gen(&sources[sl * n + i], &job.arena, &job.diag, s->loc, &so->mod, &so->refl, (slang_t)sl, s->opts[OPTS_GLSL]);
+            ok &= back_gen(&sources[sl * n + i], &job.arena, &job.diag, s->loc, &so->mod, &so->refl, (slang_t)sl, s->opts);
         }
     }
     if (!ok) {

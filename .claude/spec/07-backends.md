@@ -96,29 +96,56 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
 
 ## HLSL (hlsl4, hlsl5)
 
+Module `back/hlsl`, entry `hlsl_gen()`. The HLSL, MSL and WGSL backends need
+the optimizer output: one function (the entry point), no calls.
+
 - Shader model 4.0 (`vs_4_0`, `ps_4_0`) or 5.0 (`vs_5_0`, `ps_5_0`, `cs_5_0`).
-  hlsl4: no compute, no storage buffers, no storage images.
-- Matrices: an HLSL matrix holds the transposed GLSL matrix. Declare
-  `row_major` in cbuffers and buffer data. `a * b` with a matrix operand
-  becomes `mul(b, a)`. Constructors and indexing then need no change.
-- Uniform blocks: `cbuffer <name> : register(b<n>) { <type> <inst>_<member> : packoffset(c<k>.<comp>); }`.
+  hlsl4: no compute, no storage buffers, no storage images, no
+  `textureGather`, no fine/coarse derivatives, no `gl_SampleID`.
+- Not supported (error): `double`, 64-bit integers, `inverse`, `asinh`,
+  `acosh`, `atanh`, `interpolateAt*`, `bitfieldInsert`/`bitfieldExtract`,
+  `gl_PointCoord`, `gl_SamplePosition`, `gl_HelperInvocation`,
+  `gl_NumWorkGroups`, interface blocks.
+- Matrices: an HLSL matrix holds the transposed GLSL matrix (GLSL `matCxR`
+  is HLSL `floatCxR`). `row_major` in cbuffers. Matrix products become
+  `mul(b, a)`. Constructors from columns and indexing need no change.
+- Uniform blocks: `cbuffer <name> : register(b<n>)` with one member per
+  block member, named `<inst>_<member>`, at `packoffset(c<k>.<comp>)` (std140
+  offsets).
 - Textures: `Texture2D<float4> <name> : register(t<n>)` (`int4`, `uint4` for
-  sint/uint), `TextureCube`, `Texture3D`, `Texture2DArray`, `Texture2DMS<float4>`.
-- Samplers: `SamplerState` or `SamplerComparisonState`, `register(s<n>)`.
-- Storage buffers: `ByteAddressBuffer` (readonly) or `RWByteAddressBuffer`,
-  data access with `Load`/`Store` and `asfloat`/`asint`/`asuint` at std430 offsets.
-- Storage images: `RWTexture2D<T> : register(u<n>)`.
-- Stage IO: `struct <stage>_in`/`<stage>_out` with semantics.
-  Vertex inputs and varyings: `TEXCOORD<location>`. `gl_Position`: `SV_Position`.
-  Fragment outputs: `SV_Target<location>`. `gl_FragCoord`: `SV_Position` with
-  `w = 1.0 / w`. `gl_VertexIndex`: `SV_VertexID`. `gl_InstanceIndex`:
-  `SV_InstanceID`. `gl_FrontFacing`: `SV_IsFrontFace`. `gl_FragDepth`:
-  `SV_Depth`. `gl_SampleMaskIn`: `SV_Coverage`. Compute ids:
-  `SV_DispatchThreadID`, `SV_GroupThreadID`, `SV_GroupID`, `SV_GroupIndex`.
+  sint/uint), `TextureCube`, `Texture3D`, `Texture2DArray`, `Texture2DMS`.
+  Samplers: `SamplerState`, or `SamplerComparisonState` for comparison
+  samplers, `register(s<n>)`. Sampling: `Sample`, `SampleBias`,
+  `SampleLevel`, `SampleGrad`, `SampleCmp`, `SampleCmpLevelZero`, `Load`,
+  `Gather<Comp>`, `GatherCmp`; sizes with `GetDimensions` in a block.
+- Storage buffers: `ByteAddressBuffer` (readonly, `t<n>`) or
+  `RWByteAddressBuffer` (`u<n>`). Access paths become byte offsets (std430
+  `Offset`, `ArrayStride`, `MatrixStride`). Scalars, vectors and matrices use
+  `Load<N>`/`Store<N>` with `asfloat`/`asint`/`asuint`; structs and arrays
+  are copied one member at a time. `.length()` uses `GetDimensions`. Atomics:
+  `<buf>.Interlocked<Op>(offset, value, result)`.
+- Storage images: `RWTexture2D<T> <name> : register(u<n>)`, `T` with the
+  component count of the format; `img[coord]` for load and store.
+- Stage IO: `struct skcc_input` (parameter `stage_input`) and
+  `struct skcc_output` (local `stage_output`, zero at the start, returned at
+  each return). Members ordered by location, built-ins last. The interface
+  variables are named `stage_input.<name>` and `stage_output.<name>`.
+  Vertex inputs and varyings: `TEXCOORD<location>`. `gl_Position`:
+  `SV_Position`. Fragment outputs: `SV_Target<location>`. `gl_FragCoord`:
+  `SV_Position` with `w = 1.0 / w` at the start. `gl_VertexIndex`:
+  `SV_VertexID`, `gl_InstanceIndex`: `SV_InstanceID` (uint, read as
+  `int(...)`). `gl_FrontFacing`: `SV_IsFrontFace`. `gl_FragDepth`:
+  `SV_Depth`. `gl_SampleMaskIn` and `gl_SampleMask`: `SV_Coverage`, through
+  local `int[1]` arrays. Compute ids: `SV_DispatchThreadID`,
+  `SV_GroupThreadID`, `SV_GroupID`, `SV_GroupIndex`.
 - `gl_PointSize`: not written (point size compat, as sokol-shdc).
-- Texture functions: `Sample`, `SampleLevel`, `SampleCmp`, `SampleGrad`,
-  `Load`, `GetDimensions` (through a small helper function per signature).
-- Entry point `main`.
+- Constant arrays and structs: `static const` globals with brace
+  initializers. Array and struct constructors: one assignment per element.
+- GLSL functions without an HLSL equivalent: `mod` (`a - b * floor(a / b)`),
+  `sign` (float: `floatN(sign(x))`), pack/unpack functions (integer math),
+  `outerProduct`.
+- Entry point `main`, `[numthreads(x, y, z)]` for compute,
+  `[earlydepthstencil]` for `early_fragment_tests`.
 
 ## MSL (metal_macos, metal_ios, metal_sim)
 

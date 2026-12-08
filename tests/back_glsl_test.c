@@ -24,28 +24,8 @@ static str_t gen_no_opt(const char* src, slang_t slang) {
     return err;
 }
 
-static bool has(str_t s, const char* text) {
-    size_t n = strlen(text);
-    for (int i = 0; i + (int)n <= s.len; i++) {
-        if (memcmp(s.ptr + i, text, n) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// fails when the generated source of a snippet lacks a text
-#define T_HAS(slang, snippet, text) do { \
-    str_t s_ = pipe_source(&p, slang, snippet); \
-    test_state.num_checks++; \
-    if (!has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, STR_ARG(s_)); return; } \
-} while (0)
-
-#define T_HAS_NOT(slang, snippet, text) do { \
-    str_t s_ = pipe_source(&p, slang, snippet); \
-    test_state.num_checks++; \
-    if (has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, STR_ARG(s_)); return; } \
-} while (0)
+#define T_HAS T_SRC_HAS
+#define T_HAS_NOT T_SRC_HAS_NOT
 
 static const char* texcube_src =
     "@vs vs\n"
