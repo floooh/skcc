@@ -4,14 +4,14 @@
 
 # skcc
 
-A shader compiler for [sokol_gfx.h](https://github.com/floooh/sokol), written
-in plain C, with no dependencies. It is meant as a drop-in replacement for
-[sokol-shdc](https://github.com/floooh/sokol-tools): same input files, same
-command line, same generated headers.
+A shader compiler for [sokol_gfx.h](https://github.com/floooh/sokol) in C99
+without dependencies. It is a replacement for
+[sokol-shdc](https://github.com/floooh/sokol-tools) and reads the sokol-shdc
+input files and command line options.
 
-sokol-shdc is built on glslang, SPIRV-Tools, SPIRV-Cross and Tint. skcc
-replaces all of them with about 26k lines of C99: a GLSL front end, a small
-SPIR-V optimizer and one text backend for each target language.
+Instead of glslang, SPIRV-Tools, SPIRV-Cross and Tint, skcc has its own GLSL
+front end, a small SPIR-V optimizer and one code writer per target language
+(about 26k lines of code).
 
 ## Status
 
