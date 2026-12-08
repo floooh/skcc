@@ -247,7 +247,12 @@ static const char* oracle(slang_t sl, const char* st, const char* path, char* cm
             if (!tool_exists("/usr/bin/xcrun")) {
                 return "";
             }
-            snprintf(cmd, size, "xcrun -sdk macosx metal -c '%s' -o /dev/null", path);
+            // MSL 1.2 as SPIRV-Cross; iOS 2.0 for dual-source blending
+            if (sl == SLANG_METAL_MACOS) {
+                snprintf(cmd, size, "xcrun -sdk macosx metal -std=macos-metal1.2 -c '%s' -o /dev/null", path);
+            } else {
+                snprintf(cmd, size, "xcrun -sdk iphoneos metal -std=ios-metal2.0 -c '%s' -o /dev/null", path);
+            }
             return cmd;
         case FAMILY_WGSL:
             if (!tool_exists(TOOLS "naga")) {

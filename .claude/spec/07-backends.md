@@ -37,6 +37,9 @@ backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
     use. A load is not moved over a memory write (store, image store,
     barrier, call or other side effect).
   - Pointers (access chains) and opaque values are always written inline.
+  - With `array_copy` (MSL) array values are copied one element at a time
+    (`tg_assign`, `tg_decl_init`). The `packed` hook marks packed vector
+    members; their components are written as `[k]`.
   - All other results get a temporary named `_<id>`. A temporary used in
     another block is declared at the top of the function.
 - Names: `OpName` names. Runs of `__` become `_` (reserved in GLSL).
@@ -149,23 +152,72 @@ the optimizer output: one function (the entry point), no calls.
 
 ## MSL (metal_macos, metal_ios, metal_sim)
 
-- `#include <metal_stdlib>`, `using namespace metal;`. MSL 1.2 features
-  only (SPIRV-Cross default). metal_ios and metal_sim produce the same text.
-- Entry point `main0`. Stage IO structs `main0_in` (`[[stage_in]]`) and
-  `main0_out`: vertex inputs `[[attribute(N)]]`, varyings `[[user(locnN)]]`,
-  `gl_Position` `[[position]]`, fragment outputs `[[color(N)]]`.
-- Uniform blocks: `constant <T>& <name> [[buffer(n)]]`.
-- Storage buffers: `const device <T>* ` (readonly) or `device <T>*`, `[[buffer(n)]]`.
-- Textures: `texture2d<float>`, `texturecube<float>`, `texture3d<float>`,
-  `texture2d_array<float>`, `texture2d_ms<float>`, `depth2d<float>` for depth
-  sample type; `[[texture(n)]]`. Samplers: `sampler [[sampler(n)]]`.
-- Storage images: `texture2d<T, access::write>` or `access::read_write`.
-- Built-ins: `[[vertex_id]]`, `[[instance_id]]`, `[[front_facing]]`,
-  `[[sample_mask]]`, `[[thread_position_in_grid]]`,
+Module `back/msl`, entry `msl_gen()`. Needs the optimizer output (one
+function).
+
+- `#include <metal_stdlib>`, `#include <simd/simd.h>`, `using namespace metal;`.
+  MSL 1.2 features (SPIRV-Cross default, as sokol-shdc). Dual-source
+  blending (`[[color(0), index(1)]]`) needs MSL 2.0 on iOS. metal_ios and
+  metal_sim produce the same text as metal_macos.
+- Not supported (error): `double`, 64-bit integers, `inverse`,
+  `interpolateAt*`, `textureQueryLod`, `gl_SamplePosition`,
+  `gl_HelperInvocation`, `gl_PrimitiveID`, image atomics, `.length()` of
+  storage buffer arrays, row_major matrices in buffers, buffer layouts that
+  MSL types can't express (for example std140 float arrays, `mat2` with a
+  16-byte column stride, bool members), interface blocks.
+- Entry point `main0`: `vertex`, `fragment` or `kernel`;
+  `[[early_fragment_tests]]` before `fragment` for `early_fragment_tests`.
+  Parameters in this order: `main0_in in [[stage_in]]`, uniform blocks,
+  storage buffers, textures, storage images, samplers, built-in inputs.
+- Stage IO: `struct main0_in` and `struct main0_out` (local `out`, `{}` at
+  the start, returned at each return), members ordered by location,
+  built-ins last. Interface variables are `in.<name>` and `out.<name>`.
+  Vertex inputs `[[attribute(N)]]`, varyings `[[user(locnN)]]`, fragment
+  outputs `[[color(N)]]` (`index(1)` for dual-source). Fragment inputs get
+  `flat`, `center_no_perspective`, `centroid_perspective`,
+  `centroid_no_perspective`, `sample_perspective` or `sample_no_perspective`.
+- Built-in outputs in `main0_out`: `gl_Position [[position]]`,
+  `gl_PointSize [[point_size]]`, `gl_FragDepth [[depth(any)]]`,
+  `gl_SampleMask [[sample_mask]]` (uint; through a local `int[1]` array).
+  Built-in inputs are parameters: `[[position]]` (`gl_FragCoord`, no
+  fixup: Metal gives `1/w`), `[[vertex_id]]`, `[[instance_id]]`,
+  `[[sample_id]]` (uint, read as `int(...)`), `[[front_facing]]`,
+  `[[point_coord]]`, `[[sample_mask]]` (`gl_SampleMaskIn_param`, copied to a
+  local `int[1]` array), compute: `[[thread_position_in_grid]]`,
   `[[thread_position_in_threadgroup]]`, `[[threadgroup_position_in_grid]]`,
-  `[[thread_index_in_threadgroup]]`.
+  `[[thread_index_in_threadgroup]]`, `[[threadgroups_per_grid]]`.
+- Uniform blocks: `constant <Block>& <inst> [[buffer(n)]]`.
+  Storage buffers: `device <Block>& <inst> [[buffer(n)]]` (`const device`
+  when readonly), the runtime array as `[1]`.
+- Buffer structs (types with `Offset` decorations) get the SPIR-V layout: a
+  `vec3` followed by a member less than 16 bytes later becomes
+  `packed_float3`; a gap becomes `char _pad<i>[n]`; a struct in an array
+  with a larger `ArrayStride` gets padding at the end. Packed members are
+  read as `float3(...)` and their components as `[k]` (no swizzles on
+  packed vectors in MSL 1.2).
+- Textures: `texture2d<T>`, `texturecube<T>`, `texture3d<T>`,
+  `texture2d_array<T>`, `texture2d_ms<T>` (`T` float, int or uint), depth
+  sample type `depth2d<float>`, `depthcube`, `depth2d_array`, `depth2d_ms`;
+  `[[texture(n)]]`. Samplers: `sampler [[sampler(n)]]`.
+  Sampling: `sample(smp, coord[, layer][, bias()|level()|gradient2d()][, offset])`,
+  array layers as `uint(round(c.z))`, `sample_compare`, `gather(smp, coord,
+  offset, component::<c>)`, `gather_compare`, `read(uint2(c), lod)` for
+  `texelFetch`, sizes with `get_width(lod)` etc.
+- Storage images: `texture2d<T, access::write|read|read_write>`
+  (`writeonly`: write, `NonWritable`: read), `read(uint2(c))`,
+  `write(v, uint2(c))`.
+- Arrays are not assignable: array values are copied one element at a time
+  (`tg_assign`). Constant arrays and structs are program scope `constant`
+  values. Private globals and `shared` variables are locals of `main0`
+  (`threadgroup` for shared).
 - Matrices: same as GLSL (column-major, `*` unchanged).
-- Compute: `threadgroup` variables for `shared`, `threadgroup_barrier(mem_flags::mem_threadgroup)`.
+- Compute: `threadgroup_barrier(mem_flags::...)` for `barrier()` and the
+  memory barriers. Atomics: `atomic_fetch_<op>_explicit((device|threadgroup
+  atomic_int|atomic_uint*)&<lvalue>, v, memory_order_relaxed)`;
+  `atomicCompSwap` is a loop over `atomic_compare_exchange_weak_explicit`.
+- GLSL functions without an MSL equivalent: `mod`, `radians`, `degrees`,
+  integer `sign`, `findLSB`/`findMSB` (`ctz`/`clz` with `select`),
+  `packHalf2x16`/`unpackHalf2x16` (`as_type` and `half2`), `outerProduct`.
 
 ## WGSL
 

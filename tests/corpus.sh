@@ -41,8 +41,8 @@ check() {
     case $PHASE in
         glsl) "$GLSLANG" -S $2 "$1" ;;
         hlsl) "$GLSLANG" -D -V -e main -S $2 -o /dev/null "$1" ;;
-        msl) case $3 in metal_ios) sdk=iphoneos ;; *) sdk=macosx ;; esac
-             xcrun -sdk $sdk metal -c "$1" -o /dev/null ;;
+        msl) case $3 in metal_macos) sdk=macosx; std=macos-metal1.2 ;; *) sdk=iphoneos; std=ios-metal2.0 ;; esac
+             xcrun -sdk $sdk metal -std=$std -c "$1" -o /dev/null ;;
         wgsl) [ ! -x "$NAGA" ] || "$NAGA" "$1" ;;
     esac
 }

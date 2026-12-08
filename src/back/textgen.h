@@ -64,6 +64,8 @@ typedef struct {
     void (*prologue)(tg_t* g);
     // type name for constructors and conversions ("vec3", "float3x4")
     str_t (*type_name)(tg_t* g, uint32_t type);
+    // optional: true when a struct member is a packed vector (components as "[k]")
+    bool (*packed)(tg_t* g, uint32_t sid, int idx);
 } tg_hooks_t;
 
 typedef struct {
@@ -113,6 +115,7 @@ struct tg_t {
     str_t entry_ret;                // "return <entry_ret>;" in the entry point, "": "return;"
     const char* discard;            // statement for OpKill, default "discard;"
     bool switch_no_fallthrough;     // each case gets a 'default', cases do not fall through (WGSL)
+    bool array_copy;                // arrays are not assignable: copy them one element at a time (MSL)
 };
 
 void tg_init(tg_t* g, arena_t* a, diag_t* d, src_loc_t loc, const spv_module_t* m, strbuf_t* out, const tg_hooks_t* hooks, void* user);
@@ -173,6 +176,10 @@ str_t tg_float_literal(tg_t* g, float f);
 // first statement of a TG_CUSTOM result: "<decl> = <init>;" ("<name> = <init>;"
 // when hoisted, no '=' part when init is empty), returns the name
 str_t tg_custom_decl(tg_t* g, const spv_inst_t* inst, str_t init);
+// "<lhs> = <rhs>;", for arrays with array_copy a copy loop
+void tg_assign(tg_t* g, str_t lhs, uint32_t type, str_t rhs);
+// "<decl> = <init>;", for arrays with array_copy a declaration and a copy loop
+void tg_decl_init(tg_t* g, uint32_t type, str_t name, str_t init);
 // operand that is written more than once: a forwarded value gets a temporary first
 str_t tg_shared(tg_t* g, uint32_t id, int min_prec);
 // "fn(a, b, ...)" of value ids

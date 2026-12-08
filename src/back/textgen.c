@@ -444,6 +444,7 @@ str_t tg_access(tg_t* g, str_t base, uint32_t* type, const uint32_t* idx, int n,
     strbuf_t sb;
     sb_init(&sb, g->a);
     sb_put(&sb, base);
+    bool packed = false;
     for (int k = 0; k < n; k++) {
         const spv_inst_t* t = tg_def(g, *type);
         uint32_t v = idx[k];
@@ -451,9 +452,10 @@ str_t tg_access(tg_t* g, str_t base, uint32_t* type, const uint32_t* idx, int n,
         if (t->op == SPV_OP_TYPE_STRUCT) {
             sb_printf(&sb, ".%.*s", STR_ARG(tg_member_name(g, t->id, (int)v)));
             *type = t->ops[v];
+            packed = g->hooks.packed && g->hooks.packed(g, t->id, (int)v);
             continue;
         }
-        if (is_const && (t->op == SPV_OP_TYPE_VECTOR)) {
+        if (is_const && (t->op == SPV_OP_TYPE_VECTOR) && !packed) {
             sb_printf(&sb, ".%s", tg_comp_name(v));
         } else if (is_const) {
             sb_printf(&sb, "[%u]", v);
@@ -854,19 +856,52 @@ static void analyze(tg_t* g, const spv_func_t* f) {
 
 // --- statements ---
 
+void tg_assign(tg_t* g, str_t lhs, uint32_t type, str_t rhs) {
+    const spv_inst_t* t = tg_def(g, type);
+    if (!g->array_copy || !t || (t->op != SPV_OP_TYPE_ARRAY)) {
+        tg_line(g, "%.*s = %.*s;", STR_ARG(lhs), STR_ARG(rhs));
+        return;
+    }
+    // nested loops over all array dimensions
+    strbuf_t sb, ix;
+    sb_init(&sb, g->a);
+    sb_init(&ix, g->a);
+    int depth = 0;
+    for (; t && (t->op == SPV_OP_TYPE_ARRAY); t = tg_def(g, t->ops[0]), depth++) {
+        uint32_t n = 0;
+        tg_const_u32(g, t->ops[1], &n);
+        sb_printf(&sb, "for (int _i%d = 0; _i%d < %u; _i%d++) { ", depth, depth, n, depth);
+        sb_printf(&ix, "[_i%d]", depth);
+    }
+    str_t i = sb_str(&ix);
+    sb_printf(&sb, "%.*s%.*s = %.*s%.*s;", STR_ARG(lhs), STR_ARG(i), STR_ARG(rhs), STR_ARG(i));
+    for (int k = 0; k < depth; k++) {
+        sb_puts(&sb, " }");
+    }
+    tg_line(g, "%.*s", STR_ARG(sb_str(&sb)));
+}
+
+void tg_decl_init(tg_t* g, uint32_t type, str_t name, str_t init) {
+    str_t d = g->hooks.decl(g, type, name);
+    const spv_inst_t* t = tg_def(g, type);
+    if (g->array_copy && t && (t->op == SPV_OP_TYPE_ARRAY)) {
+        tg_line(g, "%.*s;", STR_ARG(d));
+        tg_assign(g, name, type, init);
+    } else {
+        tg_line(g, "%.*s = %.*s;", STR_ARG(d), STR_ARG(init));
+    }
+}
+
 str_t tg_custom_decl(tg_t* g, const spv_inst_t* inst, str_t init) {
     str_t name = tg_name(g, inst->id);
     if (g->flags[inst->id] & F_HOIST) {
         if (init.len > 0) {
-            tg_line(g, "%.*s = %.*s;", STR_ARG(name), STR_ARG(init));
+            tg_assign(g, name, inst->type, init);
         }
+    } else if (init.len > 0) {
+        tg_decl_init(g, inst->type, name, init);
     } else {
-        str_t d = g->hooks.decl(g, inst->type, name);
-        if (init.len > 0) {
-            tg_line(g, "%.*s = %.*s;", STR_ARG(d), STR_ARG(init));
-        } else {
-            tg_line(g, "%.*s;", STR_ARG(d));
-        }
+        tg_line(g, "%.*s;", STR_ARG(g->hooks.decl(g, inst->type, name)));
     }
     return name;
 }
@@ -878,8 +913,7 @@ str_t tg_shared(tg_t* g, uint32_t id, int min_prec) {
         if (e.prec < TG_PREC_PRIMARY) {
             g->flags[id] &= (uint16_t)~F_FWD;
             g->flags[id] |= F_TEMP;
-            str_t d = g->hooks.decl(g, i->type, tg_name(g, id));
-            tg_line(g, "%.*s = %.*s;", STR_ARG(d), STR_ARG(e.s));
+            tg_decl_init(g, i->type, tg_name(g, id), e.s);
             return tg_name(g, id);
         }
         return e.s;
@@ -1272,12 +1306,10 @@ void tg_function_body(tg_t* g, const spv_func_t* f, bool entry) {
                 continue;
             }
             const spv_inst_t* pt = tg_def(g, i->type);
-            str_t d = g->hooks.decl(g, pt->ops[1], tg_name(g, i->id));
             if (i->num_ops > 1) {
-                tg_expr_t e = tg_value(g, i->ops[1]);
-                tg_line(g, "%.*s = %.*s;", STR_ARG(d), STR_ARG(e.s));
+                tg_decl_init(g, pt->ops[1], tg_name(g, i->id), tg_value(g, i->ops[1]).s);
             } else {
-                tg_line(g, "%.*s;", STR_ARG(d));
+                tg_line(g, "%.*s;", STR_ARG(g->hooks.decl(g, pt->ops[1], tg_name(g, i->id))));
             }
         }
     }

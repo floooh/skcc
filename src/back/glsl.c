@@ -1442,7 +1442,7 @@ bool glsl_gen(str_t* out, arena_t* a, diag_t* d, src_loc_t loc, const spv_module
     }
     strbuf_t sb;
     sb_init(&sb, a);
-    tg_hooks_t hooks = { expr, constant, stmt, decl, kind, before_return, reserved, index_hook, 0, type_name_hook };
+    tg_hooks_t hooks = { expr, constant, stmt, decl, kind, before_return, reserved, index_hook, 0, type_name_hook, 0 };
     tg_init(&c.g, a, d, loc, m, &sb, &hooks, &c);
     tg_t* g = &c.g;
 

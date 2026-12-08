@@ -38,7 +38,8 @@ LLM maintained.
   `-f bare` output for the targets of the language and check each file with
   the oracle: `glslangValidator -S vert|frag|comp` (GLSL),
   `glslangValidator -D -V -e main -S <stage>` (HLSL), `xcrun -sdk
-  macosx|iphoneos metal -c` (MSL), `naga` (WGSL, skipped when
+  macosx metal -std=macos-metal1.2 -c` and `xcrun -sdk iphoneos metal
+  -std=ios-metal2.0 -c` (MSL), `naga` (WGSL, skipped when
   `.tools/bin/naga` is missing). Errors "is not supported by <slang>" count
   as `unsupported`, not as failures. The script must report `fail=0` and
   `invalid-<phase>=0`. Files that test an error on purpose are listed in
@@ -74,7 +75,7 @@ LLM maintained.
 |--------|------|
 | SPIR-V | `spirv-val` |
 | GLSL | `glslangValidator` |
-| MSL | `xcrun -sdk macosx metal -c` |
+| MSL | `xcrun -sdk macosx metal -std=macos-metal1.2 -c` (iOS: `-std=ios-metal2.0`) |
 | HLSL | `fxc.exe` (Windows) or `dxc -T vs_6_0` as a syntax check |
 | WGSL | `naga` or `tint` |
 | reflection | `sokol-shdc` (from `sokol-tools-bin`) |
@@ -91,6 +92,14 @@ sources are not changed. Milestone 5 result: 22 samples equal (max delta 1),
 sdf-sapp differs in 3 edge pixels (float order in a raymarcher): each
 pixel is next to a large jump in the reference image, the generated code
 is equal by inspection, and with `--x-no-opt` the image is equal.
+
+MSL (milestone 6): a small Metal runner (scratch) compiles a compute kernel
+(`main0`), binds one buffer at all buffer slots, dispatches it and dumps the
+buffer. Compute shaders that write the results of the GLSL functions with
+an own MSL form (findMSB, bitfield functions, packing, mod, outerProduct),
+packed `vec3` layouts, array and struct copies, shared memory and atomics
+(also atomicCompSwap) give equal buffers (bit for bit) with skcc and
+sokol-shdc output.
 
 ## Runtime test
 
