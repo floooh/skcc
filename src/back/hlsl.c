@@ -16,27 +16,13 @@ typedef struct {
     uint32_t pos_var;           // gl_Position output, 0: none
     uint32_t coord_var;         // gl_FragCoord input, 0: none
     str_t mask_in, mask_out;    // gl_SampleMaskIn, gl_SampleMask: local arrays
-    const char* reported[16];   // features with an error already
-    int num_reported;
 } hl_t;
 
 #define CTX(g) ((hl_t*)(g)->user)
 
 // error once per feature when ok is false
 static bool need(hl_t* c, const char* feature, bool ok) {
-    if (!ok) {
-        for (int i = 0; i < c->num_reported; i++) {
-            if (strcmp(c->reported[i], feature) == 0) {
-                c->g.ok = false;
-                return false;
-            }
-        }
-        if (c->num_reported < 16) {
-            c->reported[c->num_reported++] = feature;
-        }
-        tg_error(&c->g, "%s is not supported by %s", feature, slang_name(c->slang));
-    }
-    return ok;
+    return tg_need(&c->g, feature, ok);
 }
 
 static const spv_inst_t* def(hl_t* c, uint32_t id) {
@@ -50,17 +36,8 @@ static str_t arg(hl_t* c, uint32_t id) {
 // --- types ---
 
 static const char* scalar_name(hl_t* c, uint32_t type) {
-    const spv_inst_t* s = tg_scalar_type(&c->g, type);
-    switch (s ? s->op : 0) {
-        case SPV_OP_TYPE_BOOL: return "bool";
-        case SPV_OP_TYPE_INT:
-            need(c, "64-bit integers", s->ops[0] != 64);
-            return s->ops[1] ? "int" : "uint";
-        case SPV_OP_TYPE_FLOAT:
-            need(c, "double", s->ops[0] != 64);
-            return "float";
-        default: return "INVALID";
-    }
+    static const char* const names[4] = { "bool", "int", "uint", "float" };
+    return tg_scalar_name(&c->g, type, names);
 }
 
 static str_t base_name(hl_t* c, uint32_t type) {
@@ -102,11 +79,6 @@ static str_t decl(tg_t* g, uint32_t type, str_t name) {
     return str_fmt(g->a, "%.*s %.*s%.*s", STR_ARG(base_name(c, type)), STR_ARG(name), STR_ARG(array_suffix(c, type)));
 }
 
-static bool is_aggregate(hl_t* c, uint32_t type) {
-    const spv_inst_t* t = def(c, type);
-    return t && ((t->op == SPV_OP_TYPE_ARRAY) || (t->op == SPV_OP_TYPE_STRUCT));
-}
-
 // --- constants ---
 
 static tg_expr_t scalar_const(hl_t* c, const spv_inst_t* t, const uint32_t* v) {
@@ -143,7 +115,7 @@ static tg_expr_t scalar_const(hl_t* c, const spv_inst_t* t, const uint32_t* v) {
 static str_t init_list(hl_t* c, uint32_t id) {
     tg_t* g = &c->g;
     const spv_inst_t* i = def(c, id);
-    if (!is_aggregate(c, i->type)) {
+    if (!tg_is_aggregate(&c->g, i->type)) {
         return tg_value(g, id).s;
     }
     const spv_inst_t* t = def(c, i->type);
@@ -162,7 +134,7 @@ static str_t init_list(hl_t* c, uint32_t id) {
         }
         for (uint32_t k = 0; k < n; k++) {
             uint32_t et = (t->op == SPV_OP_TYPE_ARRAY) ? t->ops[0] : t->ops[k];
-            sb_printf(&sb, "%s%s", k ? ", " : "", is_aggregate(c, et) ? "{ 0 }" : "0");
+            sb_printf(&sb, "%s%s", k ? ", " : "", tg_is_aggregate(&c->g, et) ? "{ 0 }" : "0");
         }
     }
     sb_puts(&sb, " }");
@@ -172,7 +144,7 @@ static str_t init_list(hl_t* c, uint32_t id) {
 static tg_expr_t constant(tg_t* g, const spv_inst_t* i) {
     hl_t* c = CTX(g);
     const spv_inst_t* t = def(c, i->type);
-    if (is_aggregate(c, i->type)) {
+    if (tg_is_aggregate(&c->g, i->type)) {
         return tg_mk(tg_name(g, i->id), TG_PREC_PRIMARY);     // static const global
     }
     switch (i->op) {
@@ -372,26 +344,6 @@ static str_t ub_member(hl_t* c, const refl_ub_t* ub, int m) {
     return str_fmt(c->g.a, "%.*s_%.*s", STR_ARG(ub->inst_name), STR_ARG(tg_member_name(&c->g, st, m)));
 }
 
-// texture and sampler expressions of a (sampled) image value
-static void tex_smp(hl_t* c, uint32_t id, str_t* tex, str_t* smp) {
-    const spv_inst_t* i = def(c, id);
-    if (i->op == SPV_OP_IMAGE) {
-        i = def(c, i->ops[0]);
-    }
-    if (i->op == SPV_OP_SAMPLED_IMAGE) {
-        *tex = arg(c, i->ops[0]);
-        *smp = arg(c, i->ops[1]);
-    } else {
-        *tex = tg_value(&c->g, i->id).s;
-        *smp = STR("INVALID");
-    }
-}
-
-static const spv_inst_t* image_type_of(hl_t* c, uint32_t id) {
-    const spv_inst_t* t = tg_type(&c->g, id);
-    return (t && (t->op == SPV_OP_TYPE_SAMPLED_IMAGE)) ? def(c, t->ops[0]) : t;
-}
-
 static int coord_size(const spv_inst_t* it) {
     int n = (it->ops[1] == SPV_DIM_1D) ? 1 : ((it->ops[1] == SPV_DIM_3D) || (it->ops[1] == SPV_DIM_CUBE)) ? 3 : 2;
     return n + ((it->ops[3] != 0) ? 1 : 0);
@@ -411,9 +363,9 @@ static tg_expr_t image_sample(hl_t* c, const spv_inst_t* i) {
                 (i->op == SPV_OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD) || (i->op == SPV_OP_IMAGE_SAMPLE_PROJ_DREF_EXPLICIT_LOD);
     bool proj = (i->op >= SPV_OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD) && (i->op <= SPV_OP_IMAGE_SAMPLE_PROJ_DREF_EXPLICIT_LOD);
     tg_img_ops_t io = tg_image_ops(g, i, dref ? 3 : 2);
-    const spv_inst_t* it = image_type_of(c, i->ops[0]);
+    const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
     str_t tex, smp;
-    tex_smp(c, i->ops[0], &tex, &smp);
+    tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
     int n = coord_size(it);
     str_t coord, ref = dref ? arg(c, i->ops[2]) : STR("");
     if (proj) {
@@ -469,8 +421,8 @@ static tg_expr_t image_op(hl_t* c, const spv_inst_t* i) {
     switch (i->op) {
         case SPV_OP_IMAGE_FETCH: {
             tg_img_ops_t io = tg_image_ops(g, i, 2);
-            const spv_inst_t* it = image_type_of(c, i->ops[0]);
-            tex_smp(c, i->ops[0], &tex, &smp);
+            const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
+            tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
             str_t off = io.offset ? str_fmt(g->a, ", %.*s", STR_ARG(arg(c, io.offset))) : STR("");
             if (io.sample) {
                 return tg_fmt(g, TG_PREC_POSTFIX, "%.*s.Load(%.*s, %.*s%.*s)", STR_ARG(tex), STR_ARG(arg(c, i->ops[1])), STR_ARG(arg(c, io.sample)), STR_ARG(off));
@@ -483,8 +435,8 @@ static tg_expr_t image_op(hl_t* c, const spv_inst_t* i) {
         case SPV_OP_IMAGE_DREF_GATHER: {
             need(c, "textureGather", c->sm5);
             tg_img_ops_t io = tg_image_ops(g, i, 3);
-            tex_smp(c, i->ops[0], &tex, &smp);
-            const spv_inst_t* it = image_type_of(c, i->ops[0]);
+            tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
+            const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
             str_t coord = first_comps(c, i->ops[1], coord_size(it));
             strbuf_t sb;
             sb_init(&sb, g->a);
@@ -518,7 +470,7 @@ static tg_expr_t image_op(hl_t* c, const spv_inst_t* i) {
         }
         case SPV_OP_IMAGE_QUERY_LOD: {
             need(c, "textureQueryLod", c->sm5);
-            tex_smp(c, i->ops[0], &tex, &smp);
+            tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
             return tg_fmt(g, TG_PREC_POSTFIX, "%.*s.CalculateLevelOfDetail(%.*s, %.*s).xx", STR_ARG(tex), STR_ARG(smp), STR_ARG(arg(c, i->ops[1])));
         }
         default:
@@ -529,9 +481,9 @@ static tg_expr_t image_op(hl_t* c, const spv_inst_t* i) {
 // textureSize, imageSize, textureQueryLevels, textureSamples: GetDimensions
 static void image_query(hl_t* c, const spv_inst_t* i) {
     tg_t* g = &c->g;
-    const spv_inst_t* it = image_type_of(c, i->ops[0]);
+    const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
     str_t tex, smp;
-    tex_smp(c, i->ops[0], &tex, &smp);
+    tg_tex_smp(&c->g, i->ops[0], &tex, &smp);
     bool ms = it->ops[4] != 0;
     bool storage = it->ops[5] == 2;
     bool mip = !ms && !storage;
@@ -649,19 +601,8 @@ static tg_expr_t ext_inst(hl_t* c, const spv_inst_t* i) {
 }
 
 static const char* atomic_name(uint16_t op) {
-    switch (op) {
-        case SPV_OP_ATOMIC_EXCHANGE: return "Exchange";
-        case SPV_OP_ATOMIC_COMPARE_EXCHANGE: return "CompareExchange";
-        case SPV_OP_ATOMIC_I_ADD: return "Add";
-        case SPV_OP_ATOMIC_S_MIN:
-        case SPV_OP_ATOMIC_U_MIN: return "Min";
-        case SPV_OP_ATOMIC_S_MAX:
-        case SPV_OP_ATOMIC_U_MAX: return "Max";
-        case SPV_OP_ATOMIC_AND: return "And";
-        case SPV_OP_ATOMIC_OR: return "Or";
-        case SPV_OP_ATOMIC_XOR: return "Xor";
-        default: return 0;
-    }
+    static const char* const names[8] = { "Exchange", "CompareExchange", "Add", "Min", "Max", "And", "Or", "Xor" };
+    return tg_atomic_name(op, names);
 }
 
 static void atomic(hl_t* c, const spv_inst_t* i) {
@@ -691,34 +632,8 @@ static tg_expr_t bitcast(hl_t* c, const spv_inst_t* i) {
 }
 
 static tg_expr_t shift_right(hl_t* c, const spv_inst_t* i, bool arith) {
-    tg_t* g = &c->g;
-    uint32_t t = def(c, i->ops[0])->type;
-    if (tg_is_signed(g, t) == arith) {
-        return tg_binop(g, i, ">>", TG_PREC_SHIFT);
-    }
-    // shift with the other signedness
-    int n = tg_vec_size(g, t);
-    str_t ns = (n > 1) ? str_fmt(g->a, "%d", n) : STR("");
-    const char* to = arith ? "int" : "uint";
-    const char* back = arith ? "uint" : "int";
-    return tg_fmt(g, TG_PREC_POSTFIX, "%s%.*s(%s%.*s(%.*s) >> %.*s)", back, STR_ARG(ns), to, STR_ARG(ns), STR_ARG(arg(c, i->ops[0])),
-        STR_ARG(tg_operand(g, i->ops[1], TG_PREC_SHIFT + 1)));
-}
-
-static tg_expr_t outer_product(hl_t* c, const spv_inst_t* i) {
-    tg_t* g = &c->g;
-    // transposed: row k is a * b[k]
-    str_t a = tg_shared(g, i->ops[0], TG_PREC_MUL);
-    str_t b = tg_shared(g, i->ops[1], TG_PREC_POSTFIX);
-    int n = tg_vec_size(g, def(c, i->ops[1])->type);
-    strbuf_t sb;
-    sb_init(&sb, g->a);
-    sb_printf(&sb, "%.*s(", STR_ARG(base_name(c, i->type)));
-    for (int k = 0; k < n; k++) {
-        sb_printf(&sb, "%s%.*s * %.*s.%s", k ? ", " : "", STR_ARG(a), STR_ARG(b), tg_comp_name((uint32_t)k));
-    }
-    sb_putc(&sb, ')');
-    return tg_mk(sb_str(&sb), TG_PREC_POSTFIX);
+    static const char* const names[4] = { "int", "uint", "int", "uint" };
+    return tg_shift_right(&c->g, i, arith, names);
 }
 
 static tg_expr_t expr(tg_t* g, const spv_inst_t* i) {
@@ -763,7 +678,7 @@ static tg_expr_t expr(tg_t* g, const spv_inst_t* i) {
             return tg_fmt(g, TG_PREC_ADD, "%.*s - %.*s * floor(%.*s / %.*s)", STR_ARG(a), STR_ARG(b), STR_ARG(a), STR_ARG(b));
         }
         case SPV_OP_OUTER_PRODUCT:
-            return outer_product(c, i);
+            return tg_outer_product(&c->g, i);
         case SPV_OP_SELECT:
             return tg_fmt(g, TG_PREC_TERNARY, "%.*s ? %.*s : %.*s", STR_ARG(tg_operand(g, i->ops[0], TG_PREC_LOR)),
                 STR_ARG(tg_operand(g, i->ops[1], TG_PREC_ASSIGN)), STR_ARG(tg_operand(g, i->ops[2], TG_PREC_TERNARY)));
@@ -833,9 +748,9 @@ static int kind(tg_t* g, const spv_inst_t* i) {
         case SPV_OP_ARRAY_LENGTH:
             return TG_CUSTOM;
         case SPV_OP_COMPOSITE_CONSTRUCT:
-            return is_aggregate(c, i->type) ? TG_CUSTOM : -1;
+            return tg_is_aggregate(&c->g, i->type) ? TG_CUSTOM : -1;
         case SPV_OP_LOAD:
-            return (is_aggregate(c, i->type) && sbuf_of(c, i->ops[0])) ? TG_CUSTOM : -1;
+            return (tg_is_aggregate(&c->g, i->type) && sbuf_of(c, i->ops[0])) ? TG_CUSTOM : -1;
         case SPV_OP_EXT_INST:
             return ((i->ops[1] == SPV_GLSL_MODF_STRUCT) || (i->ops[1] == SPV_GLSL_FREXP_STRUCT)) ? TG_CUSTOM : -1;
         default:
@@ -958,12 +873,7 @@ static void before_return(tg_t* g) {
     if ((c->stage != STAGE_VS) || !c->pos_var) {
         return;
     }
-    if (c->opts & INPUT_OPT_FIXUP_CLIPSPACE) {
-        tg_line(g, "stage_output.gl_Position.z = (stage_output.gl_Position.z + stage_output.gl_Position.w) * 0.5;");
-    }
-    if (c->opts & INPUT_OPT_FLIP_VERT_Y) {
-        tg_line(g, "stage_output.gl_Position.y = -stage_output.gl_Position.y;");
-    }
+    tg_pos_fixup(g, "stage_output.gl_Position", c->opts & INPUT_OPT_FIXUP_CLIPSPACE, false, c->opts & INPUT_OPT_FLIP_VERT_Y);
 }
 
 static void prologue(tg_t* g) {
@@ -1180,7 +1090,7 @@ static void global_decls(hl_t* c) {
     // constant arrays and structs
     bool any = false;
     for (const spv_inst_t* k = g->m->sections[SPV_SEC_GLOBALS].first; k; k = k->next) {
-        if (tg_is_const_op(k->op) && is_aggregate(c, k->type)) {
+        if (tg_is_const_op(k->op) && tg_is_aggregate(&c->g, k->type)) {
             tg_line(g, "static const %.*s = %.*s;", STR_ARG(decl(g, k->type, tg_name(g, k->id))), STR_ARG(init_list(c, k->id)));
             any = true;
         }
@@ -1270,29 +1180,14 @@ static void fix_names(hl_t* c) {
     tg_t* g = &c->g;
     const refl_bindings_t* b = &c->refl->bindings;
     static const char* fixed[] = { "stage_input", "stage_output", "skcc_input", "skcc_output", "_w", "_h", "_d", "_n", "_e" };
-    for (int k = 0; k < SKCC_COUNTOF(fixed); k++) {
-        arr_push(g->a, &g->used_names, str_from_cstr(fixed[k]));
-    }
+    tg_fix_resource_names(g, b, fixed, SKCC_COUNTOF(fixed));
     for (int k = 0; k < b->ubs.len; k++) {
         const refl_ub_t* ub = &b->ubs.items[k];
-        tg_fix_name(g, ub->var, ub->inst_name);
         // the flat cbuffer members "<inst>_<member>" are globals too
         const spv_inst_t* st = tg_pointee(g, def(c, ub->var)->type);
         for (int m = 0; m < st->num_ops; m++) {
             arr_push(g->a, &g->used_names, ub_member(c, ub, m));
         }
-    }
-    for (int k = 0; k < b->sbufs.len; k++) {
-        tg_fix_name(g, b->sbufs.items[k].var, b->sbufs.items[k].inst_name);
-    }
-    for (int k = 0; k < b->simgs.len; k++) {
-        tg_fix_name(g, b->simgs.items[k].var, b->simgs.items[k].name);
-    }
-    for (int k = 0; k < b->textures.len; k++) {
-        tg_fix_name(g, b->textures.items[k].var, b->textures.items[k].name);
-    }
-    for (int k = 0; k < b->samplers.len; k++) {
-        tg_fix_name(g, b->samplers.items[k].var, b->samplers.items[k].name);
     }
 }
 

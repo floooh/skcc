@@ -1339,3 +1339,137 @@ void tg_function_body(tg_t* g, const spv_func_t* f, bool entry) {
     g->indent--;
     tg_line(g, "}");
 }
+
+// --- shared backend helpers ---
+
+bool tg_need(tg_t* g, const char* feature, bool ok) {
+    if (ok) {
+        return true;
+    }
+    for (int i = 0; i < g->num_reported; i++) {
+        if (strcmp(g->reported[i], feature) == 0) {
+            g->ok = false;
+            return false;
+        }
+    }
+    if (g->num_reported < SKCC_COUNTOF(g->reported)) {
+        g->reported[g->num_reported++] = feature;
+    }
+    tg_error(g, "%s is not supported by %s", feature, g->target);
+    return false;
+}
+
+const char* tg_atomic_name(uint16_t op, const char* const names[8]) {
+    switch (op) {
+        case SPV_OP_ATOMIC_EXCHANGE: return names[0];
+        case SPV_OP_ATOMIC_COMPARE_EXCHANGE: return names[1];
+        case SPV_OP_ATOMIC_I_ADD: return names[2];
+        case SPV_OP_ATOMIC_S_MIN:
+        case SPV_OP_ATOMIC_U_MIN: return names[3];
+        case SPV_OP_ATOMIC_S_MAX:
+        case SPV_OP_ATOMIC_U_MAX: return names[4];
+        case SPV_OP_ATOMIC_AND: return names[5];
+        case SPV_OP_ATOMIC_OR: return names[6];
+        case SPV_OP_ATOMIC_XOR: return names[7];
+        default: return 0;
+    }
+}
+
+const char* tg_scalar_name(tg_t* g, uint32_t type, const char* const names[4]) {
+    const spv_inst_t* s = tg_scalar_type(g, type);
+    switch (s ? s->op : 0) {
+        case SPV_OP_TYPE_BOOL: return names[0];
+        case SPV_OP_TYPE_INT:
+            tg_need(g, "64-bit integers", s->ops[0] != 64);
+            return s->ops[1] ? names[1] : names[2];
+        case SPV_OP_TYPE_FLOAT:
+            tg_need(g, "double", s->ops[0] != 64);
+            return names[3];
+        default: return "INVALID";
+    }
+}
+
+const spv_inst_t* tg_image_type(tg_t* g, uint32_t id) {
+    const spv_inst_t* t = tg_type(g, id);
+    return (t && (t->op == SPV_OP_TYPE_SAMPLED_IMAGE)) ? tg_def(g, t->ops[0]) : t;
+}
+
+bool tg_is_aggregate(tg_t* g, uint32_t type) {
+    const spv_inst_t* t = tg_def(g, type);
+    return t && ((t->op == SPV_OP_TYPE_ARRAY) || (t->op == SPV_OP_TYPE_STRUCT));
+}
+
+void tg_tex_smp(tg_t* g, uint32_t id, str_t* tex, str_t* smp) {
+    const spv_inst_t* i = tg_def(g, id);
+    if (i->op == SPV_OP_IMAGE) {
+        i = tg_def(g, i->ops[0]);
+    }
+    if (i->op == SPV_OP_SAMPLED_IMAGE) {
+        *tex = tg_value(g, i->ops[0]).s;
+        *smp = tg_value(g, i->ops[1]).s;
+    } else {
+        *tex = tg_value(g, i->id).s;
+        *smp = STR("INVALID");
+    }
+}
+
+tg_expr_t tg_outer_product(tg_t* g, const spv_inst_t* i) {
+    // column k (HLSL: row k of the transposed matrix) is a * b[k]
+    str_t a = tg_shared(g, i->ops[0], TG_PREC_MUL);
+    str_t b = tg_shared(g, i->ops[1], TG_PREC_POSTFIX);
+    int n = tg_vec_size(g, tg_def(g, i->ops[1])->type);
+    strbuf_t sb;
+    sb_init(&sb, g->a);
+    sb_printf(&sb, "%.*s(", STR_ARG(g->hooks.type_name(g, i->type)));
+    for (int k = 0; k < n; k++) {
+        sb_printf(&sb, "%s%.*s * %.*s.%s", k ? ", " : "", STR_ARG(a), STR_ARG(b), tg_comp_name((uint32_t)k));
+    }
+    sb_putc(&sb, ')');
+    return tg_mk(sb_str(&sb), TG_PREC_POSTFIX);
+}
+
+tg_expr_t tg_shift_right(tg_t* g, const spv_inst_t* i, bool arith, const char* const names[4]) {
+    uint32_t t = tg_def(g, i->ops[0])->type;
+    if (tg_is_signed(g, t) == arith) {
+        return tg_binop(g, i, ">>", TG_PREC_SHIFT);
+    }
+    // shift with the other signedness
+    int n = tg_vec_size(g, t);
+    str_t ns = (n > 1) ? str_fmt(g->a, "%d", n) : STR("");
+    const char* to = names[((n > 1) ? 2 : 0) + (arith ? 0 : 1)];
+    const char* back = names[((n > 1) ? 2 : 0) + (arith ? 1 : 0)];
+    return tg_fmt(g, TG_PREC_POSTFIX, "%s%.*s(%s%.*s(%.*s) >> %.*s)", back, STR_ARG(ns), to, STR_ARG(ns), STR_ARG(tg_value(g, i->ops[0]).s),
+        STR_ARG(tg_operand(g, i->ops[1], TG_PREC_SHIFT + 1)));
+}
+
+void tg_pos_fixup(tg_t* g, const char* pos, bool fixup, bool to_gl, bool flip) {
+    if (fixup && to_gl) {
+        tg_line(g, "%s.z = 2.0 * %s.z - %s.w;", pos, pos, pos);
+    } else if (fixup) {
+        tg_line(g, "%s.z = (%s.z + %s.w) * 0.5;", pos, pos, pos);
+    }
+    if (flip) {
+        tg_line(g, "%s.y = -%s.y;", pos, pos);
+    }
+}
+
+void tg_fix_resource_names(tg_t* g, const refl_bindings_t* b, const char* const* fixed, int num_fixed) {
+    for (int k = 0; k < num_fixed; k++) {
+        arr_push(g->a, &g->used_names, str_from_cstr(fixed[k]));
+    }
+    for (int k = 0; k < b->ubs.len; k++) {
+        tg_fix_name(g, b->ubs.items[k].var, b->ubs.items[k].inst_name);
+    }
+    for (int k = 0; k < b->sbufs.len; k++) {
+        tg_fix_name(g, b->sbufs.items[k].var, b->sbufs.items[k].inst_name);
+    }
+    for (int k = 0; k < b->simgs.len; k++) {
+        tg_fix_name(g, b->simgs.items[k].var, b->simgs.items[k].name);
+    }
+    for (int k = 0; k < b->textures.len; k++) {
+        tg_fix_name(g, b->textures.items[k].var, b->textures.items[k].name);
+    }
+    for (int k = 0; k < b->samplers.len; k++) {
+        tg_fix_name(g, b->samplers.items[k].var, b->samplers.items[k].name);
+    }
+}

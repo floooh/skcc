@@ -4,6 +4,7 @@
 // See .claude/spec/07-backends.md (Shared rules).
 #pragma once
 #include "spirv/spv.h"
+#include "spirv/reflect.h"
 #include "base/diag.h"
 
 // operator precedence (C-like), higher binds tighter
@@ -117,6 +118,9 @@ struct tg_t {
     bool switch_no_fallthrough;     // each case gets a 'default', cases do not fall through (WGSL)
     bool array_copy;                // arrays are not assignable: copy them one element at a time (MSL)
     bool keep_member_names;         // member names are never renamed (GLSL: sokol_gfx GL finds uniforms by name)
+    // features with an error already (tg_need)
+    const char* reported[16];
+    int num_reported;
 };
 
 void tg_init(tg_t* g, arena_t* a, diag_t* d, src_loc_t loc, const spv_module_t* m, strbuf_t* out, const tg_hooks_t* hooks, void* user);
@@ -199,6 +203,31 @@ tg_expr_t tg_shuffle(tg_t* g, const spv_inst_t* i);
 // expressions with the same text in the C-like targets (operators, access paths,
 // constructors, conversions); false when the instruction is not one of them
 bool tg_common_expr(tg_t* g, const spv_inst_t* i, tg_expr_t* out);
+
+// --- shared backend helpers ---
+// error "<feature> is not supported by <target>" once per feature when ok is false; returns ok
+bool tg_need(tg_t* g, const char* feature, bool ok);
+// name of an atomic read-modify-write op, NULL for other ops; names in the order
+// exchange, compare-exchange, add, min, max, and, or, xor
+const char* tg_atomic_name(uint16_t op, const char* const names[8]);
+// scalar type name of a type; names: bool, int, uint, float (64-bit types: error)
+const char* tg_scalar_name(tg_t* g, uint32_t type, const char* const names[4]);
+// image type of an image or sampled image value
+const spv_inst_t* tg_image_type(tg_t* g, uint32_t id);
+// array or struct type
+bool tg_is_aggregate(tg_t* g, uint32_t type);
+// texture and sampler expressions of a (sampled) image value
+void tg_tex_smp(tg_t* g, uint32_t id, str_t* tex, str_t* smp);
+// outerProduct as a constructor of columns "a * b.x, a * b.y, ..." (hooks.type_name)
+tg_expr_t tg_outer_product(tg_t* g, const spv_inst_t* i);
+// '>>' with the signedness of the op: a cast when the operand has the other one;
+// names: int, uint, int vector prefix, uint vector prefix ("ivec" or "int")
+tg_expr_t tg_shift_right(tg_t* g, const spv_inst_t* i, bool arith, const char* const names[4]);
+// vertex position options at the end of a vertex shader: fixup (z from [-1, 1]
+// to [0, 1], to_gl: the other way) and flip (y = -y)
+void tg_pos_fixup(tg_t* g, const char* pos, bool fixup, bool to_gl, bool flip);
+// fixed names: the words in fixed, then the resource names of the reflection
+void tg_fix_resource_names(tg_t* g, const refl_bindings_t* b, const char* const* fixed, int num_fixed);
 
 // --- output ---
 void tg_line(tg_t* g, const char* fmt, ...);

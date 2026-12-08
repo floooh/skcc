@@ -15,28 +15,13 @@ typedef struct {
     uint32_t pos_var;           // gl_Position output, 0: none
     bool sample_vars;           // ES: GL_OES_sample_variables
     bool image_atomics;         // ES: GL_OES_shader_image_atomic
-    const char* reported[16];   // features with an error already
-    int num_reported;
 } gl_t;
 
 #define CTX(g) ((gl_t*)(g)->user)
 
 // error when a feature needs a newer GLSL version (es 0: not in GLSL ES)
 static bool need(gl_t* c, const char* feature, int core, int es) {
-    bool ok = c->es ? ((es > 0) && (c->version >= es)) : (c->version >= core);
-    if (!ok) {
-        for (int i = 0; i < c->num_reported; i++) {
-            if (strcmp(c->reported[i], feature) == 0) {
-                c->g.ok = false;
-                return false;
-            }
-        }
-        if (c->num_reported < 16) {
-            c->reported[c->num_reported++] = feature;
-        }
-        tg_error(&c->g, "%s is not supported by %s", feature, slang_name(c->slang));
-    }
-    return ok;
+    return tg_need(&c->g, feature, c->es ? ((es > 0) && (c->version >= es)) : (c->version >= core));
 }
 
 // --- types ---
@@ -507,15 +492,6 @@ static str_t sampled_name(gl_t* c, uint32_t si) {
     return STR("INVALID");
 }
 
-// image type of a sampled image or image value
-static const spv_inst_t* image_type_of(gl_t* c, uint32_t id) {
-    const spv_inst_t* t = tg_type(&c->g, id);
-    if (t && (t->op == SPV_OP_TYPE_SAMPLED_IMAGE)) {
-        t = def(c, t->ops[0]);
-    }
-    return t;
-}
-
 // coordinate with the depth reference value: vecN(coord, dref), for proj
 // vecN(coord, dref, q); only the components the image needs (SPIR-V allows more)
 static str_t dref_coord(gl_t* c, const spv_inst_t* it, uint32_t coord, uint32_t dref, bool proj) {
@@ -541,7 +517,7 @@ static tg_expr_t image_sample(gl_t* c, const spv_inst_t* i) {
                 (i->op == SPV_OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD) || (i->op == SPV_OP_IMAGE_SAMPLE_PROJ_DREF_EXPLICIT_LOD);
     bool proj = (i->op >= SPV_OP_IMAGE_SAMPLE_PROJ_IMPLICIT_LOD) && (i->op <= SPV_OP_IMAGE_SAMPLE_PROJ_DREF_EXPLICIT_LOD);
     tg_img_ops_t io = tg_image_ops(&c->g, i, dref ? 3 : 2);
-    const spv_inst_t* it = image_type_of(c, i->ops[0]);
+    const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
     bool cube_array_shadow = dref && (it->ops[1] == SPV_DIM_CUBE) && (it->ops[3] != 0);
     strbuf_t sb;
     sb_init(&sb, g->a);
@@ -583,7 +559,7 @@ static tg_expr_t image_op(gl_t* c, const spv_inst_t* i) {
     switch (i->op) {
         case SPV_OP_IMAGE_FETCH: {
             tg_img_ops_t io = tg_image_ops(&c->g, i, 2);
-            const spv_inst_t* it = image_type_of(c, i->ops[0]);
+            const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
             str_t img = sampled_name(c, i->ops[0]);
             str_t lod = io.sample ? arg(c, io.sample) : io.lod ? arg(c, io.lod) : STR("0");
             if (io.offset) {
@@ -628,7 +604,7 @@ static tg_expr_t image_op(gl_t* c, const spv_inst_t* i) {
         case SPV_OP_IMAGE_QUERY_SIZE_LOD:
             return tg_fmt(g, TG_PREC_POSTFIX, "textureSize(%.*s, %.*s)", STR_ARG(sampled_name(c, i->ops[0])), STR_ARG(arg(c, i->ops[1])));
         case SPV_OP_IMAGE_QUERY_SIZE: {
-            const spv_inst_t* it = image_type_of(c, i->ops[0]);
+            const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
             if (it->ops[5] == 2) {
                 return tg_call1(&c->g, "imageSize", i->ops[0]);
             }
@@ -641,7 +617,7 @@ static tg_expr_t image_op(gl_t* c, const spv_inst_t* i) {
             need(c, "textureQueryLevels", 430, 0);
             return tg_fmt(g, TG_PREC_POSTFIX, "textureQueryLevels(%.*s)", STR_ARG(sampled_name(c, i->ops[0])));
         case SPV_OP_IMAGE_QUERY_SAMPLES: {
-            const spv_inst_t* it = image_type_of(c, i->ops[0]);
+            const spv_inst_t* it = tg_image_type(&c->g, i->ops[0]);
             need(c, "textureSamples", 450, 0);
             if (it->ops[5] == 2) {
                 return tg_call1(&c->g, "imageSamples", i->ops[0]);
@@ -724,19 +700,8 @@ static tg_expr_t ext_inst(gl_t* c, const spv_inst_t* i) {
 }
 
 static const char* atomic_name(uint16_t op) {
-    switch (op) {
-        case SPV_OP_ATOMIC_EXCHANGE: return "Exchange";
-        case SPV_OP_ATOMIC_COMPARE_EXCHANGE: return "CompSwap";
-        case SPV_OP_ATOMIC_I_ADD: return "Add";
-        case SPV_OP_ATOMIC_S_MIN:
-        case SPV_OP_ATOMIC_U_MIN: return "Min";
-        case SPV_OP_ATOMIC_S_MAX:
-        case SPV_OP_ATOMIC_U_MAX: return "Max";
-        case SPV_OP_ATOMIC_AND: return "And";
-        case SPV_OP_ATOMIC_OR: return "Or";
-        case SPV_OP_ATOMIC_XOR: return "Xor";
-        default: return 0;
-    }
+    static const char* const names[8] = { "Exchange", "CompSwap", "Add", "Min", "Max", "And", "Or", "Xor" };
+    return tg_atomic_name(op, names);
 }
 
 static tg_expr_t atomic(gl_t* c, const spv_inst_t* i) {
@@ -811,19 +776,8 @@ static tg_expr_t logical(gl_t* c, const spv_inst_t* i, const char* op) {
 }
 
 static tg_expr_t shift_right(gl_t* c, const spv_inst_t* i, bool arith) {
-    tg_t* g = &c->g;
-    uint32_t t = def(c, i->ops[0])->type;
-    bool sgn = tg_is_signed(g, t);
-    if (sgn == arith) {
-        return tg_binop(&c->g, i, ">>", TG_PREC_SHIFT);
-    }
-    // shift with the other signedness
-    int n = tg_vec_size(g, t);
-    const char* to = arith ? ((n > 1) ? "ivec" : "int") : ((n > 1) ? "uvec" : "uint");
-    const char* back = arith ? ((n > 1) ? "uvec" : "uint") : ((n > 1) ? "ivec" : "int");
-    str_t ns = (n > 1) ? str_fmt(g->a, "%d", n) : STR("");
-    return tg_fmt(g, TG_PREC_POSTFIX, "%s%.*s(%s%.*s(%.*s) >> %.*s)", back, STR_ARG(ns), to, STR_ARG(ns), STR_ARG(arg(c, i->ops[0])),
-        STR_ARG(tg_operand(g, i->ops[1], TG_PREC_SHIFT + 1)));
+    static const char* const names[4] = { "int", "uint", "ivec", "uvec" };
+    return tg_shift_right(&c->g, i, arith, names);
 }
 
 // vector comparisons: functions
@@ -1069,12 +1023,7 @@ static void before_return(tg_t* g) {
     if ((c->stage != STAGE_VS) || !c->pos_var) {
         return;
     }
-    if (c->opts & INPUT_OPT_FIXUP_CLIPSPACE) {
-        tg_line(g, "gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;");
-    }
-    if (c->opts & INPUT_OPT_FLIP_VERT_Y) {
-        tg_line(g, "gl_Position.y = -gl_Position.y;");
-    }
+    tg_pos_fixup(g, "gl_Position", c->opts & INPUT_OPT_FIXUP_CLIPSPACE, true, c->opts & INPUT_OPT_FLIP_VERT_Y);
 }
 
 static bool reserved(str_t s) {
