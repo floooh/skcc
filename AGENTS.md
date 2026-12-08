@@ -2,14 +2,14 @@
 
 LLM maintained. The whole project is LLM generated and LLM maintained.
 
-skcc is a shader cross-compiler for sokol_gfx.h and a replacement for
-sokol-shdc. Read the specs in `.claude/spec/` before you change code:
+skcc is an experimental shader cross-compiler for sokol_gfx.h, a minimal
+alternative to sokol-shdc (not a replacement). Read the specs in `doc/spec/` before you change code:
 start with `00-overview.md` and `01-conventions.md`, then the spec of
 the module you work on. `11-milestones.md` has the order of work and status.
 
 ## Rules
 
-- Follow `.claude/spec/01-conventions.md` (layout, C style, memory, errors).
+- Follow `doc/spec/01-conventions.md` (layout, C style, memory, errors).
 - No external dependencies. Only the C standard library.
 - One `.h`/`.c` pair per module, `src/<group>/<module>.{h,c}`, one directory
   level under `src/`.

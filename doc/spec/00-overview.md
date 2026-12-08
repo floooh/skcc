@@ -2,7 +2,8 @@
 
 LLM maintained.
 
-skcc is a shader cross-compiler for sokol_gfx.h. It replaces sokol-shdc.
+skcc is an experimental shader cross-compiler for sokol_gfx.h, a minimal
+alternative to sokol-shdc (not a replacement).
 
 ## Goals
 
