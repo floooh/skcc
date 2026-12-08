@@ -144,22 +144,23 @@ static void dead_blocks(dce_t* c, spv_func_t* f) {
         if (!t) {
             continue;
         }
-        uint32_t targets[2 + 2 * 256];
-        int nt = 0;
+        // branch targets: OpBranch ops[0], OpBranchConditional ops[1..2], OpSwitch ops[1, 3, 5, ...]
+        int first = 0, step = 1, end = 0;
         if (t->op == SPV_OP_BRANCH) {
-            targets[nt++] = t->ops[0];
+            end = 1;
         } else if (t->op == SPV_OP_BRANCH_CONDITIONAL) {
-            targets[nt++] = t->ops[1];
-            targets[nt++] = t->ops[2];
+            first = 1;
+            end = 3;
         } else if (t->op == SPV_OP_SWITCH) {
-            for (int k = 1; (k < t->num_ops) && (nt < 2 + 2 * 256); k += 2) {
-                targets[nt++] = t->ops[k];
-            }
+            first = 1;
+            step = 2;
+            end = t->num_ops;
         }
-        for (int k = 0; k < nt; k++) {
-            if (state[targets[k]] != 1) {
-                state[targets[k]] = 1;
-                spv_block_t* s = find_block(f, targets[k]);
+        for (int k = first; k < end; k += step) {
+            uint32_t target = t->ops[k];
+            if (state[target] != 1) {
+                state[target] = 1;
+                spv_block_t* s = find_block(f, target);
                 SKCC_ASSERT(s);
                 stack[sp++] = s;
             }

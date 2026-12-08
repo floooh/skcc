@@ -154,6 +154,56 @@ TEST(inline_locals_per_call) {
     T_HAS("s = ");
 }
 
+TEST(inline_wrapper_in_continue_switch) {
+    // review repro: a wrapper loop in a continue block copied into a switch
+    T_OK("int next(int i) { if (i > 10) { return i + 2; } return i + 1; }\n",
+        "    float s = 0.0;\n"
+        "    for (int j = 0; j < mode; j = next(j)) {\n"
+        "        switch (j) { case 3: continue; default: s += 1.0; break; }\n"
+        "    }\n"
+        "    c = vec4(s);\n");
+}
+
+TEST(inline_return_after_leaving_if) {
+    // both arms of the 'if' leave the loop: its merge is unreachable, the
+    // return after the loop is still top-level (no wrapper loop)
+    T_OK("float f(float x) { for (int i = 0;; i++) { if (x < float(i)) { break; } else { x += 1.0; continue; } } return x * 2.0; }\n",
+        "    c = vec4(f(float(mode)));\n");
+    T_EQ_INT(FS_LOOPS(), 1);
+}
+
+TEST(inline_one_check_per_merge) {
+    // returns in the inner and the outer loop: one flag check per loop merge
+    T_OK("float g(int n) {\n"
+        "    for (int i = 0; i < 4; i++) {\n"
+        "        for (int j = 0; j < 4; j++) { if (i * j == n) { return 1.0; } }\n"
+        "        if (i == n) { return 2.0; }\n"
+        "    }\n"
+        "    return 3.0;\n"
+        "}\n",
+        "    c = vec4(g(mode));\n");
+    // two user 'if' and two checks
+    T_EQ_INT(pipe_count_op(pipe_module(&p, "fs"), SPV_OP_SELECTION_MERGE), 4);
+}
+
+TEST(inline_big_switch) {
+    // more cases than the old fixed successor buffers
+    char* funcs = (char*)arena_alloc(t_arena(), 32 * 1024);
+    int n = snprintf(funcs, 32 * 1024, "float big(int x) {\n    switch (x) {\n");
+    for (int i = 0; i < 600; i++) {
+        n += snprintf(funcs + n, (size_t)(32 * 1024 - n), "    case %d: return %d.0;\n", i, i % 7);
+    }
+    snprintf(funcs + n, (size_t)(32 * 1024 - n), "    default: break;\n    }\n    return -1.0;\n}\n");
+    char buf[40000];
+    snprintf(buf, sizeof(buf), VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n    c = vec4(big(mode));\n}\n@end\n@program p vs fs\n", funcs);
+    char* src = (char*)arena_alloc(t_arena(), strlen(buf) + 1);
+    memcpy(src, buf, strlen(buf) + 1);
+    p.no_opt = false;
+    T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND), "");
+    T_ASSERT(pipe_spirv_valid(pipe_module(&p, "fs")));
+    T_HAS("case 599:");
+}
+
 void suite_opt_inline(void) {
     RUN(inline_single_block);
     RUN(inline_top_level_return);
@@ -167,4 +217,8 @@ void suite_opt_inline(void) {
     RUN(inline_in_loop_parts);
     RUN(inline_discard);
     RUN(inline_locals_per_call);
+    RUN(inline_wrapper_in_continue_switch);
+    RUN(inline_return_after_leaving_if);
+    RUN(inline_one_check_per_merge);
+    RUN(inline_big_switch);
 }

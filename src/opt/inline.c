@@ -12,6 +12,11 @@ typedef struct {
     int num_blocks;
     int* idom;                  // -1: entry or unreachable
     int* depth;                 // dominator tree depth, -1: unreachable
+    int* succ_start;            // successors of block i: succ[succ_start[i] .. succ_start[i+1]]
+    int* succ;
+    int* merge_of;              // merge block index of a header, -1: no header
+    bool* breakable;            // header of a loop or switch
+    int* parent;                // enclosing construct of a header, -1: none, -2: not known yet
     uint32_t* map;              // callee id -> caller id (0: not mapped)
     uint32_t map_len;
 } il_t;
@@ -113,24 +118,49 @@ static int block_index(const il_t* c, uint32_t label) {
     return -1;
 }
 
-// successor block indices of a block, returns the count
-static int succs(const il_t* c, const spv_block_t* b, int* out, int max) {
-    const spv_inst_t* t = spv_block_terminator(b);
-    int n = 0;
-    if (!t) {
-        return 0;
-    }
-    if (t->op == SPV_OP_BRANCH) {
-        out[n++] = block_index(c, t->ops[0]);
-    } else if (t->op == SPV_OP_BRANCH_CONDITIONAL) {
-        out[n++] = block_index(c, t->ops[1]);
-        out[n++] = block_index(c, t->ops[2]);
-    } else if (t->op == SPV_OP_SWITCH) {
-        for (int k = 1; (k < t->num_ops) && (n < max); k += 2) {
-            out[n++] = block_index(c, t->ops[k]);
+// successors of all blocks (exact sizes) and the merge block of each header
+static void cfg(il_t* c) {
+    int n = c->num_blocks;
+    c->succ_start = ARENA_NEW_N(c->a, int, n + 1);
+    c->merge_of = ARENA_NEW_N(c->a, int, n);
+    c->breakable = ARENA_NEW_N(c->a, bool, n);
+    c->parent = ARENA_NEW_N(c->a, int, n);
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        const spv_inst_t* t = spv_block_terminator(c->blocks[i]);
+        c->succ_start[i] = total;
+        if (t && (t->op == SPV_OP_BRANCH)) {
+            total += 1;
+        } else if (t && (t->op == SPV_OP_BRANCH_CONDITIONAL)) {
+            total += 2;
+        } else if (t && (t->op == SPV_OP_SWITCH)) {
+            total += t->num_ops / 2;
         }
     }
-    return n;
+    c->succ_start[n] = total;
+    c->succ = ARENA_NEW_N(c->a, int, SKCC_MAX(total, 1));
+    for (int i = 0; i < n; i++) {
+        const spv_inst_t* t = spv_block_terminator(c->blocks[i]);
+        int k = c->succ_start[i];
+        if (t && (t->op == SPV_OP_BRANCH)) {
+            c->succ[k++] = block_index(c, t->ops[0]);
+        } else if (t && (t->op == SPV_OP_BRANCH_CONDITIONAL)) {
+            c->succ[k++] = block_index(c, t->ops[1]);
+            c->succ[k++] = block_index(c, t->ops[2]);
+        } else if (t && (t->op == SPV_OP_SWITCH)) {
+            for (int q = 1; q < t->num_ops; q += 2) {
+                c->succ[k++] = block_index(c, t->ops[q]);
+            }
+        }
+        const spv_inst_t* mi = t ? t->prev : 0;
+        c->merge_of[i] = -1;
+        c->breakable[i] = false;
+        c->parent[i] = -2;
+        if (mi && ((mi->op == SPV_OP_LOOP_MERGE) || (mi->op == SPV_OP_SELECTION_MERGE))) {
+            c->merge_of[i] = block_index(c, mi->ops[0]);
+            c->breakable[i] = (mi->op == SPV_OP_LOOP_MERGE) || (t->op == SPV_OP_SWITCH);
+        }
+    }
 }
 
 static int intersect(const il_t* c, const int* order, int a, int b) {
@@ -148,6 +178,8 @@ static int intersect(const il_t* c, const int* order, int a, int b) {
 // immediate dominators (Cooper, Harvey, Kennedy) and tree depths
 static void dominators(il_t* c) {
     int n = c->num_blocks;
+    cfg(c);
+    int num_edges = c->succ_start[n];
     c->idom = ARENA_NEW_N(c->a, int, n);
     c->depth = ARENA_NEW_N(c->a, int, n);
     int* order = ARENA_NEW_N(c->a, int, n);     // reverse postorder index
@@ -155,16 +187,35 @@ static void dominators(il_t* c) {
     int* stack = ARENA_NEW_N(c->a, int, n);
     int* next = ARENA_NEW_N(c->a, int, n);
     bool* seen = ARENA_NEW_N(c->a, bool, n);
-    int max_s = 2 + 2 * 256;
-    int* sv = ARENA_NEW_N(c->a, int, (size_t)n * (size_t)max_s);
-    int* ns = ARENA_NEW_N(c->a, int, n);
+    // predecessor lists
+    int* pred_start = ARENA_NEW_N(c->a, int, n + 1);
+    int* pred_fill = ARENA_NEW_N(c->a, int, n);
+    int* pred = ARENA_NEW_N(c->a, int, SKCC_MAX(num_edges, 1));
+    for (int i = 0; i <= n; i++) {
+        pred_start[i] = 0;
+    }
+    for (int i = 0; i < num_edges; i++) {
+        if (c->succ[i] >= 0) {
+            pred_start[c->succ[i] + 1]++;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        pred_start[i + 1] += pred_start[i];
+        pred_fill[i] = pred_start[i];
+    }
+    for (int b = 0; b < n; b++) {
+        for (int k = c->succ_start[b]; k < c->succ_start[b + 1]; k++) {
+            if (c->succ[k] >= 0) {
+                pred[pred_fill[c->succ[k]]++] = b;
+            }
+        }
+    }
     for (int i = 0; i < n; i++) {
         c->idom[i] = -1;
         c->depth[i] = -1;
         order[i] = -1;
         seen[i] = false;
-        next[i] = 0;
-        ns[i] = succs(c, c->blocks[i], &sv[i * max_s], max_s);
+        next[i] = c->succ_start[i];
     }
     // iterative DFS for the postorder
     int sp = 0, num_post = 0;
@@ -172,8 +223,8 @@ static void dominators(il_t* c) {
     seen[0] = true;
     while (sp > 0) {
         int b = stack[sp - 1];
-        if (next[b] < ns[b]) {
-            int s = sv[b * max_s + next[b]++];
+        if (next[b] < c->succ_start[b + 1]) {
+            int s = c->succ[next[b]++];
             if ((s >= 0) && !seen[s]) {
                 seen[s] = true;
                 stack[sp++] = s;
@@ -183,7 +234,6 @@ static void dominators(il_t* c) {
             sp--;
         }
     }
-    // rpo[] holds the postorder: reverse it
     for (int i = 0; i < num_post / 2; i++) {
         int t = rpo[i];
         rpo[i] = rpo[num_post - 1 - i];
@@ -199,16 +249,10 @@ static void dominators(il_t* c) {
         for (int r = 1; r < num_post; r++) {
             int b = rpo[r];
             int nd = -1;
-            // predecessors: blocks with b as a successor
-            for (int p = 0; p < n; p++) {
-                if ((order[p] < 0) || (c->idom[p] < 0)) {
-                    continue;
-                }
-                for (int k = 0; k < ns[p]; k++) {
-                    if (sv[p * max_s + k] == b) {
-                        nd = (nd < 0) ? p : intersect(c, order, p, nd);
-                        break;
-                    }
+            for (int k = pred_start[b]; k < pred_start[b + 1]; k++) {
+                int p = pred[k];
+                if ((order[p] >= 0) && (c->idom[p] >= 0)) {
+                    nd = (nd < 0) ? p : intersect(c, order, p, nd);
                 }
             }
             if ((nd >= 0) && (c->idom[b] != nd)) {
@@ -234,36 +278,44 @@ static bool dominates(const il_t* c, int a, int b) {
     return a == b;
 }
 
-// merge label of a header block, 0 when the block is no header
-static uint32_t header_merge(const spv_block_t* b, bool* breakable) {
-    const spv_inst_t* t = spv_block_terminator(b);
-    const spv_inst_t* mi = t ? t->prev : 0;
-    if (mi && (mi->op == SPV_OP_LOOP_MERGE)) {
-        *breakable = true;
-        return mi->ops[0];
+static bool inside(il_t* c, int h, int b);
+
+// enclosing construct of header h (memoized), -1: none
+static int parent_of(il_t* c, int h) {
+    if (c->parent[h] == -2) {
+        int best = -1;
+        for (int o = 0; o < c->num_blocks; o++) {
+            if ((o != h) && (c->merge_of[o] >= 0) && inside(c, o, h) && ((best < 0) || (c->depth[o] > c->depth[best]))) {
+                best = o;
+            }
+        }
+        c->parent[h] = best;
     }
-    if (mi && (mi->op == SPV_OP_SELECTION_MERGE)) {
-        *breakable = (t->op == SPV_OP_SWITCH);
-        return mi->ops[0];
+    return c->parent[h];
+}
+
+// true when block b is in the construct of header h. The dominance rule
+// alone fails for an unreachable merge (both arms of an 'if' leave a
+// loop): b must also be in the construct around h.
+static bool inside(il_t* c, int h, int b) {
+    int mi = c->merge_of[h];
+    if ((mi < 0) || (h == b) || !dominates(c, h, b) || (mi == b) || dominates(c, mi, b)) {
+        return false;
     }
-    return 0;
+    int p = parent_of(c, h);
+    return (p < 0) || inside(c, p, b);
 }
 
 // innermost construct around block b (not the construct of b itself when
 // b is its header); breakable_only: only loops and switches. -1: none
-static int innermost(const il_t* c, int b, bool breakable_only) {
+static int innermost(il_t* c, int b, bool breakable_only) {
     int best = -1;
     for (int h = 0; h < c->num_blocks; h++) {
-        bool brk = false;
-        uint32_t merge = header_merge(c->blocks[h], &brk);
-        if (!merge || (h == b) || (breakable_only && !brk)) {
+        if ((breakable_only && !c->breakable[h]) || !inside(c, h, b)) {
             continue;
         }
-        int mi = block_index(c, merge);
-        if (dominates(c, h, b) && (mi != b) && !dominates(c, mi, b)) {
-            if ((best < 0) || (c->depth[h] > c->depth[best])) {
-                best = h;
-            }
+        if ((best < 0) || (c->depth[h] > c->depth[best])) {
+            best = h;
         }
     }
     return best;
@@ -378,6 +430,7 @@ static void inline_call(il_t* c, spv_block_t* blk, spv_inst_t* call) {
             spv_list_insert_before(&blk->insts, call, clone_inst(c, i));
         }
         spv_list_remove(&blk->insts, call);
+        m->defs.items[call->id] = 0;
         if (!is_void) {
             replace_uses(c->caller, c->a, call->id, value);
         }
@@ -393,6 +446,7 @@ static void inline_call(il_t* c, spv_block_t* blk, spv_inst_t* call) {
         i = nx;
     }
     spv_list_remove(&blk->insts, call);
+    m->defs.items[call->id] = 0;    // form 3 defines it again (the result load)
     insert_block_after(c->caller, blk, after);
     dominators(c);
     bool top_level_return = (num_returns == 0) || ((num_returns == 1) && (innermost(c, ret_block, false) < 0));
@@ -470,53 +524,51 @@ static void inline_call(il_t* c, spv_block_t* blk, spv_inst_t* call) {
             }
             uint32_t st[2] = { flag_var, spv_const_bool(m, true) };
             append(m, nbk, SPV_OP_STORE, 0, 0, st, 2);
-            bool brk = false;
-            target = map_id(c, header_merge(c->blocks[x], &brk));
+            target = clones[c->merge_of[x]]->label;
             check[x] = true;
         }
         append(m, nbk, SPV_OP_BRANCH, 0, 0, &target, 1);
     }
-    // flag checks at the merge blocks, inner constructs first
-    for (bool again = true; again;) {
-        again = false;
-        for (int x = 0; x < c->num_blocks; x++) {
-            if (!check[x]) {
-                continue;
+    // flag checks at the merge blocks, deepest construct first, once each
+    for (;;) {
+        int x = -1;
+        for (int q = 0; q < c->num_blocks; q++) {
+            if (check[q] && ((x < 0) || (c->depth[q] > c->depth[x]))) {
+                x = q;
             }
-            check[x] = false;
-            int parent = innermost(c, x, true);
-            uint32_t outer = after->label;
-            if (parent >= 0) {
-                bool brk = false;
-                outer = map_id(c, header_merge(c->blocks[parent], &brk));
-                check[parent] = true;
-                again = true;
-            }
-            bool brk = false;
-            int mi = block_index(c, header_merge(c->blocks[x], &brk));
-            spv_block_t* mb = clones[mi];
-            // lowering never makes a merge block a loop header (back edges would skip the check)
-            const spv_inst_t* mt = spv_block_terminator(mb);
-            SKCC_ASSERT(!mt || !mt->prev || (mt->prev->op != SPV_OP_LOOP_MERGE));
-            // the merge block keeps its label and becomes the check:
-            // if (flag) { break outer } else { old merge block }
-            spv_block_t* rest = new_block(m, spv_new_id(m));
-            rest->insts = mb->insts;
-            memset(&mb->insts, 0, sizeof(mb->insts));
-            spv_block_t* brk_b = new_block(m, spv_new_id(m));
-            uint32_t fv = spv_new_id(m);
-            uint32_t ld[1] = { flag_var };
-            append(m, mb, SPV_OP_LOAD, spv_type_bool(m), fv, ld, 1);
-            uint32_t sm[2] = { rest->label, 0 };
-            append(m, mb, SPV_OP_SELECTION_MERGE, 0, 0, sm, 2);
-            uint32_t bc[3] = { fv, brk_b->label, rest->label };
-            append(m, mb, SPV_OP_BRANCH_CONDITIONAL, 0, 0, bc, 3);
-            append(m, brk_b, SPV_OP_BRANCH, 0, 0, &outer, 1);
-            insert_block_after(c->caller, mb, brk_b);
-            insert_block_after(c->caller, brk_b, rest);
-            if (cur == mb) {
-                cur = rest;
-            }
+        }
+        if (x < 0) {
+            break;
+        }
+        check[x] = false;
+        int parent = innermost(c, x, true);
+        uint32_t outer = after->label;
+        if (parent >= 0) {
+            outer = clones[c->merge_of[parent]]->label;
+            check[parent] = true;
+        }
+        spv_block_t* mb = clones[c->merge_of[x]];
+        // lowering never makes a merge block a loop header (back edges would skip the check)
+        const spv_inst_t* mt = spv_block_terminator(mb);
+        SKCC_ASSERT(!mt || !mt->prev || (mt->prev->op != SPV_OP_LOOP_MERGE));
+        // the merge block keeps its label and becomes the check:
+        // if (flag) { break outer } else { old merge block }
+        spv_block_t* rest = new_block(m, spv_new_id(m));
+        rest->insts = mb->insts;
+        memset(&mb->insts, 0, sizeof(mb->insts));
+        spv_block_t* brk_b = new_block(m, spv_new_id(m));
+        uint32_t fv = spv_new_id(m);
+        uint32_t ld[1] = { flag_var };
+        append(m, mb, SPV_OP_LOAD, spv_type_bool(m), fv, ld, 1);
+        uint32_t sm[2] = { rest->label, 0 };
+        append(m, mb, SPV_OP_SELECTION_MERGE, 0, 0, sm, 2);
+        uint32_t bc[3] = { fv, brk_b->label, rest->label };
+        append(m, mb, SPV_OP_BRANCH_CONDITIONAL, 0, 0, bc, 3);
+        append(m, brk_b, SPV_OP_BRANCH, 0, 0, &outer, 1);
+        insert_block_after(c->caller, mb, brk_b);
+        insert_block_after(c->caller, brk_b, rest);
+        if (cur == mb) {
+            cur = rest;
         }
     }
     if (wrap) {

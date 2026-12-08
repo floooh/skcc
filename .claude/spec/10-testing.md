@@ -84,7 +84,9 @@ with the skcc header and with the sokol-shdc header. A forced include
 replaces `sg_commit` and `sapp_frame_duration` (fixed 1/60 s), dumps the
 framebuffer at frame 20, and a small tool compares the dumps. The sample
 sources are not changed. Milestone 5 result: 22 samples equal (max delta 1),
-sdf-sapp differs in 3 edge pixels (float order in a raymarcher).
+sdf-sapp differs in 3 edge pixels (float order in a raymarcher): each
+pixel is next to a large jump in the reference image, the generated code
+is equal by inspection, and with `--x-no-opt` the image is equal.
 
 ## Runtime test
 

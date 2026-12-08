@@ -738,6 +738,8 @@ static void emit_switch(tg_t* g, const spv_inst_t* term, uint32_t merge) {
     }
     tg_scope_t sc = { false, merge, 0, 0 };
     g->scopes[g->num_scopes++] = sc;
+    bool saved_nb = g->no_break;
+    g->no_break = false;
     for (int t = 0; t < num; t++) {
         for (int k = 2; k + 1 < term->num_ops; k += 2) {
             if (term->ops[k + 1] == targets[t]) {
@@ -778,6 +780,7 @@ static void emit_switch(tg_t* g, const spv_inst_t* term, uint32_t merge) {
             close_block(g);
         }
     }
+    g->no_break = saved_nb;
     g->num_scopes--;
     close_block(g);
 }
@@ -883,11 +886,15 @@ static void emit_loop(tg_t* g, const spv_block_t* b, const spv_inst_t* lm) {
     open_block(g);
     tg_scope_t sc = { true, merge, cont, b->label };
     g->scopes[g->num_scopes++] = sc;
+    // 'break' in a nested loop leaves that loop, also in a copied continue block
+    bool saved_nb = g->no_break;
+    g->no_break = false;
     uint32_t next = block_body(g, b, cont);
     walk(g, next, cont);
     if (cont != b->label) {
         walk(g, cont, b->label);
     }
+    g->no_break = saved_nb;
     g->num_scopes--;
     close_block(g);
 }

@@ -177,6 +177,41 @@ TEST(spv_strings) {
     T_EQ_INT(w.items[0], 0);
 }
 
+TEST(spv_id_operands_strings) {
+    // OpEntryPoint: model, function id, name, interface ids; the ids after
+    // the name are found for names of 1 to 5 characters (word boundaries)
+    static const char* names[] = { "m", "abc", "main", "abcde" };
+    for (int n = 0; n < 4; n++) {
+        spv_words_t w = { 0 };
+        arr_push(t_arena(), &w, 4u);    // Fragment
+        arr_push(t_arena(), &w, 10u);
+        spv_put_str(t_arena(), &w, str_from_cstr(names[n]));
+        arr_push(t_arena(), &w, 11u);
+        arr_push(t_arena(), &w, 12u);
+        spv_inst_t inst = { 0 };
+        inst.op = SPV_OP_ENTRY_POINT;
+        inst.ops = w.items;
+        inst.num_ops = w.len;
+        int idx[8];
+        int num = spv_id_operands(&inst, idx);
+        T_EQ_INT(num, 3);
+        T_EQ_INT(inst.ops[idx[0]], 10);
+        T_EQ_INT(inst.ops[idx[1]], 11);
+        T_EQ_INT(inst.ops[idx[2]], 12);
+    }
+    // OpName: one id, then the string
+    spv_words_t w = { 0 };
+    arr_push(t_arena(), &w, 7u);
+    spv_put_str(t_arena(), &w, STR("name"));
+    spv_inst_t nm = { 0 };
+    nm.op = SPV_OP_NAME;
+    nm.ops = w.items;
+    nm.num_ops = w.len;
+    int idx[8];
+    T_EQ_INT(spv_id_operands(&nm, idx), 1);
+    T_EQ_INT(idx[0], 0);
+}
+
 TEST(spv_blocks) {
     init();
     uint32_t vd = spv_type_void(&mod);
@@ -315,6 +350,7 @@ void suite_spirv_spv(void) {
     RUN(spv_unique_constants);
     RUN(spv_module_insts);
     RUN(spv_strings);
+    RUN(spv_id_operands_strings);
     RUN(spv_blocks);
     RUN(spv_write_header);
     RUN(spv_round_trip);
