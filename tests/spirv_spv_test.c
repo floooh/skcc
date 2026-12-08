@@ -261,6 +261,20 @@ TEST(spv_read_errors) {
     uint32_t unknown[6] = { SPV_MAGIC, SPV_VERSION_1_0, 0, 1, 0, (1u << 16) | 0x7FFF };
     T_ASSERT(!spv_read(&m2, t_arena(), unknown, 6, &err));
     T_ASSERT(strstr(sb_str(&err).ptr, "unsupported opcode") != 0);
+    // OpLoad with a word count too small for its result type and id
+    sb_clear(&err);
+    uint32_t short_load[7] = { SPV_MAGIC, SPV_VERSION_1_0, 0, 5, 0, (2u << 16) | SPV_OP_LOAD, 1 };
+    T_ASSERT(!spv_read(&m2, t_arena(), short_load, 7, &err));
+    T_ASSERT(strstr(sb_str(&err).ptr, "bad instruction OpLoad") != 0);
+    // result id 0
+    sb_clear(&err);
+    uint32_t zero_id[7] = { SPV_MAGIC, SPV_VERSION_1_0, 0, 5, 0, (2u << 16) | SPV_OP_TYPE_VOID, 0 };
+    T_ASSERT(!spv_read(&m2, t_arena(), zero_id, 7, &err));
+    // id bound larger than the binary allows
+    sb_clear(&err);
+    uint32_t big_bound[5] = { SPV_MAGIC, SPV_VERSION_1_0, 0, 0xFFFFFFFFu, 0 };
+    T_ASSERT(!spv_read(&m2, t_arena(), big_bound, 5, &err));
+    T_ASSERT(strstr(sb_str(&err).ptr, "bad id bound") != 0);
 }
 
 TEST(spv_dump_text) {

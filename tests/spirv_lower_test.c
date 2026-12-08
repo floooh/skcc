@@ -182,6 +182,11 @@ TEST(lower_locations) {
     T_EQ_INT(deco(named("i"), SPV_DECO_FLAT), -2);
     T_EQ_INT(deco(named("x"), SPV_DECO_COMPONENT), 2);
     T_EQ_INT(deco(named("a"), SPV_DECO_FLAT), -1);
+    // no free range of automatic locations
+    T_EQ_CSTR(lower(STAGE_VS,
+        "layout(location=1) in vec4 a[255];\nin vec4 b[2];\n"
+        "void main() { gl_Position = a[0] + b[1]; }\n"),
+        "no free location for 'b'");
 }
 
 TEST(lower_resources) {
@@ -301,6 +306,15 @@ TEST(lower_opaque_params) {
         "void put(writeonly image2D i) { imageStore(i, ivec2(0), vec4(1.0)); }\n"
         "void main() { put(img); }\n"),
         "image with a format qualifier can't be a function argument");
+    T_EQ_CSTR(lower(STAGE_CS,
+        "layout(binding=0, rgba8) uniform readonly image2D imgs[2];\n"
+        "void get(readonly image2D i[2]) { imageLoad(i[0], ivec2(0)); }\n"
+        "void main() { get(imgs); }\n"),
+        "image with a format qualifier can't be a function argument");
+    LOWER(STAGE_CS,
+        "layout(binding=0) uniform writeonly image2D imgs[2];\n"
+        "void put(writeonly image2D i[2]) { imageStore(i[1], ivec2(0), vec4(1.0)); }\n"
+        "void main() { put(imgs); }\n");
 }
 
 TEST(lower_short_circuit) {
@@ -417,6 +431,22 @@ TEST(lower_globals) {
         }
     }
     T_ASSERT(st != 0);
+    // a function called only by a global initializer is lowered
+    LOWER(STAGE_FS,
+        "layout(location=0) out vec4 c;\n"
+        "float helper() { return 2.0; }\nfloat g = helper();\n"
+        "void main() { c = vec4(g); }\n");
+    T_ASSERT(named("helper") != 0);
+    T_EQ_INT(count_op(SPV_OP_FUNCTION_CALL), 1);
+}
+
+TEST(lower_lvalues) {
+    // a scalar with a one-component swizzle is the scalar itself
+    LOWER(STAGE_FS,
+        "layout(location=0) out vec4 c;\n"
+        "void set(out float x) { x = 3.0; }\n"
+        "void main() { float f; f.x = 2.0; set(f.x); vec4 v; v.x.x = f; v.yzw = vec3(f.xx, f); c = v; }\n");
+    T_EQ_CSTR(lower(STAGE_FS, "void main() { float f; f.xx = vec2(1.0); }\n"), "assignment: swizzle with repeated components is not an l-value");
 }
 
 TEST(lower_capabilities) {
@@ -447,5 +477,6 @@ void suite_spirv_lower(void) {
     RUN(lower_images);
     RUN(lower_spec_constants);
     RUN(lower_globals);
+    RUN(lower_lvalues);
     RUN(lower_capabilities);
 }

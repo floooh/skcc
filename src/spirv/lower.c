@@ -714,7 +714,10 @@ static bool lval(lw_t* l, ast_node_t* n, lval_t* out) {
                 swz[i] = (base.swz_len > 0) ? base.swz[n->swizzle[i]] : n->swizzle[i];
             }
             if (types_is_scalar(base.t)) {
-                lval_of_value(out, swizzle_value(l, lval_load(l, &base), base.t, swz, n->swizzle_len));
+                // 'f.x' is 'f' itself; longer swizzles of a scalar are values
+                if (n->swizzle_len > 1) {
+                    lval_of_value(out, swizzle_value(l, lval_load(l, &base), base.t, swz, n->swizzle_len));
+                }
                 return true;
             }
             out->swz_len = 0;
@@ -1467,9 +1470,9 @@ static uint32_t image_call(lw_t* l, ast_node_t* n, builtin_fn_t fn) {
     for (int i = 1; i < na; i++) {
         v[i] = expr(l, args[i]);
     }
-    lval_t lv;
-    bool unknown = lval(l, args[0], &lv) && !lv.is_value && (lv.format == 0);
-    v[0] = lval_load(l, &lv);
+    v[0] = expr(l, args[0]);
+    // format operand of the OpTypeImage
+    bool unknown = (spv_def(l->m, spv_def(l->m, v[0])->type)->ops[6] == 0);
     imgops_t io;
     memset(&io, 0, sizeof(io));
     switch (fn) {
@@ -2256,7 +2259,12 @@ static void io_var(lw_t* l, sym_t* s) {
             while ((loc + n <= 256) && !locs_free(used, loc, n)) {
                 loc++;
             }
-            mark_locs(used, loc, n);
+            if (loc + n > 256) {
+                error(l, s->loc, "no free location for '%s'", str_cstr(l->a, s->name));
+                loc = 0;
+            } else {
+                mark_locs(used, loc, n);
+            }
         }
         spv_decorate1(l->m, v->ptr, SPV_DECO_LOCATION, (uint32_t)loc);
     }

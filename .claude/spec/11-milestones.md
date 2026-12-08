@@ -18,3 +18,4 @@ LLM maintained. Update the status column when a milestone changes.
 
 - Each milestone keeps the tests green.
 - Code size check at each milestone (`wc -l src/*/*.[ch]`), target in `00-overview.md`.
+- After each milestone: a medium-effort code review of `src/`. Fix the findings (with tests) before the next milestone starts.

@@ -420,6 +420,11 @@ bool spv_read(spv_module_t* m, arena_t* a, const uint32_t* words, int num_words,
     m->version = words[1];
     m->generator = words[2];
     uint32_t bound = words[3];
+    // each result id needs an instruction of at least 2 words
+    if ((bound == 0) || (bound > (uint32_t)num_words)) {
+        sb_printf(err, "bad id bound %u", bound);
+        return false;
+    }
     while (m->bound < bound) {
         spv_new_id(m);
     }
@@ -438,6 +443,10 @@ bool spv_read(spv_module_t* m, arena_t* a, const uint32_t* words, int num_words,
             sb_printf(err, "unsupported opcode %d at word %d", op, pos);
             return false;
         }
+        if ((int)wc - 1 < res) {
+            sb_printf(err, "bad instruction %s at word %d", spv_op_name(op), pos);
+            return false;
+        }
         const uint32_t* w = words + pos + 1;
         int n = (int)wc - 1;
         uint32_t type = 0;
@@ -452,7 +461,7 @@ bool spv_read(spv_module_t* m, arena_t* a, const uint32_t* words, int num_words,
             w += 1;
             n -= 1;
         }
-        if ((n < 0) || (id >= bound)) {
+        if ((id >= bound) || ((res > 0) && (id == 0))) {
             sb_printf(err, "bad instruction %s at word %d", spv_op_name(op), pos);
             return false;
         }

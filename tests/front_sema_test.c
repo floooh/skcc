@@ -301,6 +301,10 @@ TEST(sema_calls) {
                        " void f(writeonly image2D x) {}";
     T_EQ_CSTR(expr(imgs, "f(b[1])"), "void");
     T_EQ_CSTR(expr(imgs, "f(a)"), "error: image with a format qualifier can't be a function argument");
+    const char* arrs = "layout(binding=0, r32f) uniform image2D a[2]; layout(binding=2) uniform writeonly image2D b[2];"
+                       " void f(writeonly image2D x[2]) {}";
+    T_EQ_CSTR(expr(arrs, "f(b)"), "void");
+    T_EQ_CSTR(expr(arrs, "f(a)"), "error: image with a format qualifier can't be a function argument");
 }
 
 TEST(sema_builtin_calls) {
@@ -370,6 +374,11 @@ TEST(sema_functions) {
     T_EQ_CSTR(fs("void f(); void main() {}"), "");
     T_EQ_CSTR(fs("int f(int); void main() { f(1); } int f(int x) { return x; }"), "");
     T_EQ_CSTR(fs("void main() {} void main() {}"), "redefinition of function 'main'");
+    // functions called by global initializers count as calls from main
+    T_EQ_CSTR(fs("float h(); float g = h(); void main() {}"), "function 'h' is called but not defined");
+    T_EQ_CSTR(fs("float h() { return 1.0; } float g = h(); void main() {}"), "");
+    T_ASSERT((sema.main->calls.len == 1) && str_eq_cstr(sema.main->calls.items[0]->name, "h"));
+    T_EQ_CSTR(fs("float h(); float g = h(); void main() {} float h() { return g; }"), "");
     T_EQ_CSTR(fs("int f(int x) { return g(x); } void main() {}"), "no function 'g'");
     T_EQ_CSTR(fs("int g(int x); int f(int x) { return g(x); } int g(int x) { return f(x); } void main() { f(1); }"),
         "function 'g' is recursive (recursion is not allowed)");

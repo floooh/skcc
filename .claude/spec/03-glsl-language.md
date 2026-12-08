@@ -201,9 +201,12 @@ Rules:
   the first label), `return` types, `discard` only in fragment shaders.
 - Opaque arguments of user functions: a sampler constructor
   (`sampler2D(t, s)`) must appear at its point of use, not as an argument
-  of a user function. An image with a format qualifier can't be an
-  argument (parameters have no format, so the SPIR-V types would differ;
-  glslang makes invalid SPIR-V here).
+  of a user function. An image (or array of images) with a format
+  qualifier can't be an argument (parameters have no format, so the SPIR-V
+  types would differ; glslang makes invalid SPIR-V here). Memory
+  qualifiers are allowed on image and image array parameters.
+- Calls in global initializers count as calls from `main` (the
+  initializers run at the start of `main`).
 - Final checks: `void main()` exists, called functions are defined, no
   recursion, implicitly sized arrays have a size.
 

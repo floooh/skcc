@@ -31,6 +31,7 @@ typedef struct {
     block_defaults_t buffer_defaults;
     ARR(ast_node_t*) blocks;    // declared interface blocks (duplicate block names)
     sym_list_t implicit;        // implicitly sized arrays
+    sym_list_t global_calls;    // functions called by global initializers (run in main)
     bool has_push_constant;
     bool local_size_set[3];
     bool local_size_declared;   // a local_size_* layout was seen
@@ -1415,20 +1416,21 @@ static int user_funcs(ctx_t* c, str_t name, sym_t** out, int max) {
     return n;
 }
 
+static void add_unique(arena_t* a, sym_list_t* l, sym_t* s) {
+    for (int i = 0; i < l->len; i++) {
+        if (l->items[i] == s) {
+            return;
+        }
+    }
+    arr_push(a, l, s);
+}
+
 static void add_call(ctx_t* c, sym_t* callee, src_loc_t loc) {
     if (!callee->used) {
         callee->call_loc = loc;
     }
     callee->used = true;
-    if (!c->func) {
-        return;
-    }
-    for (int i = 0; i < c->func->calls.len; i++) {
-        if (c->func->calls.items[i] == callee) {
-            return;
-        }
-    }
-    arr_push(c->a, &c->func->calls, callee);
+    add_unique(c->a, c->func ? &c->func->calls : &c->global_calls, callee);
 }
 
 static const type_t* check_builtin_args(ctx_t* c, ast_node_t* n, const builtin_sig_t* sig) {
@@ -1560,7 +1562,11 @@ static const type_t* check_call(ctx_t* c, ast_node_t* n) {
                 return 0;
             }
             // parameters have no image format: the SPIR-V image types would differ
-            if (args[i]->ty->kind == TYPE_IMAGE) {
+            const type_t* at = args[i]->ty;
+            while (at->kind == TYPE_ARRAY) {
+                at = at->elem;
+            }
+            if (at->kind == TYPE_IMAGE) {
                 const ast_node_t* root = args[i];
                 while (root->kind == AST_INDEX) {
                     root = root->a;
@@ -2786,7 +2792,11 @@ static void declare_function(ctx_t* c, ast_node_t* n) {
             error(c, p->loc, "opaque parameters can only be 'in'");
             return;
         }
-        if ((q & MEMORY_QUALS) && (t->kind != TYPE_IMAGE)) {
+        const type_t* et = t;
+        while (et->kind == TYPE_ARRAY) {
+            et = et->elem;
+        }
+        if ((q & MEMORY_QUALS) && (et->kind != TYPE_IMAGE)) {
             error(c, p->loc, "memory qualifiers can only be used on image parameters");
             return;
         }
@@ -3282,6 +3292,12 @@ static void final_checks(ctx_t* c) {
         sym_t* f = s->funcs.items[i];
         if (f->used && !f->def) {
             error(c, f->call_loc, "function '%s' is called but not defined", cname(c, f->name));
+        }
+    }
+    // global initializers run at the start of main
+    if (s->main) {
+        for (int i = 0; i < c->global_calls.len; i++) {
+            add_unique(c->a, &s->main->calls, c->global_calls.items[i]);
         }
     }
     uint8_t* color = ARENA_NEW_N(c->a, uint8_t, s->funcs.len + 1);
