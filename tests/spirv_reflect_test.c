@@ -266,8 +266,8 @@ TEST(reflect_reserved_names) {
         "void main() { gl_Position = position + min + normalize; mix = filter_x; }\n"
         "@end\n"
         "@fs fs\n"
-        "struct item_t { vec4 max; };\n"
-        "layout(binding=0) readonly buffer sb { item_t items[]; };\n"
+        "struct sign { vec4 max; };\n"
+        "layout(binding=0) readonly buffer sb { sign items[]; };\n"
         "in vec4 mix;\n"
         "out vec4 frag_color;\n"
         "void main() { frag_color = mix + items[0].max; }\n"
@@ -283,6 +283,7 @@ TEST(reflect_reserved_names) {
     T_EQ_CSTR(ub->layout.items[0].name, "_min");
     T_EQ_CSTR(ub->layout.items[1].name, "filter_x");
     T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].items[0].name, "_max");
+    T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].struct_name, "_sign");
 }
 
 // resource errors point at the declaration, not at the snippet

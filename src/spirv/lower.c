@@ -315,7 +315,7 @@ static uint32_t struct_type(lw_t* l, const type_t* t, uint8_t rule, bool rm) {
     }
     uint32_t id = spv_type_distinct(l->m, SPV_OP_TYPE_STRUCT, mids, t->num_members);
     if (t->name.len > 0) {
-        spv_name(l->m, id, t->name);
+        spv_name(l->m, id, shdc_name(l, t->name));
     }
     int offset = 0;
     for (int i = 0; i < t->num_members; i++) {
