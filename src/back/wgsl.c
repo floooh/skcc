@@ -12,7 +12,7 @@ typedef struct {
     stage_t stage;
     bool has_in, has_out;
     str_t mask_in, mask_out;    // gl_SampleMaskIn, gl_SampleMask: local arrays
-    bool dual_source;           // fragment outputs with @blend_src
+    bool dual_source;           // a fragment output with Index 1 (@blend_src)
     uint64_t* atomic_member;    // by struct id: one bit per member that holds atomics
     bool* atomic_var;           // by variable id: the variable holds atomics
     const char* reported[16];   // features with an error already
@@ -1131,6 +1131,16 @@ static bool io_struct(wg_t* c, bool in) {
     bool has_pos = false;
     strbuf_t body;
     sb_init(&body, g->a);
+    // dual-source blending: an output with Index 1; then both location 0
+    // outputs need @blend_src (Index is optional for index 0)
+    if (!in && (c->stage == STAGE_FS)) {
+        for (int k = 0; k < g->num_iface; k++) {
+            uint32_t index = 0;
+            if ((def(c, g->iface[k])->ops[0] == SPV_SC_OUTPUT) && tg_deco(g, g->iface[k], SPV_DECO_INDEX, &index) && (index == 1)) {
+                c->dual_source = true;
+            }
+        }
+    }
     for (int pass = 0; pass < 2; pass++) {
         for (int loc = 0; loc < ((pass == 0) ? REFL_MAX_ATTRS : 1); loc++) {
             for (int k = 0; k < g->num_iface; k++) {
@@ -1182,9 +1192,9 @@ static bool io_struct(wg_t* c, bool in) {
                 const char* interp = varying ? interp_attr(c, v->id, type) : "";
                 uint32_t index = 0;
                 char blend[32] = "";
-                if (!in && (c->stage == STAGE_FS) && tg_deco(g, v->id, SPV_DECO_INDEX, &index)) {
-                    snprintf(blend, sizeof(blend), " @blend_src(%u)", index);   // dual-source blending
-                    c->dual_source = true;
+                if (!in && c->dual_source && (l == 0)) {
+                    tg_deco(g, v->id, SPV_DECO_INDEX, &index);
+                    snprintf(blend, sizeof(blend), " @blend_src(%u)", index);
                 }
                 sb_printf(&body, "    @location(%u)%s%s %.*s : %.*s,\n", l, blend, interp, STR_ARG(member), STR_ARG(type_str(c, type, false)));
                 num++;

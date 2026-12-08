@@ -10,7 +10,7 @@ LLM maintained. Update the status column when a milestone changes.
 | 3 | SPIR-V | `spirv/spv`, `spirv/lower` | corpus lowers, `spirv-val` passes | done (2026-12-08) |
 | 4 | First backend | `spirv/reflect`, `back/textgen`, `back/glsl`, `out/sokol` | texcube-sapp runs on GL with skcc header | done (2026-12-08) |
 | 5 | Optimizer | `opt/inline`, `opt/fold`, `opt/dce` | corpus outputs have one function, `spirv-val` passes | done (2026-12-08) |
-| 6 | All backends | `back/hlsl`, `back/msl`, `back/wgsl`, spirv_vk | corpus outputs pass the external oracles | open |
+| 6 | All backends | `back/back`, `back/hlsl`, `back/msl`, `back/wgsl`, `back/spirv_vk`, `spirv/slots` | corpus outputs pass the external oracles | done (2026-12-08) |
 | 7 | Parity | `out/bare`, `out/yaml`, CLI parity, corpus golden tests | sokol-samples build and run with skcc on all backends | open |
 | 8 | Zig output | `out/zig` | `-f sokol_zig` output matches sokol-shdc structure (other languages are out of scope for now, see `08-output-formats.md`) | open |
 

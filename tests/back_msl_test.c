@@ -246,6 +246,13 @@ TEST(msl_dual_source) {
     T_ASSERT(pipe_src_valid(&p));
 }
 
+TEST(msl_discard_return) {
+    T_EQ_CSTR(gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL, SLANG_BIT(MAC)), "");
+    T_SRC_HAS(MAC, "fs", "discard_fragment();\n    return out;\n}\n");
+    T_ASSERT(pipe_src_valid(&p));
+}
+
 void suite_back_msl(void) {
     RUN(msl_texcube);
     RUN(msl_packed_layout);
@@ -257,4 +264,5 @@ void suite_back_msl(void) {
     RUN(msl_storage_images);
     RUN(msl_functions);
     RUN(msl_dual_source);
+    RUN(msl_discard_return);
 }

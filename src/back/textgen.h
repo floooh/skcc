@@ -116,6 +116,7 @@ struct tg_t {
     const char* discard;            // statement for OpKill, default "discard;"
     bool switch_no_fallthrough;     // each case gets a 'default', cases do not fall through (WGSL)
     bool array_copy;                // arrays are not assignable: copy them one element at a time (MSL)
+    bool keep_member_names;         // member names are never renamed (GLSL: sokol_gfx GL finds uniforms by name)
 };
 
 void tg_init(tg_t* g, arena_t* a, diag_t* d, src_loc_t loc, const spv_module_t* m, strbuf_t* out, const tg_hooks_t* hooks, void* user);

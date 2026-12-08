@@ -48,7 +48,10 @@ backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
   Names that collide with target keywords, or start with `gl_`, get a `_`
   suffix. Duplicate names get a `_<id>` suffix. Interface and resource
   names never change (reflection uses them), except where a rule below
-  says so.
+  says so. GLSL keeps all struct member names (`keep_member_names`): they
+  are valid in the input, and sokol_gfx GL finds uniform members by name.
+- `discard` and a top-level `OpUnreachable` in an entry point that returns
+  an output struct (HLSL, MSL, WGSL) are followed by `return <out>;`.
 - Float literals: shortest form that reads back to the same `float`, always
   with a `.` or exponent. Integer literals: `u` suffix for uint where the
   target needs it.
@@ -136,7 +139,8 @@ the optimizer output: one function (the entry point), no calls.
   each return). Members ordered by location, built-ins last. The interface
   variables are named `stage_input.<name>` and `stage_output.<name>`.
   Vertex inputs and varyings: `TEXCOORD<location>`. `gl_Position`:
-  `SV_Position`. Fragment outputs: `SV_Target<location>`. `gl_FragCoord`:
+  `SV_Position`. Fragment outputs: `SV_Target<location + index>`
+  (dual-source blending: `Index` 1 is `SV_Target1`). `gl_FragCoord`:
   `SV_Position` with `w = 1.0 / w` at the start. `gl_VertexIndex`:
   `SV_VertexID`, `gl_InstanceIndex`: `SV_InstanceID` (uint, read as
   `int(...)`). `gl_FrontFacing`: `SV_IsFrontFace`. `gl_FragDepth`:
@@ -255,7 +259,8 @@ function).
   inputs and varyings `@location(N)`; integer and `flat` varyings
   `@interpolate(flat)`, else `linear`, `perspective, centroid`,
   `perspective, sample` and so on. Fragment outputs `@location(N)`
-  (`@blend_src(1)` for dual-source). A vertex shader without a position
+  (dual-source: both location 0 outputs get `@blend_src(<index>)`, a
+  missing `Index` is 0). A vertex shader without a position
   output gets `@builtin(position)`. `gl_PointSize` stores are removed.
 - Built-ins `@builtin(...)`: `position`, `frag_depth`, `vertex_index`,
   `instance_index`, `front_facing`, `sample_index`, `sample_mask`,

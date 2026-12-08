@@ -1127,7 +1127,12 @@ static bool io_struct(hl_t* c, bool in) {
                     if (!target) {
                         interp_quals(c, &sb, v->id);
                     }
-                    sb_printf(&sb, "%.*s : %s%u;", STR_ARG(decl(g, type, member)), target ? "SV_Target" : "TEXCOORD", l);
+                    // dual-source blending: Index 1 is SV_Target1
+                    uint32_t index = 0;
+                    if (target) {
+                        tg_deco(g, v->id, SPV_DECO_INDEX, &index);
+                    }
+                    sb_printf(&sb, "%.*s : %s%u;", STR_ARG(decl(g, type, member)), target ? "SV_Target" : "TEXCOORD", l + index);
                 }
                 sb_printf(&body, "    %.*s\n", STR_ARG(sb_str(&sb)));
                 num++;
@@ -1198,7 +1203,6 @@ static void global_decls(hl_t* c) {
             bool mat = tg_strip_arrays(g, st->ops[m])->op == SPV_OP_TYPE_MATRIX;
             static const char* comps[] = { "", ".y", ".z", ".w" };
             str_t mn = ub_member(c, ub, m);
-            arr_push(g->a, &g->used_names, mn);
             tg_line(g, "    %s%.*s : packoffset(c%u%s);", mat ? "row_major " : "", STR_ARG(decl(g, st->ops[m], mn)), off / 16, comps[(off % 16) / 4]);
         }
         tg_line(g, "};");
@@ -1270,7 +1274,13 @@ static void fix_names(hl_t* c) {
         arr_push(g->a, &g->used_names, str_from_cstr(fixed[k]));
     }
     for (int k = 0; k < b->ubs.len; k++) {
-        tg_fix_name(g, b->ubs.items[k].var, b->ubs.items[k].inst_name);
+        const refl_ub_t* ub = &b->ubs.items[k];
+        tg_fix_name(g, ub->var, ub->inst_name);
+        // the flat cbuffer members "<inst>_<member>" are globals too
+        const spv_inst_t* st = tg_pointee(g, def(c, ub->var)->type);
+        for (int m = 0; m < st->num_ops; m++) {
+            arr_push(g->a, &g->used_names, ub_member(c, ub, m));
+        }
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         tg_fix_name(g, b->sbufs.items[k].var, b->sbufs.items[k].inst_name);

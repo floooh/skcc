@@ -169,6 +169,35 @@ TEST(hlsl_names_and_math) {
     T_ASSERT(pipe_src_valid(&p));
 }
 
+TEST(hlsl_dual_source) {
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\nlayout(location=0, index=0) out vec4 c0;\nlayout(location=0, index=1) out vec4 c1;\n"
+        "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "fs", "    float4 c0 : SV_Target0;\n    float4 c1 : SV_Target1;\n");
+}
+
+TEST(hlsl_discard_return) {
+    // each path of an entry point with an output struct returns it
+    T_EQ_CSTR(gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "fs", "discard;\n    return stage_output;\n}\n");
+    T_ASSERT(pipe_src_valid(&p));
+}
+
+TEST(hlsl_cbuffer_member_names) {
+    // a global named like a flat cbuffer member gets another name
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\nlayout(binding=0) uniform fs_params { vec4 color; int n; } p;\nout vec4 c;\nvec4 p_color;\n"
+        "void main() { p_color = vec4(0.0); for (int i = 0; i < p.n; i++) { p_color += p.color; } c = p_color; }\n"
+        "@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "fs", "    float4 p_color : packoffset(c0);\n");
+    T_SRC_HAS_NOT(H5, "fs", "static float4 p_color;");
+    T_SRC_HAS_NOT(H5, "fs", "p_color + p_color;");
+    T_ASSERT(pipe_src_valid(&p));
+}
+
 void suite_back_hlsl(void) {
     RUN(hlsl_texcube);
     RUN(hlsl_cbuffer_offsets);
@@ -178,4 +207,7 @@ void suite_back_hlsl(void) {
     RUN(hlsl_vertex_options);
     RUN(hlsl_shadow_and_queries);
     RUN(hlsl_names_and_math);
+    RUN(hlsl_dual_source);
+    RUN(hlsl_discard_return);
+    RUN(hlsl_cbuffer_member_names);
 }

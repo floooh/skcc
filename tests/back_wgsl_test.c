@@ -259,6 +259,29 @@ TEST(wgsl_dual_source) {
     T_ASSERT(pipe_src_valid(&p));
 }
 
+TEST(wgsl_dual_source_implicit_index) {
+    // no explicit index 0: both outputs still need @blend_src
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\nlayout(location=0) out vec4 c0;\nlayout(location=0, index=1) out vec4 c1;\n"
+        "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS(W, "fs", "    @location(0) @blend_src(0) c0 : vec4f,\n    @location(0) @blend_src(1) c1 : vec4f,\n");
+    T_ASSERT(pipe_src_valid(&p));
+    // index 0 alone is no dual-source blending
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\nlayout(location=0, index=0) out vec4 c0;\nvoid main() { c0 = vec4(1.0); }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS_NOT(W, "fs", "dual_source_blending");
+    T_SRC_HAS_NOT(W, "fs", "@blend_src");
+}
+
+TEST(wgsl_discard_return) {
+    T_EQ_CSTR(gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS(W, "fs", "discard;\n    return stage_out;\n}\n");
+    T_ASSERT(pipe_src_valid(&p));
+}
+
 void suite_back_wgsl(void) {
     RUN(wgsl_texcube);
     RUN(wgsl_operators);
@@ -269,4 +292,6 @@ void suite_back_wgsl(void) {
     RUN(wgsl_storage_images);
     RUN(wgsl_functions);
     RUN(wgsl_dual_source);
+    RUN(wgsl_dual_source_implicit_index);
+    RUN(wgsl_discard_return);
 }

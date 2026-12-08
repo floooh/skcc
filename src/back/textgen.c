@@ -77,7 +77,8 @@ str_t tg_member_name(const tg_t* g, uint32_t sid, int idx) {
         if ((i->op == SPV_OP_MEMBER_NAME) && (i->ops[0] == sid) && (i->ops[1] == (uint32_t)idx)) {
             str_t s = tg_string(i, 2);
             if (s.len > 0) {
-                return (g->hooks.reserved && g->hooks.reserved(s)) ? str_fmt(g->a, "%.*s_", STR_ARG(s)) : s;
+                bool rename = !g->keep_member_names && g->hooks.reserved && g->hooks.reserved(s);
+                return rename ? str_fmt(g->a, "%.*s_", STR_ARG(s)) : s;
             }
         }
     }
@@ -1175,8 +1176,15 @@ static uint32_t block_body(tg_t* g, const spv_block_t* b, uint32_t stop) {
             return 0;
         case SPV_OP_KILL:
             tg_line(g, "%s", g->discard ? g->discard : "discard;");
+            // entry points with an output struct need a return on each path
+            if (g->is_entry && (g->entry_ret.len > 0)) {
+                tg_line(g, "return %.*s;", STR_ARG(g->entry_ret));
+            }
             return 0;
         case SPV_OP_UNREACHABLE:
+            if (g->is_entry && (g->entry_ret.len > 0) && (g->num_scopes == 0) && (g->indent <= 1)) {
+                tg_line(g, "return %.*s;", STR_ARG(g->entry_ret));
+            }
             return 0;
         case SPV_OP_BRANCH:
             return jump(g, term->ops[0], stop);

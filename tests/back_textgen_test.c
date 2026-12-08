@@ -150,10 +150,56 @@ TEST(textgen_forwarding) {
     T_HAS_NOT(s, "return;");
 }
 
+static void init_tg(tg_t* g, spv_module_t* m, strbuf_t* sb, diag_t* d) {
+    static const tg_hooks_t hooks = { .reserved = reserved };
+    sb_init(sb, t_arena());
+    diag_init(d, t_arena());
+    tg_init(g, t_arena(), d, (src_loc_t){ 0, 0, 0 }, m, sb, &hooks, 0);
+}
+
+TEST(textgen_member_names) {
+    tg_t g;
+    spv_module_t m;
+    strbuf_t sb;
+    diag_t d;
+    spv_init(&m, t_arena());
+    uint32_t f = spv_type_float(&m, 32);
+    uint32_t st = spv_type_distinct(&m, SPV_OP_TYPE_STRUCT, (uint32_t[]){ f, f }, 2);
+    spv_member_name(&m, st, 0, STR("input"));
+    init_tg(&g, &m, &sb, &d);
+    // reserved member names get a '_', unless the target keeps member names (GLSL)
+    T_EQ_CSTR(tg_member_name(&g, st, 0), "input_");
+    T_EQ_CSTR(tg_member_name(&g, st, 1), "_m1");
+    g.keep_member_names = true;
+    T_EQ_CSTR(tg_member_name(&g, st, 0), "input");
+}
+
+TEST(textgen_assign_array) {
+    tg_t g;
+    spv_module_t m;
+    strbuf_t sb;
+    diag_t d;
+    spv_init(&m, t_arena());
+    uint32_t f = spv_type_float(&m, 32);
+    uint32_t a3 = spv_type(&m, SPV_OP_TYPE_ARRAY, (uint32_t[]){ f, spv_const_uint(&m, 3) }, 2);
+    uint32_t a23 = spv_type(&m, SPV_OP_TYPE_ARRAY, (uint32_t[]){ a3, spv_const_uint(&m, 2) }, 2);
+    init_tg(&g, &m, &sb, &d);
+    // plain assignment without array_copy
+    tg_assign(&g, STR("a"), a23, STR("b"));
+    g.array_copy = true;
+    tg_assign(&g, STR("x"), f, STR("y"));
+    tg_assign(&g, STR("a"), a23, STR("b"));
+    T_ASSERT(has(sb_str(&sb), "a = b;\n"));
+    T_ASSERT(has(sb_str(&sb), "x = y;\n"));
+    T_ASSERT(has(sb_str(&sb), "for (int _i0 = 0; _i0 < 2; _i0++) { for (int _i1 = 0; _i1 < 3; _i1++) { a[_i0][_i1] = b[_i0][_i1]; } }\n"));
+}
+
 void suite_back_textgen(void) {
     RUN(textgen_unique);
     RUN(textgen_float_literal);
     RUN(textgen_switch_case_to_merge);
     RUN(textgen_loops);
     RUN(textgen_forwarding);
+    RUN(textgen_member_names);
+    RUN(textgen_assign_array);
 }

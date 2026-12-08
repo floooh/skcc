@@ -268,6 +268,17 @@ TEST(glsl_shared_operand) {
     T_HAS_NOT(SLANG_GLSL410, "fs", "sqrt(v).x");
 }
 
+TEST(glsl_member_names) {
+    // members keep their names: sokol_gfx GL finds uniforms by name ("p.texture")
+    T_EQ_CSTR(gen(
+        TRIVIAL_VS
+        "@fs fs\nlayout(binding=0) uniform fs_params { int main; vec4 texture; } p;\nout vec4 c;\n"
+        "void main() { c = p.texture * float(p.main); }\n@end\n" PROG_TAIL, SLANG_GLSL430), "");
+    T_SRC_HAS(SLANG_GLSL430, "fs", "    int main;\n    vec4 texture;\n");
+    T_SRC_HAS(SLANG_GLSL430, "fs", "p.texture * float(p.main)");
+    T_ASSERT(pipe_src_valid(&p));
+}
+
 void suite_back_glsl(void) {
     RUN(glsl_texcube_410);
     RUN(glsl_texcube_300es);
@@ -282,4 +293,5 @@ void suite_back_glsl(void) {
     RUN(glsl_control_flow);
     RUN(glsl_names);
     RUN(glsl_shared_operand);
+    RUN(glsl_member_names);
 }
