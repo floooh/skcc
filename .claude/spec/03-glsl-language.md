@@ -31,6 +31,11 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
 3. A backend that can not express a valid feature in its target language
    (for example `double` in WGSL or MSL) gives the error
    `<feature> is not supported by <slang>`. Never wrong code.
+   Exception: features that sokol_gfx checks at runtime with feature flags
+   (compute shaders, storage buffers and images, multisampled textures,
+   dual-source blending) give a warning, and the code is written anyway, as
+   sokol-shdc does. sokol-samples compiles such shaders for targets without
+   the feature (for example glsl410 on macOS) and never creates them there.
 
 ## Preprocessor (`front/pp`)
 

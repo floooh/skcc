@@ -77,10 +77,13 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
   compute shaders `precision highp float; precision highp int;`. `highp`
   on all opaque declarations, and on numeric declarations in fragment
   shaders (same as SPIRV-Cross).
-- Features that the version does not have (storage buffers and images
-  before 430/310es, `textureGather` before 400/310es, arrays of arrays
-  before 430/310es, double, 64-bit integers, ...) are an error
-  "`<feature>` is not supported by `<slang>`", once per feature.
+- Features that the version does not have (`textureGather` before
+  400/310es, arrays of arrays before 430/310es, double, 64-bit integers,
+  ...) are an error "`<feature>` is not supported by `<slang>`", once per
+  feature. Runtime features (compute, storage buffers and images, MSAA
+  textures, dual-source blending, see `03-glsl-language.md`) give the same
+  text as a warning (`tg_runtime_feature`); after that, version checks in
+  the shader also only warn (`tg_t.lenient`). HLSL: the same for hlsl4.
 - Uniform blocks become plain uniforms. A block whose members all have
   base type float (or all signed int) is flattened to `uniform vec4 <name>[N]`
   (`ivec4` for int). A member access becomes a byte offset: constant
