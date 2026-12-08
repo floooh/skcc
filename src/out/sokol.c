@@ -480,10 +480,6 @@ static void gen_sbuf_decl(gen_t* g, const refl_type_t* st) {
 
 // --- shader arrays ---
 
-static str_t source_of(gen_t* g, slang_t sl, int snippet) {
-    return g->d->sources[(int)sl * g->d->num_snippets + snippet];
-}
-
 // a line for a C block comment: "/*" and "*/" broken up, tabs as spaces, no '\r'
 static str_t comment_safe(gen_t* g, str_t line) {
     strbuf_t sb;
@@ -554,16 +550,17 @@ static void gen_desc_func(gen_t* g, const refl_program_t* p) {
             if (!st) {
                 continue;
             }
-            if (is_spirv(sl)) {
-                str_t bin = source_of(g, sl, st->snippet);
+            str_t bin = out_binary(g->d, sl, st->snippet);
+            if (bin.len > 0) {
+                // sokol-shdc: no d3d11_target for bytecode
                 l(g, "%s.bytecode.ptr = %.*s%.*s_bytecode_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
                 l(g, "%s.bytecode.size = %d;\n", funcs[s], bin.len);
             } else {
                 l(g, "%s.source = (const char*)%.*s%.*s_source_%s;\n", funcs[s], STR_ARG(g->mod), STR_ARG(st->snippet_name), slang_name(sl));
-            }
-            const char* tgt = out_hlsl_target(sl, (stage_t)s);
-            if (tgt) {
-                l(g, "%s.d3d11_target = \"%s\";\n", funcs[s], tgt);
+                const char* tgt = out_hlsl_target(sl, (stage_t)s);
+                if (tgt) {
+                    l(g, "%s.d3d11_target = \"%s\";\n", funcs[s], tgt);
+                }
             }
             l(g, "%s.entry = \"%s\";\n", funcs[s], out_entry_name(sl));
         }

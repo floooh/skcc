@@ -26,23 +26,32 @@ static str_t spirv_listing(arena_t* a, str_t bin) {
     return sb_str(&sb);
 }
 
+str_t out_binary(const out_desc_t* desc, slang_t sl, int snippet) {
+    int i = (int)sl * desc->num_snippets + snippet;
+    if (slang_family(sl) == FAMILY_SPIRV) {
+        return desc->sources[i];
+    }
+    return desc->bytecode ? desc->bytecode[i] : STR("");
+}
+
 out_shaders_t out_shaders(arena_t* a, const out_desc_t* desc) {
     out_shaders_t res = { 0 };
     for (int sl = 0; sl < SLANG_NUM; sl++) {
         if (!(desc->slangs & SLANG_BIT(sl))) {
             continue;
         }
-        bool binary = slang_family((slang_t)sl) == FAMILY_SPIRV;
+        bool spirv = slang_family((slang_t)sl) == FAMILY_SPIRV;
         for (int sn = 0; sn < desc->inp->snippets.len; sn++) {
             const input_snippet_t* s = &desc->inp->snippets.items[sn];
             if (!is_stage_snippet(s)) {
                 continue;
             }
             str_t src = desc->sources[sl * desc->num_snippets + sn];
-            out_shader_t sh = { (slang_t)sl, s->name, binary ? "bytecode" : "source", src, src };
-            if (binary) {
+            str_t bin = out_binary(desc, (slang_t)sl, sn);
+            out_shader_t sh = { (slang_t)sl, s->name, (bin.len > 0) ? "bytecode" : "source", src, bin };
+            if (spirv) {
                 sh.text = spirv_listing(a, src);
-            } else {
+            } else if (bin.len == 0) {
                 char* data = ARENA_NEW_N(a, char, src.len + 1);
                 memcpy(data, src.ptr, (size_t)src.len);
                 data[src.len] = 0;

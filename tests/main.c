@@ -36,6 +36,7 @@ void suite_back_wgsl(void);
 void suite_back_spirv_vk(void);
 void suite_out_sokol(void);
 void suite_out_bare(void);
+void suite_back_bytecode(void);
 void suite_out_yaml(void);
 void suite_out_out(void);
 void suite_driver_cli(void);
@@ -102,6 +103,7 @@ int main(int argc, char** argv) {
     suite_back_spirv_vk();
     suite_out_sokol();
     suite_out_bare();
+    suite_back_bytecode();
     suite_out_yaml();
     suite_out_out();
     suite_driver_cli();

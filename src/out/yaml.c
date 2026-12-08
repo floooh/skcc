@@ -89,8 +89,8 @@ static const char* pixel_format_str(uint32_t format) {
 static void gen_func(yw_t* w, arena_t* a, const out_desc_t* d, const refl_program_t* p, slang_t sl, stage_t st) {
     static const char* keys[STAGE_NUM] = { "vertex_func", "fragment_func", "compute_func" };
     y_open(w, "%s:", keys[st]);
-    y(w, "path: %.*s", STR_ARG(out_bare_path(a, d, p->name, sl, st)));
-    y(w, "is_binary: %s", bool_str(slang_family(sl) == FAMILY_SPIRV));
+    y(w, "path: %.*s", STR_ARG(out_bare_path(a, d, p, sl, st)));
+    y(w, "is_binary: %s", bool_str(out_binary(d, sl, p->stages[st]->snippet).len > 0));
     y(w, "entry_point: %s", out_entry_name(sl));
     const char* tgt = out_hlsl_target(sl, st);
     if (tgt) {

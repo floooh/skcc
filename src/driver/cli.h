@@ -46,6 +46,7 @@ typedef struct {
     format_t format;
     diag_fmt_t errfmt;
     bool bytecode;
+    str_t tmpdir;               // --tmpdir, for the bytecode tools
     int genver;
     bool dump;
     bool ifdef;

@@ -149,7 +149,7 @@ static bool is_stage_snippet(const input_snippet_t* s) {
     return (s->kind == SNIPPET_VS) || (s->kind == SNIPPET_FS) || (s->kind == SNIPPET_CS);
 }
 
-static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, const refl_stage_t* const* stages) {
+static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, const refl_stage_t* const* stages, const str_t* bytecode) {
     const options_t* o = job->opts;
     bool bare = (o->format == FORMAT_BARE);
     bool yaml = (o->format == FORMAT_BARE_YAML);
@@ -164,6 +164,7 @@ static bool write_output(job_t* job, const refl_t* refl, const str_t* sources, c
     d.slangs = o->slangs;
     d.sources = sources;
     d.stages = stages;
+    d.bytecode = bytecode;
     d.num_snippets = job->num_snippets;
     d.output_path = o->output;
     d.module = o->module;
@@ -311,7 +312,15 @@ int driver_run(const options_t* opts) {
     if (!ok) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
-    if (!write_output(&job, &refl, sources, stages)) {
+    str_t* bytecode = 0;
+    if (opts->bytecode) {
+        bytecode = ARENA_NEW_N(&job.arena, str_t, num_src);
+        str_t tmp_dir = (opts->tmpdir.len > 0) ? opts->tmpdir : fs_dirname(opts->output);
+        if (!back_bytecode(bytecode, &job.arena, &job.diag, &job.input, opts->slangs, sources, opts->output, tmp_dir)) {
+            return finish(&job, SKCC_EXIT_USER_ERROR);
+        }
+    }
+    if (!write_output(&job, &refl, sources, stages, bytecode)) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
     return finish(&job, SKCC_EXIT_OK);

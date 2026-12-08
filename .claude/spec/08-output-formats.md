@@ -43,8 +43,10 @@ Same structure as sokol-shdc:
 8. Shader sources as `static const uint8_t <stage>_source_<slang>[N] = { ... };`
    (null terminated) and SPIR-V as `<stage>_bytecode_spirv_vk[N]` (the
    binary, no trailing 0), each preceded by a comment with the readable
-   source (SPIR-V: the `spv_dump()` listing). The desc sets `.source` or
-   `.bytecode.ptr` and `.bytecode.size`.
+   source (SPIR-V: the `spv_dump()` listing). With `--bytecode`, HLSL and
+   Metal bytecode is a `<stage>_bytecode_<slang>[N]` array (no trailing 0)
+   after the source comment. The desc sets `.source` and `d3d11_target`, or
+   `.bytecode.ptr` and `.bytecode.size` (no `d3d11_target`, as sokol-shdc).
 9. `static inline const sg_shader_desc* <prog>_shader_desc(sg_backend backend)`:
    a `static sg_shader_desc desc` per backend, filled once, with fields as in
    the reference output (functions and entry points, `d3d11_target`,
@@ -73,15 +75,16 @@ the slang's family.
 One file per program stage and target:
 `<output>_<module_><prog>_<slang>_<vertex|fragment|compute>.<ext>`, extension
 `.glsl`, `.hlsl`, `.metal`, `.wgsl`; SPIR-V files have no extension (same
-naming as sokol-shdc).
+naming as sokol-shdc). With `--bytecode`, bytecode files have the extension
+`.fxc` (HLSL) or `.metallib`.
 
 ## bare_yaml
 
 `bare` plus `<output>_<module_>reflection.yaml` with the reflection data:
 same keys, order and indentation (2 spaces, `-` on its own line) as
 sokol-shdc (`generators/yaml.cc`). Per selected slang a `programs` list
-with the stage functions (`path` of the bare file, `is_binary` (true only
-for SPIR-V), `entry_point`, `d3d11_target`), `mtl_threads_per_threadgroup`
+with the stage functions (`path` of the bare file, `is_binary` (true for
+SPIR-V and bytecode), `entry_point`, `d3d11_target`), `mtl_threads_per_threadgroup`
 (MSL compute), `attrs`, `uniform_blocks` (`glsl_uniforms` for GLSL,
 `members` with `--reflection`), `views` (by view slot), `samplers` and
 `texture_sampler_pairs`; then `consts`. Differences to sokol-shdc:

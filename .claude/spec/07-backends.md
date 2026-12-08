@@ -308,3 +308,25 @@ Module `back/spirv_vk`, entry `spirv_vk_gen()`.
 - SPIR-V 1.0, entry point `main`. sokol-shdc makes SPIR-V 1.4 through
   SPIRV-Cross and glslang; the bytes differ, the interface is the same.
 - Oracle: `spirv-val --target-env vulkan1.0`.
+
+## Bytecode (`--bytecode`, `back/bytecode.c`, `back_bytecode()`)
+
+As sokol-shdc (`src/shdc/bytecode.cc`), after the backends. The output
+writers get the result in `out_desc_t.bytecode` (`08-output-formats.md`).
+
+- macOS host, `metal_macos` and `metal_ios` (not `metal_sim`): write
+  `<tmpdir>/<output file name>_<slang>_<snippet>.metal`, run
+  `xcrun --sdk macosx|iphoneos metal -arch air64 -emit-llvm -ffast-math -c`
+  with `-mmacosx-version-min=10.11 -std=macos-metal1.2` or
+  `-miphoneos-version-min=9.0 -std=ios-metal2.0`, then `xcrun metallib`,
+  read the `.metallib` and remove the temporary files (sokol-shdc keeps
+  them). `tmpdir` is `--tmpdir` or the output directory.
+- Windows host, `hlsl4` and `hlsl5`: `D3DCompile` from
+  `d3dcompiler_47.dll`, entry `main`, target as `d3d11_target`, flags
+  `D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3`.
+- Compiler errors (`file:line:col: error: msg`, `file(line,col): error X: msg`)
+  become skcc errors at the snippet, exit code 10. Tool warnings are
+  dropped (skcc's own code is expected to compile cleanly).
+- A tool that does not run (no Xcode, no DLL) gives a warning, and the
+  output has source code for that target, as sokol-shdc.
+- Other targets and other hosts: source code, no warning.

@@ -23,7 +23,7 @@ static const opt_desc_t opt_descs[] = {
     { OPT_OUTPUT, "o", "output", true, "output file (or file prefix for bare formats)" },
     { OPT_SLANG, "l", "slang", true, "target languages, ':' separated (glsl410:glsl430:glsl300es:glsl310es:hlsl4:hlsl5:metal_macos:metal_ios:metal_sim:wgsl:spirv_vk)" },
     { OPT_FORMAT, "f", "format", true, "output format (default: sokol)" },
-    { OPT_BYTECODE, "b", "bytecode", false, "accepted for compatibility, writes source code (sokol_gfx compiles it at runtime)" },
+    { OPT_BYTECODE, "b", "bytecode", false, "output bytecode (HLSL on Windows, Metal on macOS)" },
     { OPT_ERRFMT, "e", "errfmt", true, "error message format: gcc (default) or msvc" },
     { OPT_GENVER, "g", "genver", true, "version number in the output header comment (default: 1)" },
     { OPT_DUMP, "d", "dump", false, "debug dump to stderr" },
@@ -34,7 +34,7 @@ static const opt_desc_t opt_descs[] = {
     { OPT_SAVE_SPIRV, 0, "save-intermediate-spirv", false, "write the intermediate SPIR-V files" },
     { OPT_NO_LOG_CMDLINE, 0, "no-log-cmdline", false, "no command line in the output comment" },
     { OPT_DEP_FILE, 0, "dependency-file", true, "write a make-style dependency file" },
-    { OPT_TMPDIR, "t", "tmpdir", true, "accepted and ignored" },
+    { OPT_TMPDIR, "t", "tmpdir", true, "directory for temporary files (--bytecode), default: output directory" },
     { OPT_NOIFDEF, "n", "noifdef", false, "obsolete, same as no --ifdef" },
     { OPT_X_STOP_AFTER, 0, "x-stop-after", true, "debug: stop after input|lex|pp|parse|sema|lower|opt|reflect and dump the result" },
     { OPT_X_NO_OPT, 0, "x-no-opt", false, "debug: skip the optimizer" },
@@ -133,7 +133,7 @@ static bool apply_opt(arena_t* a, const opt_desc_t* od, str_t val, options_t* o,
         case OPT_SAVE_SPIRV: o->save_spirv = true; break;
         case OPT_NO_LOG_CMDLINE: o->no_log_cmdline = true; break;
         case OPT_DEP_FILE: o->dep_file = val; break;
-        case OPT_TMPDIR: break;
+        case OPT_TMPDIR: o->tmpdir = val; break;
         case OPT_NOIFDEF: o->ifdef = false; break;
         case OPT_X_STOP_AFTER: {
             int s = find_in(stop_names, STOP_NUM, val);

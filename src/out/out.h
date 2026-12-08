@@ -15,6 +15,7 @@ typedef struct {
     // per slang and snippet, index [slang * num_snippets + snippet]:
     const str_t* sources;                   // generated source, len 0: none
     const refl_stage_t* const* stages;      // reflection in the slang's family (names)
+    const str_t* bytecode;                  // back_bytecode() result, len 0 or NULL: none
     int num_snippets;
     str_t output_path;
     str_t module;                           // --module, wins over the @module tag
@@ -30,7 +31,7 @@ typedef struct {
 typedef struct {
     slang_t slang;
     str_t snippet;          // snippet name
-    const char* kind;       // "source", or "bytecode" (SPIR-V)
+    const char* kind;       // "source", or "bytecode" (SPIR-V, --bytecode)
     str_t text;             // readable source for the comment (SPIR-V: a listing)
     str_t data;             // array bytes: the source with a trailing 0, or the binary
 } out_shader_t;
@@ -48,6 +49,8 @@ bool out_next_line(str_t* rest, str_t* line);
 str_t out_prefix(arena_t* a, const out_desc_t* desc);
 // D3D11 compile target ("vs_5_0"), NULL for other slangs
 const char* out_hlsl_target(slang_t s, stage_t st);
+// binary of a stage snippet: SPIR-V or bytecode, len 0 for source code
+str_t out_binary(const out_desc_t* desc, slang_t sl, int snippet);
 // entry point name: "main0" for MSL, else "main"
 const char* out_entry_name(slang_t s);
 // instance name of a uniform block in the slang's own module (GL uniform names)
@@ -59,8 +62,8 @@ int out_sampler_slot(const refl_bindings_t* b, str_t smp_name);
 str_t out_sokol(arena_t* a, const out_desc_t* desc);
 // writes "<output>_<module_><prog>_<slang>_<stage>.<ext>" files, false on a write error
 bool out_bare(arena_t* a, diag_t* d, const out_desc_t* desc);
-// path of a bare file
-str_t out_bare_path(arena_t* a, const out_desc_t* desc, str_t prog, slang_t sl, stage_t st);
+// path of a bare file (binary: ".fxc", ".metallib" or no extension)
+str_t out_bare_path(arena_t* a, const out_desc_t* desc, const refl_program_t* p, slang_t sl, stage_t st);
 // the reflection YAML text (as sokol-shdc -f bare_yaml), stages may be NULL
 str_t out_yaml(arena_t* a, const out_desc_t* desc);
 // bare files and "<output>_<module_>reflection.yaml", false on a write error

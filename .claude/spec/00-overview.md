@@ -26,7 +26,8 @@ skcc is a shader cross-compiler for sokol_gfx.h. It replaces sokol-shdc.
   in GLSL 4.50.
 - Reading SPIR-V from other compilers. The backends accept only the SPIR-V
   subset that skcc writes (`04-spirv-ir.md`).
-- Bytecode output (DXBC, metallib). This can come later as a separate module.
+- Own bytecode writers (DXBC, metallib). `--bytecode` runs the platform
+  tools instead, as sokol-shdc (`07-backends.md`).
 - Output text identical to SPIRV-Cross or Tint. The output must be correct,
   readable and compile with the target compiler. It does not have to match.
 - Advanced optimization (register allocation, mem2reg, loop transforms).

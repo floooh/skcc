@@ -17,7 +17,7 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `-o`, `--output <path>` | output file (or file prefix for `bare`) |
 | `-l`, `--slang <list>` | target languages, `:` separated; at most one of `hlsl4`/`hlsl5` and one of `glsl410`/`glsl430` (as sokol-shdc) |
 | `-f`, `--format <fmt>` | output format, default `sokol` |
-| `-b`, `--bytecode` | accepted for compatibility; skcc writes source code, which sokol_gfx compiles at runtime. No warning: build tools (fibs sokolshdc job) always pass `-b` |
+| `-b`, `--bytecode` | HLSL bytecode on Windows, Metal bytecode on macOS, with the platform tools (`07-backends.md`); source code for the other targets |
 | `-e`, `--errfmt <gcc|msvc>` | diagnostic format, default `gcc` |
 | `-g`, `--genver <n>` | version number in the output header comment, default 1 (as sokol-shdc) |
 | `-d`, `--dump` | debug dump of input, reflection and SPIR-V to stderr |
@@ -28,7 +28,7 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files |
 | `--no-log-cmdline` | no command line in the output comment |
 | `--dependency-file <path>` | write a make-style dependency file |
-| `-t`, `--tmpdir <dir>` | accepted and ignored |
+| `-t`, `--tmpdir <dir>` | directory for the temporary files of `--bytecode`, default: output directory |
 | `-n`, `--noifdef` | obsolete, turns `--ifdef` off (as sokol-shdc) |
 
 skcc-only options (prefix `--x-`, never used by build tools):
