@@ -20,8 +20,10 @@ LLM maintained.
 - `fibs.ts` finds the source files in each group directory. A new file
   needs `./fibs config` to be picked up (`./fibs build` alone does not).
 - Warnings: `-Wall -Wextra -Wpedantic -Wshadow`, errors in debug mode. `/W4` on MSVC.
-  Clang also gets `-Wunreachable-code-return`: `SKCC_ASSERT_UNREACHABLE()`
-  is noreturn, so a `return` after it is dead code (MSVC warning C4702).
+  `SKCC_ASSERT_UNREACHABLE()` is noreturn: write no statement after it
+  except `break` (MSVC warning C4702). Clang gets `-Wunreachable-code-return`
+  for a `return` after it; clang does not report other dead statements
+  that use macros (e.g. `ok = false;`).
 
 ## C style
 

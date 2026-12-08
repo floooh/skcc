@@ -21,8 +21,8 @@
 #define SKCC_MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define SKCC_MAX(a, b) (((a) > (b)) ? (a) : (b))
 
-// noreturn: code after SKCC_ASSERT_UNREACHABLE() is dead, do not write
-// a 'return' after it (MSVC C4702, clang -Wunreachable-code-return)
+// noreturn: code after SKCC_ASSERT_UNREACHABLE() is dead, write no
+// statement after it except 'break' (MSVC warning C4702)
 #if defined(__GNUC__) || defined(__clang__)
 #define SKCC_NORETURN __attribute__((noreturn))
 #elif defined(_MSC_VER)

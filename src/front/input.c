@@ -329,7 +329,6 @@ static bool parse_const_tag(input_t* inp, const input_line_t* line, const str_t*
             break;
         default:
             SKCC_ASSERT_UNREACHABLE();
-            ok = false;
             break;
     }
     if (ok) {
@@ -641,7 +640,6 @@ void input_assemble(const input_t* inp, int snippet, family_t family, const str_
                 break;
             default:
                 SKCC_ASSERT_UNREACHABLE();
-                line = STR("");
                 break;
         }
         add_line(&sb, out, a, line, c->loc);
