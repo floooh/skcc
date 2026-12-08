@@ -180,6 +180,120 @@ bool tg_const_u32(const tg_t* g, uint32_t id, uint32_t* out) {
     return false;
 }
 
+bool tg_module_info(tg_t* g) {
+    const spv_inst_t* ep = g->m->sections[SPV_SEC_ENTRY_POINT].first;
+    if (!ep) {
+        tg_error(g, "internal error: no entry point");
+        return false;
+    }
+    g->entry = ep->ops[1];
+    int k = 2;
+    while ((k < ep->num_ops) && (memchr(&ep->ops[k], 0, 4) == 0)) {
+        k++;
+    }
+    k++;
+    g->iface = &ep->ops[k];
+    g->num_iface = SKCC_MAX(ep->num_ops - k, 0);
+    uint32_t n = g->bound + 1;
+    g->used = ARENA_NEW_N(g->a, bool, n);
+    memset(g->used, 0, n);
+    int buf[64];
+    for (const spv_func_t* f = g->m->first_func; f; f = f->next) {
+        for (const spv_block_t* b = f->first; b; b = b->next) {
+            for (const spv_inst_t* i = b->insts.first; i; i = i->next) {
+                int* ix = (i->num_ops <= 64) ? buf : ARENA_NEW_N(g->a, int, i->num_ops);
+                int num = spv_id_operands(i, ix);
+                for (int j = 0; j < num; j++) {
+                    if (i->ops[ix[j]] < n) {
+                        g->used[i->ops[ix[j]]] = true;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool tg_in_iface(const tg_t* g, uint32_t id) {
+    for (int i = 0; i < g->num_iface; i++) {
+        if (g->iface[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t tg_root_var(const tg_t* g, uint32_t id) {
+    for (int guard = 0; guard < 64; guard++) {
+        const spv_inst_t* i = tg_def(g, id);
+        if (!i) {
+            return 0;
+        }
+        switch (i->op) {
+            case SPV_OP_LOAD:
+            case SPV_OP_ACCESS_CHAIN:
+            case SPV_OP_IMAGE:
+            case SPV_OP_COPY_OBJECT:
+            case SPV_OP_IMAGE_TEXEL_POINTER:
+                id = i->ops[0];
+                break;
+            case SPV_OP_VARIABLE:
+                return id;
+            default:
+                return 0;
+        }
+    }
+    return 0;
+}
+
+const spv_inst_t* tg_strip_arrays(const tg_t* g, uint32_t type) {
+    const spv_inst_t* t = tg_def(g, type);
+    while (t && ((t->op == SPV_OP_TYPE_ARRAY) || (t->op == SPV_OP_TYPE_RUNTIME_ARRAY))) {
+        t = tg_def(g, t->ops[0]);
+    }
+    return t;
+}
+
+int tg_builtin(const tg_t* g, uint32_t var) {
+    uint32_t b;
+    return tg_deco(g, var, SPV_DECO_BUILT_IN, &b) ? (int)b : -1;
+}
+
+tg_img_ops_t tg_image_ops(tg_t* g, const spv_inst_t* i, int first) {
+    tg_img_ops_t io;
+    memset(&io, 0, sizeof(io));
+    if (first >= i->num_ops) {
+        return io;
+    }
+    uint32_t mask = i->ops[first];
+    int k = first + 1;
+    if (mask & SPV_IMAGE_OP_BIAS) {
+        io.bias = i->ops[k++];
+    }
+    if (mask & SPV_IMAGE_OP_LOD) {
+        io.lod = i->ops[k++];
+    }
+    if (mask & SPV_IMAGE_OP_GRAD) {
+        io.dx = i->ops[k++];
+        io.dy = i->ops[k++];
+    }
+    if (mask & SPV_IMAGE_OP_CONST_OFFSET) {
+        io.offset = i->ops[k++];
+        io.const_offset = true;
+    }
+    if (mask & SPV_IMAGE_OP_OFFSET) {
+        io.offset = i->ops[k++];
+    }
+    if (mask & SPV_IMAGE_OP_CONST_OFFSETS) {
+        tg_error(g, "textureGatherOffsets is not supported by %s", g->target ? g->target : "this target");
+        k++;
+    }
+    if (mask & SPV_IMAGE_OP_SAMPLE) {
+        io.sample = i->ops[k++];
+    }
+    return io;
+}
+
 // --- names ---
 
 static bool name_used(const tg_t* g, str_t s) {
@@ -288,6 +402,68 @@ tg_expr_t tg_value(tg_t* g, uint32_t id) {
 
 str_t tg_operand(tg_t* g, uint32_t id, int min_prec) {
     return tg_paren(g, tg_value(g, id), min_prec);
+}
+
+tg_expr_t tg_call(tg_t* g, const char* fn, const uint32_t* ids, int n) {
+    strbuf_t sb;
+    sb_init(&sb, g->a);
+    sb_printf(&sb, "%s(", fn);
+    for (int k = 0; k < n; k++) {
+        sb_printf(&sb, "%s%.*s", k ? ", " : "", STR_ARG(tg_value(g, ids[k]).s));
+    }
+    sb_putc(&sb, ')');
+    return tg_mk(sb_str(&sb), TG_PREC_POSTFIX);
+}
+
+tg_expr_t tg_call1(tg_t* g, const char* fn, uint32_t a) {
+    return tg_call(g, fn, &a, 1);
+}
+
+tg_expr_t tg_call2(tg_t* g, const char* fn, uint32_t a, uint32_t b) {
+    uint32_t ids[2] = { a, b };
+    return tg_call(g, fn, ids, 2);
+}
+
+tg_expr_t tg_call3(tg_t* g, const char* fn, uint32_t a, uint32_t b, uint32_t c) {
+    uint32_t ids[3] = { a, b, c };
+    return tg_call(g, fn, ids, 3);
+}
+
+tg_expr_t tg_binop(tg_t* g, const spv_inst_t* i, const char* op, int prec) {
+    str_t a = tg_operand(g, i->ops[0], prec);
+    str_t b = tg_operand(g, i->ops[1], prec + 1);
+    return tg_fmt(g, prec, "%.*s %s %.*s", STR_ARG(a), op, STR_ARG(b));
+}
+
+const char* tg_comp_name(uint32_t k) {
+    static const char* names[] = { "x", "y", "z", "w" };
+    return (k < 4) ? names[k] : "INVALID";
+}
+
+str_t tg_access(tg_t* g, str_t base, uint32_t* type, const uint32_t* idx, int n, bool literal) {
+    strbuf_t sb;
+    sb_init(&sb, g->a);
+    sb_put(&sb, base);
+    for (int k = 0; k < n; k++) {
+        const spv_inst_t* t = tg_def(g, *type);
+        uint32_t v = idx[k];
+        bool is_const = literal || tg_const_u32(g, idx[k], &v);
+        if (t->op == SPV_OP_TYPE_STRUCT) {
+            sb_printf(&sb, ".%.*s", STR_ARG(tg_member_name(g, t->id, (int)v)));
+            *type = t->ops[v];
+            continue;
+        }
+        if (is_const && (t->op == SPV_OP_TYPE_VECTOR)) {
+            sb_printf(&sb, ".%s", tg_comp_name(v));
+        } else if (is_const) {
+            sb_printf(&sb, "[%u]", v);
+        } else {
+            str_t ix = g->hooks.index ? g->hooks.index(g, idx[k]) : tg_value(g, idx[k]).s;
+            sb_printf(&sb, "[%.*s]", STR_ARG(ix));
+        }
+        *type = t->ops[0];
+    }
+    return sb_str(&sb);
 }
 
 str_t tg_float_literal(tg_t* g, float f) {
@@ -562,6 +738,22 @@ str_t tg_custom_decl(tg_t* g, const spv_inst_t* inst, str_t init) {
     return name;
 }
 
+str_t tg_shared(tg_t* g, uint32_t id, int min_prec) {
+    const spv_inst_t* i = tg_def(g, id);
+    if (i && (id <= g->bound) && (g->flags[id] & F_FWD) && !(g->flags[id] & F_INLINE)) {
+        tg_expr_t e = g->hooks.expr(g, i);
+        if (e.prec < TG_PREC_PRIMARY) {
+            g->flags[id] &= (uint16_t)~F_FWD;
+            g->flags[id] |= F_TEMP;
+            str_t d = g->hooks.decl(g, i->type, tg_name(g, id));
+            tg_line(g, "%.*s = %.*s;", STR_ARG(d), STR_ARG(e.s));
+            return tg_name(g, id);
+        }
+        return e.s;
+    }
+    return tg_operand(g, id, min_prec);
+}
+
 static void emit_inst(tg_t* g, const spv_inst_t* i) {
     switch (i->op) {
         case SPV_OP_LABEL:
@@ -697,6 +889,8 @@ static void emit_return(tg_t* g, const spv_inst_t* term) {
     if (term->op == SPV_OP_RETURN_VALUE) {
         tg_expr_t e = tg_value(g, term->ops[0]);
         tg_line(g, "return %.*s;", STR_ARG(e.s));
+    } else if (g->is_entry && (g->entry_ret.len > 0)) {
+        tg_line(g, "return %.*s;", STR_ARG(g->entry_ret));
     } else if ((g->num_scopes > 0) || (g->indent > 1)) {
         // a return at the top level of the function is its end
         tg_line(g, "return;");
@@ -708,6 +902,38 @@ static int cmp_pos(const void* a, const void* b) {
     uint32_t la = *(const uint32_t*)a;
     uint32_t lb = *(const uint32_t*)b;
     return cmp_pos_tab[la] - cmp_pos_tab[lb];
+}
+
+// case labels of a target: one line each, or one "case a, b, default:" line
+// without fallthrough; false when there is no label
+static bool case_labels(tg_t* g, const spv_inst_t* term, uint32_t target, bool sgn, bool dflt) {
+    strbuf_t sb;
+    sb_init(&sb, g->a);
+    int n = 0;
+    for (int k = 2; k + 1 < term->num_ops; k += 2) {
+        if (term->ops[k + 1] != target) {
+            continue;
+        }
+        str_t v = sgn ? str_fmt(g->a, "%d", (int32_t)term->ops[k]) : str_fmt(g->a, "%uu", term->ops[k]);
+        if (g->switch_no_fallthrough) {
+            sb_printf(&sb, "%s%.*s", n ? ", " : "case ", STR_ARG(v));
+        } else {
+            tg_line(g, "case %.*s:", STR_ARG(v));
+        }
+        n++;
+    }
+    if (dflt) {
+        if (g->switch_no_fallthrough) {
+            sb_puts(&sb, n ? ", default" : "default");
+        } else {
+            tg_line(g, "default:");
+        }
+        n++;
+    }
+    if (g->switch_no_fallthrough && (n > 0)) {
+        tg_line(g, "%.*s:", STR_ARG(sb_str(&sb)));
+    }
+    return n > 0;
 }
 
 static void emit_switch(tg_t* g, const spv_inst_t* term, uint32_t merge) {
@@ -741,44 +967,24 @@ static void emit_switch(tg_t* g, const spv_inst_t* term, uint32_t merge) {
     bool saved_nb = g->no_break;
     g->no_break = false;
     for (int t = 0; t < num; t++) {
-        for (int k = 2; k + 1 < term->num_ops; k += 2) {
-            if (term->ops[k + 1] == targets[t]) {
-                if (sgn) {
-                    tg_line(g, "case %d:", (int32_t)term->ops[k]);
-                } else {
-                    tg_line(g, "case %uu:", term->ops[k]);
-                }
-            }
-        }
-        if (def == targets[t]) {
-            tg_line(g, "default:");
-        }
+        case_labels(g, term, targets[t], sgn, def == targets[t]);
         open_block(g);
-        uint32_t stop = (t + 1 < num) ? targets[t + 1] : merge;
+        // without fallthrough a case runs on into the next case's blocks
+        uint32_t stop = ((t + 1 < num) && !g->switch_no_fallthrough) ? targets[t + 1] : merge;
         walk(g, targets[t], stop);
-        if (t + 1 == num) {
+        if ((t + 1 == num) && !g->switch_no_fallthrough) {
             tg_line(g, "break;");
         }
         close_block(g);
     }
-    // cases that branch to the merge need a label, else they run the default
-    if (def != merge) {
-        bool any = false;
-        for (int k = 2; k + 1 < term->num_ops; k += 2) {
-            if (term->ops[k + 1] == merge) {
-                if (sgn) {
-                    tg_line(g, "case %d:", (int32_t)term->ops[k]);
-                } else {
-                    tg_line(g, "case %uu:", term->ops[k]);
-                }
-                any = true;
-            }
-        }
-        if (any) {
-            open_block(g);
+    // cases that branch to the merge need a label, else they run the default;
+    // without fallthrough there must be a default
+    if (case_labels(g, term, merge, sgn, (def == merge) && g->switch_no_fallthrough)) {
+        open_block(g);
+        if (!g->switch_no_fallthrough) {
             tg_line(g, "break;");
-            close_block(g);
         }
+        close_block(g);
     }
     g->no_break = saved_nb;
     g->num_scopes--;
@@ -801,7 +1007,7 @@ static uint32_t block_body(tg_t* g, const spv_block_t* b, uint32_t stop) {
             emit_return(g, term);
             return 0;
         case SPV_OP_KILL:
-            tg_line(g, "discard;");
+            tg_line(g, "%s", g->discard ? g->discard : "discard;");
             return 0;
         case SPV_OP_UNREACHABLE:
             return 0;

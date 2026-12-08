@@ -58,6 +58,8 @@ typedef struct {
     void (*before_return)(tg_t* g);
     // optional: true when a name is reserved in the target language
     bool (*reserved)(str_t name);
+    // optional: index expression in an access path, default tg_value
+    str_t (*index)(tg_t* g, uint32_t id);
 } tg_hooks_t;
 
 typedef struct {
@@ -97,6 +99,16 @@ struct tg_t {
     tg_scope_t scopes[TG_MAX_SCOPES];
     int num_scopes;
     bool no_break;                  // in a copied continue block inside a switch
+    // module info (tg_module_info)
+    uint32_t entry;                 // entry point function id
+    const uint32_t* iface;          // entry point interface ids
+    int num_iface;
+    bool* used;                     // by id: used by an instruction in a function
+    // target options (set by the backend after tg_init)
+    const char* target;             // target name for messages
+    str_t entry_ret;                // "return <entry_ret>;" in the entry point, "": "return;"
+    const char* discard;            // statement for OpKill, default "discard;"
+    bool switch_no_fallthrough;     // each case gets a 'default', cases do not fall through (WGSL)
 };
 
 void tg_init(tg_t* g, arena_t* a, diag_t* d, src_loc_t loc, const spv_module_t* m, strbuf_t* out, const tg_hooks_t* hooks, void* user);
@@ -118,6 +130,22 @@ bool tg_is_float(const tg_t* g, uint32_t type);
 bool tg_is_const_op(uint16_t op);
 bool tg_const_u32(const tg_t* g, uint32_t id, uint32_t* out);       // value of a 32-bit OpConstant
 str_t tg_string(const spv_inst_t* inst, int op_idx);               // string literal operand
+// entry point, interface ids and used globals; false without an entry point
+bool tg_module_info(tg_t* g);
+bool tg_in_iface(const tg_t* g, uint32_t id);
+// variable at the root of a pointer, image or sampled image value, 0: none
+uint32_t tg_root_var(const tg_t* g, uint32_t id);
+// strip array types
+const spv_inst_t* tg_strip_arrays(const tg_t* g, uint32_t type);
+// built-in of a variable, -1: none
+int tg_builtin(const tg_t* g, uint32_t var);
+
+// image operands of an image instruction, starting at operand 'first'
+typedef struct {
+    uint32_t bias, lod, dx, dy, offset, sample;
+    bool const_offset;
+} tg_img_ops_t;
+tg_img_ops_t tg_image_ops(tg_t* g, const spv_inst_t* i, int first);
 
 // --- names ---
 // a name that never changes (interface and resource names)
@@ -141,6 +169,19 @@ str_t tg_float_literal(tg_t* g, float f);
 // first statement of a TG_CUSTOM result: "<decl> = <init>;" ("<name> = <init>;"
 // when hoisted, no '=' part when init is empty), returns the name
 str_t tg_custom_decl(tg_t* g, const spv_inst_t* inst, str_t init);
+// operand that is written more than once: a forwarded value gets a temporary first
+str_t tg_shared(tg_t* g, uint32_t id, int min_prec);
+// "fn(a, b, ...)" of value ids
+tg_expr_t tg_call(tg_t* g, const char* fn, const uint32_t* ids, int n);
+tg_expr_t tg_call1(tg_t* g, const char* fn, uint32_t a);
+tg_expr_t tg_call2(tg_t* g, const char* fn, uint32_t a, uint32_t b);
+tg_expr_t tg_call3(tg_t* g, const char* fn, uint32_t a, uint32_t b, uint32_t c);
+// "a <op> b" of the first two operands
+tg_expr_t tg_binop(tg_t* g, const spv_inst_t* i, const char* op, int prec);
+// base followed by indices (".member", ".x", "[i]"); type: type id of the base,
+// updated to the result type; literal: indices are literals, not ids
+str_t tg_access(tg_t* g, str_t base, uint32_t* type, const uint32_t* idx, int n, bool literal);
+const char* tg_comp_name(uint32_t k);
 
 // --- output ---
 void tg_line(tg_t* g, const char* fmt, ...);

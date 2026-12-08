@@ -276,6 +276,18 @@ TEST(glsl_names) {
     T_HAS(SLANG_GLSL410, "fs", "    float x_19;\n");
 }
 
+TEST(glsl_shared_operand) {
+    // a forwarded value written once per component gets a temporary
+    T_EQ_CSTR(gen(
+        "@vs vs\nout vec3 v;\nout vec4 w;\nvoid main() { gl_Position = vec4(0.0); v = vec3(1.0); w = vec4(2.0); }\n@end\n"
+        "@fs fs\n"
+        "in vec3 v;\nin vec4 w;\nout vec4 c;\n"
+        "void main() { vec4 r = w; r.xyz = sqrt(v); c = r; }\n"
+        "@end\n" PROG_TAIL, SLANG_GLSL410), "");
+    T_HAS(SLANG_GLSL410, "fs", " = sqrt(v);\n");
+    T_HAS_NOT(SLANG_GLSL410, "fs", "sqrt(v).x");
+}
+
 void suite_back_glsl(void) {
     RUN(glsl_texcube_410);
     RUN(glsl_texcube_300es);
@@ -289,4 +301,5 @@ void suite_back_glsl(void) {
     RUN(glsl_shadow);
     RUN(glsl_control_flow);
     RUN(glsl_names);
+    RUN(glsl_shared_operand);
 }
