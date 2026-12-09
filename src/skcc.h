@@ -2077,8 +2077,10 @@ typedef struct {
 // nested statement bodies (if, else, loop, case), the walker recurses once per level
 #define _SKCC_TG_MAX_NESTING (256)
 // forwarded values nest at most this deep in one expression, a deeper
-// value gets a temporary (the expression writers recurse once per level)
-#define _SKCC_TG_MAX_EXPR_DEPTH (256)
+// value gets a temporary (the expression writers recurse once per level,
+// about 2 KB of stack per level in a debug build, more with MSVC; the
+// main thread on Windows has 1 MB of stack)
+#define _SKCC_TG_MAX_EXPR_DEPTH (64)
 
 // target options from tg_desc_t.opts; a backend can set entry_ret later
 typedef struct {

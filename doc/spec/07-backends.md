@@ -76,9 +76,9 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
   - Depth limit: the depth of a forwarded or inline value is 1 + the
     largest depth of its forwarded and inline operands (other operands,
     constants and temporaries count 0). A forwarded value with a depth
-    above 256 (`TG_MAX_EXPR_DEPTH`) is not forwarded: it gets a temporary
+    above 64 (`TG_MAX_EXPR_DEPTH`) is not forwarded: it gets a temporary
     as above (same name, declaration and place) and depth 0. So one
-    statement has at most 256 levels of forwarded values below its own
+    statement has at most 64 levels of forwarded values below its own
     value (pointer and opaque values are always inline; their chains
     follow the type nesting, at most 64 levels). The depth comes from
     the SPIR-V operands in block order, not from the backend's writer,

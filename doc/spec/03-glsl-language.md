@@ -149,10 +149,12 @@ shared rules):
 
 - Expressions: the expression writer recurses once per value that is
   forwarded into the expression of its user. A forwarded value nests at
-  most 256 levels deep (`TG_MAX_EXPR_DEPTH`); a deeper value gets a
+  most 64 levels deep (`TG_MAX_EXPR_DEPTH`); a deeper value gets a
   temporary, so a long chain of non-constant values (e.g. 160000
   statements `v += 1.0;`, or a long call chain on a non-constant input
-  after inlining) becomes a few statements of at most 256 levels each.
+  after inlining) becomes statements of at most 64 levels each. The
+  limit keeps the recursion of the expression writers in the 1 MB
+  stack of a Windows thread, also in an MSVC debug build.
   This is not an error, and the output of shorter chains does not
   change. Measured in a debug build (arm64): 0.8 to 1.8 KB of C stack per
   level, at most about 0.47 MB at the limit.
