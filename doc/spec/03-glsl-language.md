@@ -352,7 +352,9 @@ Limitations:
   N in 0..31, one flexible array member, struct or basic element type,
   std430 layout. Read-only in vertex and fragment shaders.
 - Textures and storage images: `layout(binding=N)`, N in 0..31.
-  Storage images only in compute shaders, `writeonly` or no qualifier.
+  Storage images only in compute shaders, `writeonly` or no qualifier, and
+  the shader must write each storage image (sokol_gfx has no readonly
+  storage images: use a texture).
 - Samplers: `layout(binding=N)`, N in 0..13.
 - Textures, storage buffers and storage images share one binding space (views).
 - Combined image samplers as uniform variables are not allowed. Use

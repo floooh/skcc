@@ -196,19 +196,20 @@ TEST(wgsl_storage_images) {
     T_EQ_CSTR(wgsl_gen(
         "@cs cs\n"
         "layout(local_size_x=8, local_size_y=8) in;\n"
-        "layout(binding=0, rgba8) uniform image2D src;\n"
+        "layout(binding=0, r32f) uniform image2D src;\n"
         "layout(binding=1, rgba8) uniform writeonly image2D dst;\n"
         "layout(binding=2, rgba8) uniform image2D dst2;\n"
         "void main() {\n"
         "    ivec2 p = ivec2(gl_GlobalInvocationID.xy);\n"
         "    imageStore(dst, p, imageLoad(src, imageSize(src) - p - 1));\n"
         "    imageStore(dst2, p, vec4(1.0));\n"
+        "    imageStore(src, p, vec4(0.0));\n"
         "}\n"
         "@end\n"
         "@program p cs\n"), "");
-    // read_write for an image without writes: the access must match the
-    // sokol_gfx bind group layout (read-write when not writeonly)
-    T_SRC_HAS(W, "cs", "var src : texture_storage_2d<rgba8unorm, read_write>;\n");
+    // read_write for an image with reads and writes (the sokol_gfx bind
+    // group layout is read-write when not writeonly)
+    T_SRC_HAS(W, "cs", "var src : texture_storage_2d<r32float, read_write>;\n");
     T_SRC_HAS(W, "cs", "var dst : texture_storage_2d<rgba8unorm, write>;\n");
     // write for an image without reads (writeonly in the reflection)
     T_SRC_HAS(W, "cs", "var dst2 : texture_storage_2d<rgba8unorm, write>;\n");

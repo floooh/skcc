@@ -151,10 +151,10 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
   input names equal, so no renaming is needed.
 - Fragment outputs: `layout(location = N) out`.
 - Storage buffers (430, 310es): `layout(binding = N, std430) [readonly] buffer`.
-- Storage images (430, 310es compute): `layout(binding = N, <format>) [readonly|writeonly] uniform image2D`.
-  `writeonly` and `readonly` come from the reflection: an image that the
-  shader never reads is `writeonly`, an image that it never writes is
-  `readonly` (as sokol-shdc, see `06-reflection.md`).
+- Storage images (430, 310es compute): `layout(binding = N, <format>) [writeonly] uniform image2D`.
+  `writeonly` comes from the reflection: an image that the shader never
+  reads is `writeonly` (as sokol-shdc, see `06-reflection.md`). An image
+  that the shader never writes is an error.
   310es allows only the ES formats (`rgba32f`, `rgba16f`, `r32f`,
   `rgba8`, `rgba8_snorm`, `rgba32i/ui`, `rgba16i/ui`, `rgba8i/ui`, `r32i/ui`).
 - Function parameters are `inout` (SPIR-V passes pointers).
@@ -286,10 +286,9 @@ function).
   offset, component::<c>)`, `gather_compare`, `read(uint2(c), lod)` for
   `texelFetch`, sizes with `get_width(lod)` etc. Non-comparison lookups of
   depth textures are `float4(...)` (see the shared rules).
-- Storage images: `texture2d<T, access::write|read|read_write>`
-  (reflection `writeonly`: write, `readonly` (never written): read, else
-  read_write; read_write needs read-write texture tier 2 for most
-  formats), `read(uint2(c))`,
+- Storage images: `texture2d<T, access::write|read_write>`
+  (reflection `writeonly`: write, else read_write; read_write needs
+  read-write texture tier 2 for most formats), `read(uint2(c))`,
   `write(v, uint2(c))`.
 - Arrays are not assignable: array values are copied one element at a time
   (`tg_assign`). Constant arrays and structs are program scope `constant`
@@ -332,7 +331,7 @@ function).
   `sampler` or `sampler_comparison`, storage images
   `texture_storage_<dim><format, write|read_write>`: `write` for the
   reflection `writeonly` (also an image that is never read), else
-  `read_write`, also for an image that is never written. The access must
+  `read_write`. The access must
   match the bind group layout, and sokol_gfx makes it `read-write` for each
   storage image that is not writeonly (`read` fails pipeline creation).
   WebGPU allows `read-write` only for `r32float`, `r32sint` and `r32uint`

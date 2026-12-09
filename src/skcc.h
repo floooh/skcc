@@ -1896,7 +1896,6 @@ typedef struct {
     _skcc_refl_image_type_t type;
     uint32_t format;        // SPIR-V image format
     bool writeonly;         // writeonly, or never read
-    bool readonly;          // never written (backends only, not in the sokol reflection)
     struct {
         int hlsl_u, msl_texture, wgsl_binding, spirv_binding, glsl_binding;
         int wgsl_group, spirv_set;
@@ -16241,7 +16240,7 @@ _SKCC_PRIVATE bool _skcc_reflect_sbuf_equal(const _skcc_refl_sbuf_t* a, const _s
 
 _SKCC_PRIVATE bool _skcc_reflect_simg_equal(const _skcc_refl_simg_t* a, const _skcc_refl_simg_t* b) {
     return (a->stage == b->stage) && (a->slot == b->slot) && _skcc_str_eq(a->name, b->name) && (a->type == b->type) &&
-           (a->format == b->format) && (a->writeonly == b->writeonly) && (a->readonly == b->readonly);
+           (a->format == b->format) && (a->writeonly == b->writeonly);
 }
 
 _SKCC_PRIVATE bool _skcc_reflect_tex_equal(const _skcc_refl_texture_t* a, const _skcc_refl_texture_t* b) {
@@ -16704,11 +16703,15 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 _skcc_reflect_error(&c, "storage image '%.*s': unsupported access format", _SKCC_STR_ARG(vname));
                 break;
             }
-            // an image that is never read is writeonly, an image that is
-            // never written is readonly (as sokol-shdc); writeonly wins
-            // for an image without reads and writes
+            // an image that is never read is writeonly (as sokol-shdc), also
+            // an image without reads and writes; an image that is never
+            // written is readonly, which sokol_gfx does not support
             _skcc_reflect_image_use_t use = _skcc_reflect_image_use(&c, v->id);
             bool writeonly = _skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_READABLE).ok || !use.read;
+            if (!writeonly && !use.written) {
+                _skcc_reflect_error(&c, "storage image '%.*s': storage images cannot be readonly, the shader never writes it (use regular textures instead)", _SKCC_STR_ARG(vname));
+                break;
+            }
             _skcc_refl_simg_t s = {
                 .stage = out.stage,
                 .slot = _skcc_reflect_declared_binding(&c, vname, false),
@@ -16716,7 +16719,6 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 .type = _skcc_reflect_image_type(t),
                 .format = t->ops[6],
                 .writeonly = writeonly,
-                .readonly = !writeonly && !use.written,
                 .var = v->id,
             };
             if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, s.slot, vname, 1)) {
@@ -22077,9 +22079,9 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
             _skcc_tg_error(g, "storage image format '%s' is not supported by %s", fmt ? fmt : "unknown", _skcc_slang_name(c->slang));
         }
         _skcc_str_t tn = _skcc_glsl_base_name(c, it->id);
-        // GLES 3.1 needs readonly or writeonly for most formats (see
-        // spirv/reflect for the access of images without qualifier)
-        const char* access = si->writeonly ? "writeonly " : si->readonly ? "readonly " : "";
+        // GLES 3.1 needs writeonly for most formats (see spirv/reflect
+        // for the access of images without qualifier)
+        const char* access = si->writeonly ? "writeonly " : "";
         _skcc_tg_line(g, "layout(binding = %d, %s) uniform %s%s%.*s %.*s;", si->bind.glsl_binding, fmt ? fmt : "INVALID", access,
             _skcc_glsl_precision(c, it->id), _SKCC_STR_ARG(tn), _SKCC_STR_ARG(si->name));
         any = true;
@@ -24815,7 +24817,7 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
         const _skcc_spv_inst_t* it = _skcc_tg_pointee(g, _skcc_msl_def(c, si->var)->type);
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture2d_array" : "texture2d";
         // read_write needs read-write texture tier 2 for most formats
-        const char* acc = si->writeonly ? "write" : si->readonly ? "read" : "read_write";
+        const char* acc = si->writeonly ? "write" : "read_write";
         const char* scalar = _skcc_msl_scalar_name(c, it->ops[0]);
         _skcc_str_t vname = _skcc_tg_name(g, si->var);
         _skcc_sb_printf(_skcc_msl_param(c), "%s<%s, access::%s> %.*s [[texture(%d)]]", dim, scalar, acc, _SKCC_STR_ARG(vname), si->bind.msl_texture);

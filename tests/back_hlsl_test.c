@@ -278,7 +278,7 @@ TEST(hlsl_storage_image_norm) {
         "@cs cs\nlayout(local_size_x=8, local_size_y=8) in;\n"
         "layout(binding=0, rgba8) uniform image2D src;\nlayout(binding=1, rgba8_snorm) uniform writeonly image2D dst;\n"
         "layout(binding=2, rgba16f) uniform writeonly image2D dst2;\n"
-        "void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec4 c = imageLoad(src, p); imageStore(dst, p, c); imageStore(dst2, p, c); }\n"
+        "void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec4 c = imageLoad(src, p); imageStore(dst, p, c); imageStore(dst2, p, c); imageStore(src, p, c); }\n"
         "@end\n@program p cs\n", _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "cs", "RWTexture2D<unorm float4> src : register(u0);");
     T_SRC_HAS(H5, "cs", "RWTexture2D<snorm float4> dst : register(u1);");

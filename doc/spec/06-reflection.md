@@ -46,11 +46,13 @@ Storage image access: `writeonly` is true for a `writeonly` image and for an
 image that the shader never reads (no `imageLoad`, no image atomic), as the
 sokol-shdc reflection (SPIRV-Cross deduces the access). sokol_gfx uses the
 flag for the GL image binding and the WebGPU bind group layout
-(`write-only`, else `read-write`). An image that the shader never writes is
-`readonly` for the backends only (GLSL `readonly`, MSL `access::read`); the
-sokol reflection has no such flag. An image without reads and writes (only
-`imageSize()`) is `writeonly`. Declared `readonly` storage images are an
-error (see "sokol-shdc rules").
+(`write-only`, else `read-write`). An image without reads and writes (only
+`imageSize()`) is `writeonly`. sokol_gfx has no readonly storage images
+(use a texture instead), so a declared `readonly` storage image is an error
+(see "sokol-shdc rules"), and so is an image that the shader never writes
+("storage images cannot be readonly, the shader never writes it (use
+regular textures instead)"). sokol-shdc accepts the second case; it then
+fails in sokol_gfx or in the backend compiler.
 
 ## Type inference
 

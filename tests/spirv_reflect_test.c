@@ -184,12 +184,10 @@ TEST(reflect_storage_buffer) {
 }
 
 TEST(reflect_storage_image_access) {
-    // an image without reads is writeonly, an image without writes is
-    // readonly (backends only), as the sokol-shdc reflection
+    // an image without reads is writeonly, as the sokol-shdc reflection
     REFLECT(
         "@cs cs\n"
         "layout(local_size_x=8, local_size_y=8) in;\n"
-        "layout(binding=0, rgba8) uniform image2D img_r;\n"
         "layout(binding=1, rgba8) uniform image2D img_w;\n"
         "layout(binding=2, r32f) uniform image2D img_rw;\n"
         "layout(binding=3, rgba8) uniform writeonly image2D img_wo;\n"
@@ -197,7 +195,7 @@ TEST(reflect_storage_image_access) {
         "layout(binding=5, rgba8) uniform image2D img_size;\n"
         "void main() {\n"
         "    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + imageSize(img_size);\n"
-        "    imageStore(img_w, p, imageLoad(img_r, p));\n"
+        "    imageStore(img_w, p, vec4(0.5));\n"
         "    imageStore(img_wo, p, vec4(1.0));\n"
         "    imageStore(img_rw, p, imageLoad(img_rw, p + 1));\n"
         "    imageAtomicAdd(img_a, p, 1u);\n"
@@ -206,10 +204,9 @@ TEST(reflect_storage_image_access) {
         "@program p cs\n");
     const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
     T_ASSERT(prog);
-    T_EQ_INT(prog->bindings.simgs.len, 6);
-    static const struct { const char* name; bool writeonly; bool readonly; } exp[] = {
-        { "img_r", false, true }, { "img_w", true, false }, { "img_rw", false, false },
-        { "img_wo", true, false }, { "img_a", false, false }, { "img_size", true, false },
+    T_EQ_INT(prog->bindings.simgs.len, 5);
+    static const struct { const char* name; bool writeonly; } exp[] = {
+        { "img_w", true }, { "img_rw", false }, { "img_wo", true }, { "img_a", false }, { "img_size", true },
     };
     for (int i = 0; i < _SKCC_COUNTOF(exp); i++) {
         bool found = false;
@@ -218,7 +215,6 @@ TEST(reflect_storage_image_access) {
             if (_skcc_str_eq(si->name, _skcc_str_from_cstr(exp[i].name))) {
                 found = true;
                 T_EQ_INT(si->writeonly, exp[i].writeonly);
-                T_EQ_INT(si->readonly, exp[i].readonly);
             }
         }
         T_ASSERT(found);
@@ -227,6 +223,21 @@ TEST(reflect_storage_image_access) {
 
 TEST(reflect_errors) {
     static const struct { const char* src; const char* err; } cases[] = {
+        {
+            // sokol_gfx has no readonly storage images: declared or never written
+            "@cs cs\nlayout(local_size_x=32) in;\n"
+            "layout(binding=0, rgba8) uniform readonly image2D img;\n"
+            "layout(binding=1) buffer b { vec4 x[]; };\n"
+            "void main() { x[0] = imageLoad(img, ivec2(0)); }\n@end\n@program p cs\n",
+            "storage image 'img': storage images cannot be readonly (use regular textures instead)",
+        },
+        {
+            "@cs cs\nlayout(local_size_x=32) in;\n"
+            "layout(binding=0, r32f) uniform image2D img;\n"
+            "layout(binding=1) buffer b { vec4 x[]; };\n"
+            "void main() { x[0] = imageLoad(img, ivec2(0)); }\n@end\n@program p cs\n",
+            "storage image 'img': storage images cannot be readonly, the shader never writes it (use regular textures instead)",
+        },
         {
             "@vs vs\n"
             "layout(binding=0) uniform a { vec4 x; };\n"
