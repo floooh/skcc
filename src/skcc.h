@@ -2090,8 +2090,7 @@ struct _skcc_tg_t {
     _skcc_tg_mod_t mod;
     _skcc_tg_opts_t opts;
     // features and errors reported already (tg_need, tg_runtime_feature, tg_error_once)
-    const char* reported[16];
-    int num_reported;
+    _SKCC_ARR(const char*) reported;
     bool lenient;               // a runtime feature is missing, version checks only warn
 };
 
@@ -16062,7 +16061,6 @@ _SKCC_PRIVATE void _skcc_dce_dead_functions(_skcc_dce_t* c) {
         num++;
     }
     bool* live = _SKCC_ARENA_NEW_N(c->a, bool, _SKCC_MAX(num, 1));
-    _skcc_clear(live, (size_t)_SKCC_MAX(num, 1));
     _skcc_dce_mark_called(c, c->entry, live, num);
     int n = 0;
     for (_skcc_spv_func_t* f = c->m->first_func; f;) {
@@ -16106,7 +16104,6 @@ _SKCC_PRIVATE void _skcc_dce_dead_blocks(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     uint32_t bound = c->m->bound;
     uint8_t* state = _SKCC_ARENA_NEW_N(c->a, uint8_t, bound);   // 1 reachable, 2 merge, 3 continue (of a reachable header)
     uint32_t* cont_header = _SKCC_ARENA_NEW_N(c->a, uint32_t, bound);
-    _skcc_clear(state, bound);
     SKCC_ASSERT(f->first);
     int sp = 0;
     stack[sp++] = f->first;
@@ -16217,7 +16214,6 @@ _SKCC_PRIVATE bool _skcc_dce_has_side_effects(const _skcc_spv_inst_t* i) {
 _SKCC_PRIVATE int* _skcc_dce_count_uses(_skcc_dce_t* c) {
     _skcc_spv_module_t* m = c->m;
     int* uses = _SKCC_ARENA_NEW_N(c->a, int, m->bound);
-    _skcc_clear(uses, sizeof(int) * m->bound);
     int buf[64];
     for (int s = _SKCC_SPV_SEC_ENTRY_POINT; s < _SKCC_SPV_SEC_NUM; s++) {
         if ((s == _SKCC_SPV_SEC_DEBUG) || (s == _SKCC_SPV_SEC_ANNOTATION)) {
@@ -16285,8 +16281,6 @@ _SKCC_PRIVATE void _skcc_dce_dead_vars(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     uint32_t bound = c->m->bound;
     uint32_t* root = _SKCC_ARENA_NEW_N(c->a, uint32_t, bound);    // Function variable of a pointer, 0: none
     bool* read = _SKCC_ARENA_NEW_N(c->a, bool, bound);
-    _skcc_clear(root, sizeof(uint32_t) * bound);
-    _skcc_clear(read, bound);
     bool any = false;
     for (_skcc_spv_inst_t* i = f->first->insts.first; i && (i->op == _SKCC_SPV_OP_VARIABLE); i = i->next) {
         root[i->id] = i->id;
@@ -16367,7 +16361,6 @@ _SKCC_PRIVATE void _skcc_dce_mark(_skcc_dce_t* c, bool* live, uint32_t id) {
 _SKCC_PRIVATE void _skcc_dce_dead_globals(_skcc_dce_t* c) {
     _skcc_spv_module_t* m = c->m;
     bool* live = _SKCC_ARENA_NEW_N(c->a, bool, m->bound);
-    _skcc_clear(live, m->bound);
     int buf[64];
     for (int s = _SKCC_SPV_SEC_ENTRY_POINT; s <= _SKCC_SPV_SEC_EXECUTION_MODE; s++) {
         for (const _skcc_spv_inst_t* i = m->sections[s].first; i; i = i->next) {
@@ -17113,10 +17106,8 @@ _SKCC_PRIVATE void _skcc_fold_forward(_skcc_fold_t* c, const _skcc_spv_inst_t* i
 // returns true when the module changed (dead instructions stay for opt/dce)
 _SKCC_PRIVATE bool _skcc_fold_run(_skcc_spv_module_t* m) {
     uint32_t* map = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
-    _skcc_clear(map, sizeof(uint32_t) * m->bound);
     uint32_t* stored = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
     uint32_t* stamp = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
-    _skcc_clear(stamp, sizeof(uint32_t) * m->bound);
     _skcc_fold_t c = {
         .m = m,
         .a = m->arena,
@@ -17522,9 +17513,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     c->callee.func = callee;
     c->map_len = m->bound;
     c->map = _SKCC_ARENA_NEW_N(c->a, uint32_t, c->map_len);
-    _skcc_clear(c->map, sizeof(uint32_t) * c->map_len);
     bool* local = _SKCC_ARENA_NEW_N(c->a, bool, c->map_len);
-    _skcc_clear(local, c->map_len);
 
     // parameters are the argument pointers
     int k = 1;
@@ -17652,7 +17641,6 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
 
     // returns
     bool* check = _SKCC_ARENA_NEW_N(c->a, bool, c->callee.num_blocks);
-    _skcc_clear(check, (size_t)c->callee.num_blocks);
     for (int bi = 0; bi < c->callee.num_blocks; bi++) {
         const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->callee.blocks[bi]);
         if (!t || !_skcc_inline_is_return(t->op)) {
@@ -18571,7 +18559,8 @@ _SKCC_PRIVATE void _skcc_tg_assign(_skcc_tg_t* g, _skcc_str_t lhs, uint32_t type
     for (int k = 0; k < depth; k++) {
         _skcc_sb_puts(&sb, " }");
     }
-    _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
+    _skcc_str_t text = _skcc_sb_str(&sb);
+    _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(text));
 }
 
 // "<decl> = <init>;", for arrays with array_copy a declaration and a copy loop
@@ -18941,7 +18930,8 @@ _SKCC_PRIVATE bool _skcc_textgen_case_labels(_skcc_tg_t* g, const _skcc_spv_inst
         n++;
     }
     if (g->opts.switch_no_fallthrough && (n > 0)) {
-        _skcc_tg_line(g, "%.*s:", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
+        _skcc_str_t text = _skcc_sb_str(&sb);
+        _skcc_tg_line(g, "%.*s:", _SKCC_STR_ARG(text));
     }
     return n > 0;
 }
@@ -19186,14 +19176,12 @@ _SKCC_PRIVATE void _skcc_tg_function_body(_skcc_tg_t* g, const _skcc_spv_func_t*
 
 // true the first time a feature is reported
 _SKCC_PRIVATE bool _skcc_textgen_first_report(_skcc_tg_t* g, const char* feature) {
-    for (int i = 0; i < g->num_reported; i++) {
-        if (strcmp(g->reported[i], feature) == 0) {
+    for (int i = 0; i < g->reported.len; i++) {
+        if (strcmp(g->reported.items[i], feature) == 0) {
             return false;
         }
     }
-    if (g->num_reported < _SKCC_COUNTOF(g->reported)) {
-        g->reported[g->num_reported++] = feature;
-    }
+    _skcc_arr_push(g->a, &g->reported, feature);
     return true;
 }
 
@@ -20488,7 +20476,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_glsl_expr(_skcc_tg_t* g, const _skcc_spv_ins
             const _skcc_spv_inst_t* ft = _skcc_glsl_def(c, _skcc_glsl_def(c, i->ops[0])->ops[1]);
             _skcc_strbuf_t sb;
             _skcc_sb_init(&sb, g->a);
-            _skcc_sb_printf(&sb, "%.*s(", _SKCC_STR_ARG(_skcc_tg_name(g, i->ops[0])));
+            _skcc_str_t fname = _skcc_tg_name(g, i->ops[0]);
+            _skcc_sb_printf(&sb, "%.*s(", _SKCC_STR_ARG(fname));
             for (int k = 1; k < i->num_ops; k++) {
                 if (_skcc_tg_is_opaque(g, _skcc_tg_pointee(g, ft->ops[k])->id)) {
                     _skcc_tg_error_once(g, "functions with texture or sampler parameters are not supported yet");
@@ -20796,7 +20785,8 @@ _SKCC_PRIVATE void _skcc_glsl_interp_quals(_skcc_glsl_gl_t* c, _skcc_strbuf_t* s
 
 _SKCC_PRIVATE void _skcc_glsl_struct_decl(_skcc_glsl_gl_t* c, const _skcc_spv_inst_t* st) {
     _skcc_tg_t* g = &c->g;
-    _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
+    _skcc_str_t sname = _skcc_tg_name(g, st->id);
+    _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(sname));
     _skcc_tg_line(g, "{");
     g->indent++;
     for (int k = 0; k < st->num_ops; k++) {
@@ -20867,7 +20857,8 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         _skcc_glsl_need_rt(c, "storage buffers", 430, 310);
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_glsl_def(c, sb->var)->type);
-        _skcc_tg_line(g, "layout(binding = %d, std430) %sbuffer %.*s", sb->bind.glsl_binding, sb->readonly ? "readonly " : "", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
+        _skcc_str_t sname = _skcc_tg_name(g, st->id);
+        _skcc_tg_line(g, "layout(binding = %d, std430) %sbuffer %.*s", sb->bind.glsl_binding, sb->readonly ? "readonly " : "", _SKCC_STR_ARG(sname));
         _skcc_tg_line(g, "{");
         g->indent++;
         for (int m = 0; m < st->num_ops; m++) {
@@ -20933,7 +20924,8 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
         const _skcc_spv_inst_t* v = _skcc_glsl_def(c, g->mod.iface[k]);
         if (_skcc_tg_deco(g, v->id, _SKCC_SPV_DECO_BUILT_IN).ok) {
             if (_skcc_tg_deco(g, v->id, _SKCC_SPV_DECO_INVARIANT).ok) {
-                _skcc_tg_line(g, "invariant %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)));
+                _skcc_str_t vname = _skcc_tg_name(g, v->id);
+                _skcc_tg_line(g, "invariant %.*s;", _SKCC_STR_ARG(vname));
             }
             continue;
         }
@@ -20959,7 +20951,8 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
         _skcc_glsl_interp_quals(c, &sb, v->id, -1);
         _skcc_str_t d = _skcc_glsl_decl(g, t->id, _skcc_tg_name(g, v->id));
         _skcc_sb_printf(&sb, "%s %.*s;", in ? "in" : "out", _SKCC_STR_ARG(d));
-        _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
+        _skcc_str_t text = _skcc_sb_str(&sb);
+        _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(text));
         any = true;
     }
     if (any) {
@@ -20973,7 +20966,8 @@ _SKCC_PRIVATE void _skcc_glsl_func_signature(_skcc_glsl_gl_t* c, const _skcc_spv
     _skcc_sb_init(&sb, g->a);
     // ES: the return value needs a precision too (default is mediump in fragment shaders)
     _skcc_str_t ret = _skcc_glsl_ctor_name(c, f->def->type);
-    _skcc_sb_printf(&sb, "%s%.*s %.*s(", _skcc_glsl_precision(c, f->def->type), _SKCC_STR_ARG(ret), _SKCC_STR_ARG(_skcc_tg_name(g, f->def->id)));
+    _skcc_str_t fname = _skcc_tg_name(g, f->def->id);
+    _skcc_sb_printf(&sb, "%s%.*s %.*s(", _skcc_glsl_precision(c, f->def->type), _SKCC_STR_ARG(ret), _SKCC_STR_ARG(fname));
     int k = 0;
     for (const _skcc_spv_inst_t* p = f->params.first; p; p = p->next, k++) {
         const _skcc_spv_inst_t* pt = _skcc_glsl_def(c, p->type);
@@ -20985,7 +20979,8 @@ _SKCC_PRIVATE void _skcc_glsl_func_signature(_skcc_glsl_gl_t* c, const _skcc_spv
         _skcc_sb_printf(&sb, "%sinout %.*s", k ? ", " : "", _SKCC_STR_ARG(d));
     }
     _skcc_sb_printf(&sb, ")%s", proto ? ";" : "");
-    _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
+    _skcc_str_t text = _skcc_sb_str(&sb);
+    _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(text));
 }
 
 // source of one stage module; opts: INPUT_OPT_* bits of @glsl_options
@@ -21641,7 +21636,8 @@ _SKCC_PRIVATE void _skcc_hlsl_image_query(_skcc_hlsl_hl_t* c, const _skcc_spv_in
         val = (rn == 1) ? _SKCC_STR("int(_w)") : _skcc_str_fmt(g->a, "int%d(%s)", rn, (rn == 2) ? "_w, _h" : "_w, _h, _d");
     }
     _skcc_str_t name = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
-    _skcc_tg_line(g, "{ uint _w, _h, _d, _n; %.*s.GetDimensions(%.*s); %.*s = %.*s; }", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(_skcc_sb_str(&sb)), _SKCC_STR_ARG(name), _SKCC_STR_ARG(val));
+    _skcc_str_t args = _skcc_sb_str(&sb);
+    _skcc_tg_line(g, "{ uint _w, _h, _d, _n; %.*s.GetDimensions(%.*s); %.*s = %.*s; }", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(args), _SKCC_STR_ARG(name), _SKCC_STR_ARG(val));
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_ext_inst(_skcc_hlsl_hl_t* c, const _skcc_spv_inst_t* i) {
@@ -21943,7 +21939,8 @@ _SKCC_PRIVATE void _skcc_hlsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
             uint32_t off = _skcc_tg_member_deco(g, st, (int)i->ops[1], _SKCC_SPV_DECO_OFFSET).val;
             uint32_t stride = _skcc_tg_deco_val(g, _skcc_hlsl_def(c, st)->ops[i->ops[1]], _SKCC_SPV_DECO_ARRAY_STRIDE, 4);
             _skcc_str_t n = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
-            _skcc_tg_line(g, "%.*s.GetDimensions(%.*s);", _SKCC_STR_ARG(sb ? sb->inst_name : _SKCC_STR("INVALID")), _SKCC_STR_ARG(n));
+            _skcc_str_t inst = sb ? sb->inst_name : _SKCC_STR("INVALID");
+            _skcc_tg_line(g, "%.*s.GetDimensions(%.*s);", _SKCC_STR_ARG(inst), _SKCC_STR_ARG(n));
             _skcc_tg_line(g, "%.*s = (%.*s - %uu) / %uu;", _SKCC_STR_ARG(n), _SKCC_STR_ARG(n), off, stride);
             return;
         }
@@ -22132,7 +22129,8 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
             _skcc_str_t d = _skcc_hlsl_decl(g, io->type, io->member);
             _skcc_sb_printf(&sb, "%.*s : %s%u;", _SKCC_STR_ARG(d), target ? "SV_Target" : "TEXCOORD", io->loc + index);
         }
-        _skcc_sb_printf(&body, "    %.*s\n", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
+        _skcc_str_t text = _skcc_sb_str(&sb);
+        _skcc_sb_printf(&body, "    %.*s\n", _SKCC_STR_ARG(text));
     }
     _skcc_tg_struct_block(g, in ? "skcc_input" : "skcc_output", _skcc_sb_str(&body));
     return body.len > 0;
@@ -22158,7 +22156,8 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         if ((t->op != _SKCC_SPV_OP_TYPE_STRUCT) || _skcc_tg_deco(g, t->id, _SKCC_SPV_DECO_BLOCK).ok || _skcc_tg_deco(g, t->id, _SKCC_SPV_DECO_BUFFER_BLOCK).ok) {
             continue;
         }
-        _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(_skcc_tg_name(g, t->id)));
+        _skcc_str_t sname = _skcc_tg_name(g, t->id);
+        _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(sname));
         _skcc_tg_line(g, "{");
         for (int k = 0; k < t->num_ops; k++) {
             _skcc_str_t d = _skcc_hlsl_decl(g, t->ops[k], _skcc_tg_member_name(g, t->id, k));
@@ -23407,7 +23406,8 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
         _skcc_strbuf_t sb;
         _skcc_sb_init(&sb, g->a);
         _skcc_msl_struct_layout(c, t->id, &sb);
-        _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(_skcc_tg_name(g, t->id)));
+        _skcc_str_t sname = _skcc_tg_name(g, t->id);
+        _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(sname));
         _skcc_tg_line(g, "{");
         _skcc_sb_put(g->out, _skcc_sb_str(&sb));
         _skcc_tg_line(g, "};");
@@ -23430,12 +23430,14 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
     for (int k = 0; k < b->ubs.len; k++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_msl_def(c, ub->var)->type);
-        _skcc_sb_printf(_skcc_msl_param(c), "constant %.*s& %.*s [[buffer(%d)]]", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)), _SKCC_STR_ARG(ub->inst_name), ub->bind.msl_buffer);
+        _skcc_str_t sname = _skcc_tg_name(g, st->id);
+        _skcc_sb_printf(_skcc_msl_param(c), "constant %.*s& %.*s [[buffer(%d)]]", _SKCC_STR_ARG(sname), _SKCC_STR_ARG(ub->inst_name), ub->bind.msl_buffer);
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_msl_def(c, sb->var)->type);
-        _skcc_sb_printf(_skcc_msl_param(c), "%sdevice %.*s& %.*s [[buffer(%d)]]", sb->readonly ? "const " : "", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)), _SKCC_STR_ARG(sb->inst_name), sb->bind.msl_buffer);
+        _skcc_str_t sname = _skcc_tg_name(g, st->id);
+        _skcc_sb_printf(_skcc_msl_param(c), "%sdevice %.*s& %.*s [[buffer(%d)]]", sb->readonly ? "const " : "", _SKCC_STR_ARG(sname), _SKCC_STR_ARG(sb->inst_name), sb->bind.msl_buffer);
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
@@ -23542,7 +23544,8 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_msl_gen(_skcc_arena_t* a, _skcc_diag_t* d, 
         }
     }
     const char* kw = (c.stage == _SKCC_STAGE_VS) ? "vertex" : (c.stage == _SKCC_STAGE_FS) ? "fragment" : "kernel";
-    _skcc_tg_line(g, "%s%s %s main0(%.*s)", attr, kw, c.io.has_out ? "main0_out" : "void", _SKCC_STR_ARG(_skcc_sb_str(&c.params)));
+    _skcc_str_t params = _skcc_sb_str(&c.params);
+    _skcc_tg_line(g, "%s%s %s main0(%.*s)", attr, kw, c.io.has_out ? "main0_out" : "void", _SKCC_STR_ARG(params));
     _skcc_tg_function_body(g, m->first_func, true);
     return (_skcc_back_res_t){ .ok = g->ok, .src = _skcc_sb_str(&sb) };
 }
@@ -24824,7 +24827,8 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
         _skcc_strbuf_t sb;
         _skcc_sb_init(&sb, g->a);
         _skcc_wgsl_struct_layout(c, t->id, &sb);
-        _skcc_tg_line(g, "struct %.*s {", _SKCC_STR_ARG(_skcc_tg_name(g, t->id)));
+        _skcc_str_t sname = _skcc_tg_name(g, t->id);
+        _skcc_tg_line(g, "struct %.*s {", _SKCC_STR_ARG(sname));
         _skcc_sb_put(g->out, _skcc_sb_str(&sb));
         _skcc_tg_line(g, "}");
         _skcc_tg_line(g, "");
@@ -24848,14 +24852,16 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
     for (int k = 0; k < b->ubs.len; k++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_wgsl_def(c, ub->var)->type);
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var<uniform> %.*s : %.*s;", ub->bind.wgsl_group, ub->bind.wgsl_binding, _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
+        _skcc_str_t sname = _skcc_tg_name(g, st->id);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var<uniform> %.*s : %.*s;", ub->bind.wgsl_group, ub->bind.wgsl_binding, _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(sname));
         any = true;
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_wgsl_def(c, sb->var)->type);
+        _skcc_str_t sname = _skcc_tg_name(g, st->id);
         _skcc_tg_line(g, "@group(%d) @binding(%d) var<storage, %s> %.*s : %.*s;", sb->bind.wgsl_group, sb->bind.wgsl_binding, sb->readonly ? "read" : "read_write", _SKCC_STR_ARG(sb->inst_name),
-            _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
+            _SKCC_STR_ARG(sname));
         any = true;
     }
     for (int k = 0; k < b->textures.len; k++) {
@@ -24894,12 +24900,15 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
         uint32_t type = _skcc_tg_pointee(g, v->type)->id;
         _skcc_str_t t = _skcc_wgsl_type_str(c, type, c->atomic.var[v->id]);
         if (v->ops[0] == _SKCC_SPV_SC_WORKGROUP) {
-            _skcc_tg_line(g, "var<workgroup> %.*s : %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t));
+            _skcc_str_t vname = _skcc_tg_name(g, v->id);
+            _skcc_tg_line(g, "var<workgroup> %.*s : %.*s;", _SKCC_STR_ARG(vname), _SKCC_STR_ARG(t));
         } else if (v->num_ops > 1) {
             _skcc_str_t init = _skcc_wgsl_const_init(c, v->ops[1]);
-            _skcc_tg_line(g, "var<private> %.*s : %.*s = %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t), _SKCC_STR_ARG(init));
+            _skcc_str_t vname = _skcc_tg_name(g, v->id);
+            _skcc_tg_line(g, "var<private> %.*s : %.*s = %.*s;", _SKCC_STR_ARG(vname), _SKCC_STR_ARG(t), _SKCC_STR_ARG(init));
         } else {
-            _skcc_tg_line(g, "var<private> %.*s : %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t));
+            _skcc_str_t vname = _skcc_tg_name(g, v->id);
+            _skcc_tg_line(g, "var<private> %.*s : %.*s;", _SKCC_STR_ARG(vname), _SKCC_STR_ARG(t));
         }
         any = true;
     }

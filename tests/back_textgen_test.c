@@ -4,6 +4,7 @@
 // the GLSL backend, the only backend with all hooks.
 #include "test.h"
 #include "pipe.h"
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 
@@ -34,6 +35,26 @@ TEST(textgen_unique) {
     T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("y_"), 7), "y_");
     T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("y_"), 8), "y_8");
     T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("y__"), 9), "y_9");
+}
+
+// each error once, also after more than 16 different errors
+TEST(textgen_error_once) {
+    _skcc_tg_t g;
+    _skcc_spv_module_t m;
+    _skcc_strbuf_t sb;
+    _skcc_diag_t d;
+    textgen_init(&g, &m, &sb, &d);
+    static char msgs[40][16];
+    for (int i = 0; i < 40; i++) {
+        snprintf(msgs[i], sizeof(msgs[i]), "error %d", i);
+    }
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 40; i++) {
+            _skcc_tg_error_once(&g, msgs[i]);
+        }
+    }
+    T_EQ_INT(d.num_errors, 40);
+    T_ASSERT(!g.ok);
 }
 
 TEST(textgen_float_literal) {
@@ -246,6 +267,7 @@ TEST(textgen_tables) {
 
 void suite_back_textgen(void) {
     RUN(textgen_unique);
+    RUN(textgen_error_once);
     RUN(textgen_float_literal);
     RUN(textgen_switch_case_to_merge);
     RUN(textgen_loops);
