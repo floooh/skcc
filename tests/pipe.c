@@ -267,6 +267,8 @@ bool pipe_spirv_valid(const _skcc_spv_module_t* m) {
     return true;
 }
 
+#define METAL_WARN "-Wall -Werror=unused-variable -Werror=unused-const-variable"
+
 // oracle command for a source file of a slang, "" when the oracle is missing
 static const char* oracle(_skcc_slang_t sl, const char* st, const char* path, char* cmd, size_t size) {
     switch (_skcc_slang_family(sl)) {
@@ -286,11 +288,11 @@ static const char* oracle(_skcc_slang_t sl, const char* st, const char* path, ch
             if (!metal_works(sl == _SKCC_SLANG_METAL_MACOS)) {
                 return "";
             }
-            // MSL 1.2 as SPIRV-Cross; iOS 2.0 for dual-source blending
+            // MSL 1.2 as SPIRV-Cross; iOS 2.0 for dual-source blending; unused variables are errors
             if (sl == _SKCC_SLANG_METAL_MACOS) {
-                snprintf(cmd, size, "xcrun -sdk macosx metal -std=macos-metal1.2 -c '%s' -o /dev/null", path);
+                snprintf(cmd, size, "xcrun -sdk macosx metal -std=macos-metal1.2 " METAL_WARN " -c '%s' -o /dev/null", path);
             } else {
-                snprintf(cmd, size, "xcrun -sdk iphoneos metal -std=ios-metal2.0 -c '%s' -o /dev/null", path);
+                snprintf(cmd, size, "xcrun -sdk iphoneos metal -std=ios-metal2.0 " METAL_WARN " -c '%s' -o /dev/null", path);
             }
             return cmd;
         case _SKCC_FAMILY_WGSL:

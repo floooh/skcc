@@ -5,6 +5,7 @@
 #include "driver/cli.h"
 #include "driver/driver.h"
 #include "driver/fs.h"
+#include <stdio.h>
 #include <string.h>
 
 #define DRV_DIR SKCC_TEST_DIR "/../.fibs/"
@@ -78,6 +79,17 @@ TEST(driver_save_spirv) {
     T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_fs_glsl410.spv")).ok);
 }
 
+TEST(driver_save_spirv_error) {
+    // a compile with errors writes no intermediate SPIR-V files (also not for the stage without errors)
+    remove(DRV_OUT "_vs_glsl410.spv");
+    remove(DRV_OUT "_fs_glsl410.spv");
+    options_t o = drv_opts("@vs vs\nvoid main() { gl_Position = undeclared; }\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program prog vs fs\n", FORMAT_SOKOL);
+    o.save_spirv = true;
+    T_EQ_INT(driver_run(&o), SKCC_EXIT_USER_ERROR);
+    T_ASSERT(!fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_vs_glsl410.spv")).ok);
+    T_ASSERT(!fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_fs_glsl410.spv")).ok);
+}
+
 TEST(driver_user_error) {
     // prints one error message to stderr
     options_t o = drv_opts("@vs vs\nvoid main() { gl_Position = undeclared; }\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program prog vs fs\n", FORMAT_SOKOL);
@@ -87,5 +99,6 @@ TEST(driver_user_error) {
 void suite_driver_driver(void) {
     RUN(driver_formats);
     RUN(driver_save_spirv);
+    RUN(driver_save_spirv_error);
     RUN(driver_user_error);
 }

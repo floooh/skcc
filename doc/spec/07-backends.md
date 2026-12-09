@@ -51,9 +51,15 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
   - Nesting: the walker recurses once per nested statement body (if,
     else, loop, switch case, copied continue block). More than 256 nested
     bodies (`TG_MAX_NESTING`) or 64 nested loops and switches
-    (`TG_MAX_SCOPES`) are an error "control flow nesting is too deep"
-    (inlining can nest deeper than the parser allows,
-    `03-glsl-language.md`). Statements one after the other are a loop,
+    (`TG_MAX_SCOPES`) are an error "control flow nesting is too deep in
+    function '<name>' (more than 256 nested statement bodies, inlined calls
+    included)" (or "... more than 64 nested loops and switches ...") at the
+    definition of the function (`spv_func_t.loc`, set by `spirv/lower`;
+    the snippet location when it is not known). The SPIR-V has no
+    locations of statements; after inlining the function is the one with
+    the inlined code (inlining can nest deeper than the parser allows,
+    `03-glsl-language.md`; early returns in inlined functions become loops).
+    One error per generator run. Statements one after the other are a loop,
     not a recursion; a walk that comes to more blocks than the function
     has is an internal error (a branch cycle).
 - Expression forwarding: each result has a kind (pure, load, side effect,
@@ -228,13 +234,21 @@ the optimizer output: one function (the entry point), no calls.
   each return). Members ordered by location, built-ins last. The interface
   variables are named `stage_input.<name>` and `stage_output.<name>`.
   Vertex inputs and varyings: `TEXCOORD<location>`. A matrix vertex input
-  (not an array) is one vector member per GLSL column,
+  is one vector member per GLSL column,
   `<name>_<column> : TEXCOORD<location + column>` (the locations of the
   columns, as sokol_gfx feeds them), and the prologue makes the local
   `<matrix type> <name> = <matrix type>(stage_input.<name>_0, ...)`: the
   columns become the rows of the HLSL matrix. A matrix in the input
   signature would get them as columns (`column_major`), the transposed
-  matrix. Matrix varyings stay matrices (the same layout on both sides).
+  matrix. An array of matrices (also an array of arrays) is split the same
+  way, one member `<name>_<index>..._<column>` per column of each element
+  with the next location (the GLSL locations of the columns), and the local
+  array gets a brace initializer:
+  `float4x4 ms[2] = { float4x4(stage_input.ms_0_0, ...), float4x4(...) };`.
+  The reflection has one attribute at the first location (as sokol-shdc,
+  which rejects arrays of matrices for HLSL). Arrays of vectors and scalars
+  stay arrays (`float3 va[2] : TEXCOORD<location>`, one register per
+  element). Matrix varyings stay matrices (the same layout on both sides).
   `gl_Position`:
   `SV_Position`. Fragment outputs: `SV_Target<location + index>`
   (dual-source blending: `Index` 1 is `SV_Target1`). `gl_FragCoord`:
@@ -246,7 +260,12 @@ the optimizer output: one function (the entry point), no calls.
   `SV_GroupThreadID`, `SV_GroupID`, `SV_GroupIndex`.
 - `gl_PointSize`: not written (point size compat, as sokol-shdc).
 - Constant arrays and structs: `static const` globals with brace
-  initializers. Array and struct constructors: one assignment per element.
+  initializers, only the ones that are written by name (`tg_mod_t.used`:
+  used by a function instruction or the initializer of a used global
+  variable; a nested constant is part of its parent's initializer). Array
+  and struct constructors: one assignment per element. An unused atomic
+  result keeps its `result` variable (some `Interlocked<Op>` forms need
+  it; HLSL compilers do not warn, as SPIRV-Cross).
 - GLSL functions without an HLSL equivalent: `mod` (`a - b * floor(a / b)`),
   `sign` (float: `floatN(sign(x))`), pack/unpack functions (integer math),
   `outerProduct`.
@@ -317,13 +336,16 @@ function).
   `write(v, uint2(c))`.
 - Arrays are not assignable: array values are copied one element at a time
   (`tg_assign`). Constant arrays and structs are program scope `constant`
-  values. Private globals and `shared` variables are locals of `main0`
+  values, only the ones that are written by name (as HLSL: no unused
+  constants, `-Wunused-const-variable`). Private globals and `shared` variables are locals of `main0`
   (`threadgroup` for shared).
 - Matrices: same as GLSL (column-major, `*` unchanged).
 - Compute: `threadgroup_barrier(mem_flags::...)` for `barrier()` and the
   memory barriers. Atomics: `atomic_fetch_<op>_explicit((device|threadgroup
-  atomic_int|atomic_uint*)&<lvalue>, v, memory_order_relaxed)`;
-  `atomicCompSwap` is a loop over `atomic_compare_exchange_weak_explicit`.
+  atomic_int|atomic_uint*)&<lvalue>, v, memory_order_relaxed)`, a statement
+  when the result is not used (`tg_custom_side`, no unused temporary,
+  `-Wunused-variable`); `atomicCompSwap` is a loop over
+  `atomic_compare_exchange_weak_explicit`.
 - GLSL functions without an MSL equivalent: `mod`, `radians`, `degrees`,
   integer `sign`, `findLSB`/`findMSB` (`ctz`/`clz` with `select`),
   `packHalf2x16`/`unpackHalf2x16` (`as_type` and `half2`), `outerProduct`.
@@ -386,8 +408,11 @@ function).
   `|`; unsigned negate is `0u - x`. `?:` becomes `select()`; a select of
   arrays or structs becomes `if`/`else`. `isnan`/`isinf` test the bits.
   `modf`/`frexp` read `.fract`, `.whole` and `.exp` of the result struct.
-- Constant arrays and structs are module scope `const` values. Private
-  globals are `var<private>`, `shared` variables `var<workgroup>`.
+- Constant arrays and structs are module scope `const` values, only the
+  ones that are written by name (as HLSL); a `var<private>` with such an
+  initializer names the `const`. Private globals are `var<private>`,
+  `shared` variables `var<workgroup>`. An unused atomic result is a
+  statement (`atomicAdd(&p, v);`, as MSL), not a `var`.
 - `switch` gets a `default`. Fallthrough: the case body is duplicated.
 - Textures: `textureSample`, `textureSampleBias`, `textureSampleLevel`,
   `textureSampleGrad`, `textureSampleCompare(Level)`, `textureGather(comp,

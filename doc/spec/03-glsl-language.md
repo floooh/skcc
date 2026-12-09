@@ -158,9 +158,9 @@ shared rules):
   level, at most about 0.47 MB at the limit.
 - Statements: nested statement bodies (if, else, loop, switch case) nest
   at most 256 levels (`TG_MAX_NESTING`, error "control flow nesting is
-  too deep", about 0.33 KB of C stack per level in a debug build); loops
-  and switches at most 64 (`TG_MAX_SCOPES`, the same error). Statements
-  one after the other do not recurse.
+  too deep in function '<name>' (...)", about 0.33 KB of C stack per level
+  in a debug build); loops and switches at most 64 (`TG_MAX_SCOPES`, the
+  same error). Statements one after the other do not recurse.
 
 SPIR-V output (`spirv_vk`) has none of these limits.
 

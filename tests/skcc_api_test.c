@@ -251,6 +251,23 @@ TEST(api_too_many_errors) {
     T_ASSERT(api_has(last.text, "too many errors (60), only the first 50 are listed"));
 }
 
+TEST(api_backend_error_once) {
+    // a backend error with the same text and line in each language is reported once
+    api_setup();
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs vs\nin float a;\nfloat f0(float x) { return x * 1.5; }\n");
+    for (int i = 1; i < 70; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { if (x > 0.0) { return f%d(x) + 1.0; } return 0.0; }\n", i, i - 1);
+    }
+    _skcc_sb_puts(&sb, "void main() { gl_Position = vec4(f69(a)); }\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
+    const skcc_slangs_t langs = { .glsl410 = true, .glsl300es = true, .hlsl5 = true, .metal_macos = true, .metal_ios = true, .wgsl = true };
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = sb.buf, .slangs = langs }));
+    T_EQ_INT(skcc_num_messages(), 1);
+    T_ASSERT(api_has(skcc_message(0).text, "control flow nesting is too deep in function 'main'"));
+    T_EQ_INT(skcc_message(0).line, 73);
+}
+
 // GL has one glsl_uniforms[] item per member of a block that is not flattened
 static const char* api_ub_members_src(int num_floats) {
     _skcc_strbuf_t sb;
@@ -436,6 +453,7 @@ void suite_skcc_api(void) {
     RUN(api_invalid_defines);
     RUN(api_errors);
     RUN(api_too_many_errors);
+    RUN(api_backend_error_once);
     RUN(api_gl_uniform_members);
     RUN(api_cached_results);
     RUN(api_include);

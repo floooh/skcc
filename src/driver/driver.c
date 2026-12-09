@@ -41,7 +41,8 @@ static int finish(_skcc_job_t* job, int code) {
     return code;
 }
 
-// --save-intermediate-spirv: "<output>_<snippet>_<slang>.spv" for each lowered stage
+// --save-intermediate-spirv: "<output>_<snippet>_<slang>.spv" for each lowered stage;
+// called only after a compile without errors, as the main output
 static bool save_spirv(_skcc_job_t* job, const options_t* o) {
     if (!o->save_spirv || (o->output.len == 0) || !job->res.outs) {
         return true;
@@ -125,13 +126,13 @@ int driver_run(const options_t* opts) {
         .stop_after = opts->stop_after,
     };
 
-    bool ok = _skcc_job_run(&job);
-    ok &= save_spirv(&job, opts);
-    if (!ok) {
+    // the files (output, intermediate SPIR-V) are written only when the
+    // compile has no errors; with --x-stop-after only the SPIR-V files
+    if (!_skcc_job_run(&job)) {
         return finish(&job, SKCC_EXIT_USER_ERROR);
     }
     if ((opts->stop_after >= _SKCC_STOP_INPUT) && (opts->stop_after <= _SKCC_STOP_OPT)) {
-        return finish(&job, SKCC_EXIT_OK);
+        return finish(&job, save_spirv(&job, opts) ? SKCC_EXIT_OK : SKCC_EXIT_USER_ERROR);
     }
     if (opts->stop_after == _SKCC_STOP_REFLECT) {
         // the bare_yaml reflection with member lists
@@ -144,7 +145,7 @@ int driver_run(const options_t* opts) {
             .reflection = true,
         };
         _skcc_sb_put(&job.dump, out_yaml(&job.arena, &d));
-        return finish(&job, SKCC_EXIT_OK);
+        return finish(&job, save_spirv(&job, opts) ? SKCC_EXIT_OK : SKCC_EXIT_USER_ERROR);
     }
     const _skcc_str_t* bytecode = 0;
     if (opts->bytecode) {
@@ -154,6 +155,9 @@ int driver_run(const options_t* opts) {
             return finish(&job, SKCC_EXIT_USER_ERROR);
         }
         bytecode = bc.bytecode;
+    }
+    if (!save_spirv(&job, opts)) {
+        return finish(&job, SKCC_EXIT_USER_ERROR);
     }
     if (!write_output(&job, opts, bytecode)) {
         return finish(&job, SKCC_EXIT_USER_ERROR);

@@ -272,6 +272,37 @@ TEST(hlsl_matrix_vertex_input) {
     T_ASSERT(pipe_src_valid(&tp));
 }
 
+TEST(hlsl_matrix_array_vertex_input) {
+    // arrays of matrices: one float4 per column of each element, consecutive TEXCOORDs (the
+    // GLSL locations); vector and scalar arrays stay arrays
+    T_EQ_CSTR(hlsl_gen(
+        "@vs vs\nin vec4 position;\nin mat2 ms[2];\nin vec4 x;\nin mat2 mm[2][2];\nin float fa[2];\nout vec4 col;\n"
+        "void main() { int i = int(position.w); gl_Position = vec4(ms[i] * ms[1] * mm[1][i] * position.xy, 0.0, 1.0) + x; col = vec4(fa[i]); }\n@end\n"
+        "@fs fs\nin vec4 col;\nout vec4 frag_color;\nvoid main() { frag_color = col; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5) | _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL430)), "");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "vs", "layout(location = 1) in mat2 ms[2];\nlayout(location = 5) in vec4 x;\nlayout(location = 6) in mat2 mm[2][2];\nlayout(location = 14) in float fa[2];\n");
+    T_SRC_HAS(H5, "vs",
+        "    float4 position : TEXCOORD0;\n"
+        "    float2 ms_0_0 : TEXCOORD1;\n"
+        "    float2 ms_0_1 : TEXCOORD2;\n"
+        "    float2 ms_1_0 : TEXCOORD3;\n"
+        "    float2 ms_1_1 : TEXCOORD4;\n"
+        "    float4 x : TEXCOORD5;\n"
+        "    float2 mm_0_0_0 : TEXCOORD6;\n");
+    T_SRC_HAS(H5, "vs",
+        "    float2 mm_1_1_1 : TEXCOORD13;\n"
+        "    float fa[2] : TEXCOORD14;\n");
+    T_SRC_HAS(H5, "vs", "float2x2 ms[2] = { float2x2(stage_input.ms_0_0, stage_input.ms_0_1), float2x2(stage_input.ms_1_0, stage_input.ms_1_1) };\n");
+    T_SRC_HAS(H5, "vs", "float2x2 mm[2][2] = { { float2x2(stage_input.mm_0_0_0, stage_input.mm_0_0_1), float2x2(stage_input.mm_0_1_0, stage_input.mm_0_1_1) }, "
+        "{ float2x2(stage_input.mm_1_0_0, stage_input.mm_1_0_1), float2x2(stage_input.mm_1_1_0, stage_input.mm_1_1_1) } };\n");
+    T_ASSERT(pipe_src_valid(&tp));
+    // the reflection has one attribute per variable at its first location, as sokol-shdc
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
+    T_ASSERT(prog);
+    T_EQ_CSTR(prog->stages[_SKCC_STAGE_VS]->inputs[1].name, "ms");
+    T_EQ_CSTR(prog->stages[_SKCC_STAGE_VS]->inputs[6].name, "mm");
+    T_EQ_INT(prog->stages[_SKCC_STAGE_VS]->inputs[2].slot, -1);
+}
+
 TEST(hlsl_storage_image_norm) {
     // unorm and snorm formats need the element type modifier
     T_EQ_CSTR(hlsl_gen(
@@ -325,6 +356,7 @@ void suite_back_hlsl(void) {
     RUN(hlsl_member_names);
     RUN(hlsl_storage_image_r11g11b10);
     RUN(hlsl_matrix_vertex_input);
+    RUN(hlsl_matrix_array_vertex_input);
     RUN(hlsl_storage_image_norm);
     RUN(hlsl4_sample_mask);
     RUN(hlsl_scalar_geometric);

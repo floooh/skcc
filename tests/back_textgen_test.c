@@ -371,13 +371,76 @@ static const char* if_chain_src(int n) {
     return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
 }
 
+// a call chain of n functions with an early return in an if
+static const char* ret_chain_src(int n) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs vs\nin float a;\nfloat f0(float x) { return x * 1.5; }\n");
+    for (int i = 1; i < n; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { if (x > 0.0) { return f%d(x) + 1.0; } return 0.0; }\n", i, i - 1);
+    }
+    _skcc_sb_printf(&sb, "void main() { gl_Position = vec4(f%d(a)); }\n", n - 1);
+    _skcc_sb_puts(&sb, "@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
 TEST(textgen_nesting_limit) {
     tp.no_opt = false;
     // the function body and n - 1 nested if bodies
     T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
-    T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING + 1), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "control flow nesting is too deep");
+    // one error at the definition of the function with the inlined code ('main', line n + 3)
+    T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING + 1), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND),
+        "control flow nesting is too deep in function 'main' (more than 256 nested statement bodies, inlined calls included)");
+    T_EQ_INT(tp.diag.num_errors, 1);
+    T_EQ_INT(tp.diag.msgs.items[0].loc.line, _SKCC_TG_MAX_NESTING + 4);
+    // loops and switches: early returns in inlined functions become loops
+    T_EQ_CSTR(pipe_run(&tp, ret_chain_src(_SKCC_TG_MAX_SCOPES), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+    T_EQ_CSTR(pipe_run(&tp, ret_chain_src(_SKCC_TG_MAX_SCOPES + 2), _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5), PIPE_BACKEND),
+        "control flow nesting is too deep in function 'main' (more than 64 nested loops and switches, inlined calls included)");
+    T_EQ_INT(tp.diag.num_errors, 1);
+    T_EQ_INT(tp.diag.msgs.items[0].loc.line, _SKCC_TG_MAX_SCOPES + 2 + 3);
     // SPIR-V output has no walker
     T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING + 1), _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_BACKEND), "");
+}
+
+TEST(textgen_unused_values) {
+    // aggregate constants only when written by name (not the nested ones in the
+    // initializer of the array), also as the initializer of a private variable;
+    // an unused atomic result is a statement, not a temporary
+    tp.no_opt = false;
+    const uint32_t bits = _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_MACOS) | _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_IOS) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5) |
+        _SKCC_SLANG_BIT(_SKCC_SLANG_WGSL) | _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL430);
+    T_EQ_CSTR(pipe_run(&tp,
+        "@cs cs\nlayout(local_size_x=64) in;\n"
+        "struct vtx { vec3 pos; vec4 color; };\nstruct cnt { uint count; uint total; };\n"
+        "layout(binding=0) buffer out_buf { vtx v[]; };\nlayout(binding=1) buffer cnt_buf { cnt c[]; };\n"
+        "const vtx init[2] = vtx[](vtx(vec3(-1.0), vec4(1.0, 0.0, 0.0, 1.0)), vtx(vec3(1.0), vec4(0.0, 1.0, 0.0, 1.0)));\n"
+        "vec2 offs[2] = vec2[](vec2(0.5, 1.0), vec2(2.0, 4.0));\n"
+        "void main() {\n"
+        "    uint i = gl_GlobalInvocationID.x;\n"
+        "    offs[1].x += 1.0;\n"
+        "    v[i] = init[i % 2u];\n"
+        "    v[i].pos.xy += offs[i % 2u];\n"
+        "    atomicAdd(c[0].count, 1u);\n"
+        "    uint old = atomicMax(c[0].total, i);\n"
+        "    v[i].pos.z = float(old);\n"
+        "}\n@end\n@program p cs\n", bits, PIPE_BACKEND), "");
+    _skcc_str_t msl = pipe_source(&tp, _SKCC_SLANG_METAL_MACOS, "cs");
+    T_EQ_INT(count_lines_with(msl, "constant "), 2);
+    T_ASSERT(textgen_has(msl, "[2] = { { float3(-1.0, -1.0, -1.0), "));
+    T_ASSERT(textgen_has(msl, "[2] = { float2(0.5, 1.0), float2(2.0, 4.0) };"));
+    T_ASSERT(textgen_has(msl, "    atomic_fetch_add_explicit((device atomic_uint*)&"));
+    T_ASSERT(textgen_has(msl, " = atomic_fetch_max_explicit((device atomic_uint*)&"));
+    _skcc_str_t hlsl = pipe_source(&tp, _SKCC_SLANG_HLSL5, "cs");
+    T_EQ_INT(count_lines_with(hlsl, "static const "), 2);
+    _skcc_str_t wgsl = pipe_source(&tp, _SKCC_SLANG_WGSL, "cs");
+    T_EQ_INT(count_lines_with(wgsl, "const _"), 2);
+    T_ASSERT(textgen_has(wgsl, "var<private> offs : array<vec2f, 2> = _"));
+    T_ASSERT(textgen_has(wgsl, "    atomicAdd(&"));
+    T_ASSERT(textgen_has(wgsl, " = atomicMax(&"));
+    T_ASSERT(textgen_has(pipe_source(&tp, _SKCC_SLANG_GLSL430, "cs"), "    atomicAdd("));
+    // xcrun metal: unused variables are errors (pipe.c)
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(textgen_assign_array) {
@@ -466,6 +529,7 @@ void suite_back_textgen(void) {
     RUN(textgen_used_names);
     RUN(textgen_expr_depth);
     RUN(textgen_nesting_limit);
+    RUN(textgen_unused_values);
     RUN(textgen_assign_array);
     RUN(textgen_literals);
     RUN(textgen_tables);

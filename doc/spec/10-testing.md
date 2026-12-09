@@ -64,7 +64,9 @@ LLM maintained.
 - `tests/pipe.c`: in-memory pipeline (input, front end, optimizer,
   reflection, backends through `back_gen()`) for the opt, reflect, back and
   out unit tests. `pipe_spirv_valid()` and `pipe_src_valid()` run spirv-val
-  and the oracles of the phases above when they exist. `p.no_opt` skips the
+  and the oracles of the phases above when they exist; `xcrun metal` also
+  gets `-Wall -Werror=unused-variable -Werror=unused-const-variable` (no
+  unused temporaries or constants in the MSL output). `p.no_opt` skips the
   optimizer. `T_SRC_HAS`/`T_SRC_HAS_NOT` check generated sources.
 - `tests/glsl/*.glsl`: skcc coverage shaders (control flow, types, blocks,
   textures, images, built-ins, stage interfaces). `tests/corpus.sh` runs

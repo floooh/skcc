@@ -79,7 +79,10 @@ The preprocessor runs once per target language family, because the input
 can test `SOKOL_GLSL`, `SOKOL_HLSL`, `SOKOL_MSL` and `SOKOL_WGSL`. The
 families run in a fixed order, and the job stops after the first family
 with errors, as sokol-shdc does: an error in the common code is reported
-once, not once per family.
+once, not once per family. The backends run for each target language; a
+backend message with the same text and line as an earlier message (for
+example an error of the shared textgen for `glsl410` and `glsl300es`) is
+not added again.
 
 ## Spec files
 

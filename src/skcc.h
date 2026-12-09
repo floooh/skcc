@@ -1781,6 +1781,7 @@ struct _skcc_spv_func_t {
     _skcc_spv_list_t params;      // OpFunctionParameter
     _skcc_spv_block_t* first;
     _skcc_spv_block_t* last;
+    _skcc_src_loc_t loc;          // source location of the definition (lower), line 0: unknown
 };
 
 typedef struct {
@@ -2106,7 +2107,7 @@ typedef struct {
     uint32_t entry;                 // entry point function id
     const uint32_t* iface;          // entry point interface ids
     int num_iface;
-    bool* used;                     // by id: used by an instruction in a function
+    bool* used;                     // by id: used by an instruction in a function, or the initializer of a used global variable
 } _skcc_tg_mod_t;
 
 // state of the current function (tg_function_body)
@@ -15636,6 +15637,7 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
     uint32_t ft = _skcc_spv_type(m, _SKCC_SPV_OP_TYPE_FUNCTION, ops, 1 + f->fn.num_params);
     uint32_t fid = _skcc_lower_var(l, f)->value;
     l->cur.func = _skcc_spv_func_new(m, _skcc_lower_ty(l, f->type), ft, fid);
+    l->cur.func->loc = def->loc;
     _skcc_spv_name(m, fid, f->name);
     for (int i = 0; i < f->fn.num_params; i++) {
         uint32_t pid = _skcc_spv_func_param(m, l->cur.func, ptypes[i]);
@@ -19124,6 +19126,19 @@ _SKCC_PRIVATE _skcc_str_t _skcc_tg_opname(const _skcc_tg_t* g, uint32_t id) {
     return _SKCC_STR("");
 }
 
+// error "control flow nesting is too deep" at the definition of the current
+// function (after inlining: the function that has the inlined code); only
+// when no error is reported yet, the walk stops after it
+_SKCC_PRIVATE void _skcc_textgen_nesting_error(_skcc_tg_t* g, int limit, const char* what) {
+    if (g->ok) {
+        const _skcc_spv_func_t* f = g->fn.func;
+        _skcc_str_t fname = _skcc_tg_opname(g, f->def->id);
+        _skcc_src_loc_t loc = (f->loc.line > 0) ? f->loc : g->loc;
+        _skcc_diag_error(g->d, loc, "control flow nesting is too deep in function '%.*s' (more than %d nested %s, inlined calls included)", _SKCC_STR_ARG(fname), limit, what);
+    }
+    g->ok = false;
+}
+
 // OpMemberName or "_m<idx>"
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_member_name(const _skcc_tg_t* g, uint32_t sid, int idx) {
     uint32_t key[2] = { sid, (uint32_t)idx };
@@ -19282,6 +19297,12 @@ _SKCC_PRIVATE bool _skcc_tg_module_info(_skcc_tg_t* g) {
                     }
                 }
             }
+        }
+    }
+    // the backends write the initializer of a global variable by name
+    for (const _skcc_spv_inst_t* v = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; v; v = v->next) {
+        if ((v->op == _SKCC_SPV_OP_VARIABLE) && (v->num_ops > 1) && (v->id < n) && used[v->id] && (v->ops[1] < n)) {
+            used[v->ops[1]] = true;
         }
     }
     return true;
@@ -19941,6 +19962,16 @@ _SKCC_PRIVATE _skcc_str_t _skcc_tg_custom_decl(_skcc_tg_t* g, const _skcc_spv_in
     return name;
 }
 
+// custom value with side effects (atomics): tg_custom_decl(), or only the
+// expression as a statement when no instruction uses the value
+_SKCC_PRIVATE void _skcc_tg_custom_side(_skcc_tg_t* g, const _skcc_spv_inst_t* inst, _skcc_str_t expr) {
+    if ((g->uses[inst->id] == 0) && !(g->flags[inst->id] & _SKCC_TEXTGEN_F_HOIST)) {
+        _skcc_tg_line(g, "%.*s;", _SKCC_STR_ARG(expr));
+    } else {
+        _skcc_tg_custom_decl(g, inst, expr);
+    }
+}
+
 // operand that is written more than once: a forwarded value gets a temporary first
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_shared(_skcc_tg_t* g, uint32_t id, int min_prec) {
     const _skcc_spv_inst_t* i = _skcc_tg_def(g, id);
@@ -20313,7 +20344,7 @@ _SKCC_PRIVATE void _skcc_textgen_emit_switch(_skcc_tg_t* g, const _skcc_spv_inst
     _skcc_textgen_cmp_pos_tab = g->block_pos;
     qsort(targets, (size_t)num, sizeof(uint32_t), _skcc_textgen_cmp_pos);
     if (g->fn.num_scopes >= _SKCC_TG_MAX_SCOPES) {
-        _skcc_tg_error(g, "control flow nesting is too deep");
+        _skcc_textgen_nesting_error(g, _SKCC_TG_MAX_SCOPES, "loops and switches");
         return;
     }
     g->fn.scopes[g->fn.num_scopes++] = (_skcc_tg_scope_t){ .merge = merge };
@@ -20445,7 +20476,7 @@ _SKCC_PRIVATE uint32_t _skcc_textgen_block_body(_skcc_tg_t* g, const _skcc_spv_b
 
 _SKCC_PRIVATE void _skcc_textgen_emit_loop(_skcc_tg_t* g, const _skcc_spv_block_t* b, const _skcc_spv_inst_t* lm) {
     if (g->fn.num_scopes >= _SKCC_TG_MAX_SCOPES) {
-        _skcc_tg_error(g, "control flow nesting is too deep");
+        _skcc_textgen_nesting_error(g, _SKCC_TG_MAX_SCOPES, "loops and switches");
         return;
     }
     uint32_t merge = lm->ops[0];
@@ -20468,9 +20499,7 @@ _SKCC_PRIVATE void _skcc_textgen_emit_loop(_skcc_tg_t* g, const _skcc_spv_block_
 
 _SKCC_PRIVATE void _skcc_textgen_walk(_skcc_tg_t* g, uint32_t label, uint32_t stop) {
     if (g->fn.nesting >= _SKCC_TG_MAX_NESTING) {
-        if (g->ok) {
-            _skcc_tg_error(g, "control flow nesting is too deep");
-        }
+        _skcc_textgen_nesting_error(g, _SKCC_TG_MAX_NESTING, "statement bodies");
         return;
     }
     g->fn.nesting++;
@@ -23709,6 +23738,77 @@ _SKCC_PRIVATE void _skcc_hlsl_interp_quals(_skcc_hlsl_hl_t* c, _skcc_strbuf_t* s
     }
 }
 
+// matrix vertex input or array of matrices: one vector member per GLSL column
+// (location), "<name>_<column>" or "<name>_<index>..._<column>" at
+// TEXCOORD<location>; the prologue makes the local matrix from them as rows
+// (the HLSL matrix is the transposed GLSL matrix). A matrix in the input
+// signature would get them as columns (column_major). False for other types.
+_SKCC_PRIVATE bool _skcc_hlsl_matrix_input(_skcc_hlsl_hl_t* c, _skcc_strbuf_t* body, const _skcc_tg_io_t* io, const char* var) {
+    _skcc_tg_t* g = &c->g;
+    _SKCC_ARR(uint32_t) dims = {0};     // array lengths, outermost first
+    uint32_t num = 1;                   // number of matrices
+    const _skcc_spv_inst_t* mt = _skcc_hlsl_def(c, io->type);
+    while (mt->op == _SKCC_SPV_OP_TYPE_ARRAY) {
+        uint32_t len = _skcc_tg_const_u32_val(g, mt->ops[1], 1);
+        _skcc_arr_push(g->a, &dims, len);
+        num *= len;
+        mt = _skcc_hlsl_def(c, mt->ops[0]);
+    }
+    if (mt->op != _SKCC_SPV_OP_TYPE_MATRIX) {
+        return false;
+    }
+    uint32_t* idx = _SKCC_ARENA_NEW_N(g->a, uint32_t, dims.len + 1);
+    _skcc_str_t mtn = g->hooks.type_name(g, mt->id);
+    _skcc_str_t local = _skcc_hlsl_decl(g, io->type, io->member);
+    _skcc_strbuf_t mk;
+    _skcc_sb_init(&mk, g->a);
+    _skcc_sb_printf(&mk, "%.*s = ", _SKCC_STR_ARG(local));
+    uint32_t loc = io->loc;
+    for (uint32_t e = 0; e < num; e++) {
+        // array indices of matrix e, the braces that open before it and close after it
+        uint32_t rest = e;
+        for (int k = dims.len - 1; k >= 0; k--) {
+            idx[k] = rest % dims.items[k];
+            rest /= dims.items[k];
+        }
+        int open = 0;
+        while ((open < dims.len) && (idx[dims.len - 1 - open] == 0)) {
+            open++;
+        }
+        int close = 0;
+        while ((close < dims.len) && (idx[dims.len - 1 - close] == dims.items[dims.len - 1 - close] - 1)) {
+            close++;
+        }
+        _skcc_strbuf_t prefix;
+        _skcc_sb_init(&prefix, g->a);
+        _skcc_sb_put(&prefix, io->member);
+        for (int k = 0; k < dims.len; k++) {
+            _skcc_sb_printf(&prefix, "_%u", idx[k]);
+        }
+        _skcc_str_t pre = _skcc_sb_str(&prefix);
+        _skcc_sb_puts(&mk, (e > 0) ? ", " : "");
+        for (int k = 0; k < open; k++) {
+            _skcc_sb_puts(&mk, "{ ");
+        }
+        _skcc_sb_printf(&mk, "%.*s(", _SKCC_STR_ARG(mtn));
+        for (uint32_t col = 0; col < mt->ops[1]; col++) {
+            _skcc_str_t cn = _skcc_str_fmt(g->a, "%.*s_%u", _SKCC_STR_ARG(pre), col);
+            _skcc_str_t d = _skcc_hlsl_decl(g, mt->ops[0], cn);
+            _skcc_sb_printf(body, "    %.*s : TEXCOORD%u;\n", _SKCC_STR_ARG(d), loc);
+            _skcc_sb_printf(&mk, "%s%s.%.*s", (col > 0) ? ", " : "", var, _SKCC_STR_ARG(cn));
+            loc++;
+        }
+        _skcc_sb_puts(&mk, ")");
+        for (int k = 0; k < close; k++) {
+            _skcc_sb_puts(&mk, " }");
+        }
+    }
+    _skcc_sb_puts(&mk, ";");
+    _skcc_arr_push(g->a, &c->io.mat_in, _skcc_sb_str(&mk));
+    _skcc_tg_fix_name(g, io->var->id, io->member);
+    return true;
+}
+
 // the stage input or output struct, members ordered by location, built-ins last
 _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
     _skcc_tg_t* g = &c->g;
@@ -23753,25 +23853,7 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
             } else if (b == _SKCC_SPV_BUILTIN_FRAG_COORD) {
                 c->io.coord_var = id;
             }
-        } else if (in && (c->stage == _SKCC_STAGE_VS) && (_skcc_hlsl_def(c, io->type)->op == _SKCC_SPV_OP_TYPE_MATRIX)) {
-            // matrix vertex input: one vector per GLSL column (location), the
-            // local matrix gets them as rows (the HLSL matrix is the transposed
-            // GLSL matrix); a matrix in the input signature would get them as
-            // columns (column_major)
-            const _skcc_spv_inst_t* mt = _skcc_hlsl_def(c, io->type);
-            _skcc_strbuf_t mk;
-            _skcc_sb_init(&mk, g->a);
-            _skcc_str_t mtn = g->hooks.type_name(g, io->type);
-            _skcc_sb_printf(&mk, "%.*s %.*s = %.*s(", _SKCC_STR_ARG(mtn), _SKCC_STR_ARG(io->member), _SKCC_STR_ARG(mtn));
-            for (uint32_t col = 0; col < mt->ops[1]; col++) {
-                _skcc_str_t cn = _skcc_str_fmt(g->a, "%.*s_%u", _SKCC_STR_ARG(io->member), col);
-                _skcc_str_t d = _skcc_hlsl_decl(g, mt->ops[0], cn);
-                _skcc_sb_printf(&body, "    %.*s : TEXCOORD%u;\n", _SKCC_STR_ARG(d), io->loc + col);
-                _skcc_sb_printf(&mk, "%s%s.%.*s", (col > 0) ? ", " : "", var, _SKCC_STR_ARG(cn));
-            }
-            _skcc_sb_puts(&mk, ");");
-            _skcc_arr_push(g->a, &c->io.mat_in, _skcc_sb_str(&mk));
-            _skcc_tg_fix_name(g, id, io->member);
+        } else if (in && (c->stage == _SKCC_STAGE_VS) && _skcc_hlsl_matrix_input(c, &body, io, var)) {
             continue;
         } else {
             bool target = !in && (c->stage == _SKCC_STAGE_FS);
@@ -23824,7 +23906,8 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
     // constant arrays and structs
     bool any = false;
     for (const _skcc_spv_inst_t* k = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; k; k = k->next) {
-        if (_skcc_tg_is_const_op(k->op) && _skcc_tg_is_aggregate(&c->g, k->type)) {
+        // only constants that are written by name (a nested constant is in the initializer of its parent)
+        if (_skcc_tg_is_const_op(k->op) && _skcc_tg_is_aggregate(&c->g, k->type) && g->mod.used[k->id]) {
             _skcc_str_t d = _skcc_hlsl_decl(g, k->type, _skcc_tg_name(g, k->id));
             _skcc_str_t init = _skcc_hlsl_init_list(c, k->id);
             _skcc_tg_line(g, "static const %.*s = %.*s;", _SKCC_STR_ARG(d), _SKCC_STR_ARG(init));
@@ -24515,7 +24598,7 @@ _SKCC_PRIVATE void _skcc_msl_atomic(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* i
     }
     _skcc_str_t val = _skcc_msl_arg(c, i->ops[3]);
     _skcc_str_t v = _skcc_str_fmt(g->a, "atomic_%s_explicit(%.*s, %.*s, memory_order_relaxed)", _skcc_msl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(val));
-    _skcc_tg_custom_decl(g, i, v);
+    _skcc_tg_custom_side(g, i, v);
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_bitcast(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* i) {
@@ -25132,7 +25215,9 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
     // constant arrays and structs
     bool any = false;
     for (const _skcc_spv_inst_t* k = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; k; k = k->next) {
-        if (_skcc_tg_is_const_op(k->op) && _skcc_tg_is_aggregate(&c->g, k->type)) {
+        // only constants that are written by name (a nested constant is in the initializer of
+        // its parent): no unused program scope constants (-Wunused-const-variable)
+        if (_skcc_tg_is_const_op(k->op) && _skcc_tg_is_aggregate(&c->g, k->type) && g->mod.used[k->id]) {
             _skcc_str_t d = _skcc_msl_decl(g, k->type, _skcc_tg_name(g, k->id));
             _skcc_str_t init = _skcc_msl_init_list(c, k->id);
             _skcc_tg_line(g, "constant %.*s = %.*s;", _SKCC_STR_ARG(d), _SKCC_STR_ARG(init));
@@ -25537,7 +25622,8 @@ _SKCC_PRIVATE void _skcc_wgsl_atomic(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t*
         return;
     }
     _skcc_str_t val = _skcc_wgsl_arg(c, i->ops[3]);
-    _skcc_tg_custom_decl(g, i, _skcc_str_fmt(g->a, "%s(%.*s, %.*s)", _skcc_wgsl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(val)));
+    _skcc_str_t v = _skcc_str_fmt(g->a, "%s(%.*s, %.*s)", _skcc_wgsl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(val));
+    _skcc_tg_custom_side(g, i, v);
 }
 
 // type name; atomic: integer scalars (also in arrays) become atomic<T>
@@ -26632,7 +26718,8 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
     // constant arrays and structs
     bool any = false;
     for (const _skcc_spv_inst_t* k = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; k; k = k->next) {
-        if ((k->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) && _skcc_tg_is_aggregate(&c->g, k->type)) {
+        // only constants that are written by name (a nested constant is in the initializer of its parent)
+        if ((k->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) && _skcc_tg_is_aggregate(&c->g, k->type) && g->mod.used[k->id]) {
             _skcc_str_t name = _skcc_tg_name(g, k->id);
             _skcc_str_t tn = _skcc_wgsl_type_str(c, k->type, false);
             _skcc_str_t init = _skcc_wgsl_const_init(c, k->id);
@@ -26707,7 +26794,10 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
             _skcc_str_t vname = _skcc_tg_name(g, v->id);
             _skcc_tg_line(g, "var<workgroup> %.*s : %.*s;", _SKCC_STR_ARG(vname), _SKCC_STR_ARG(t));
         } else if (v->num_ops > 1) {
-            _skcc_str_t init = _skcc_wgsl_const_init(c, v->ops[1]);
+            // an array or struct constant initializer is a module scope const (above)
+            const _skcc_spv_inst_t* k = _skcc_wgsl_def(c, v->ops[1]);
+            bool named = (k->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) && _skcc_tg_is_aggregate(g, k->type);
+            _skcc_str_t init = named ? _skcc_tg_name(g, k->id) : _skcc_wgsl_const_init(c, v->ops[1]);
             _skcc_str_t vname = _skcc_tg_name(g, v->id);
             _skcc_tg_line(g, "var<private> %.*s : %.*s = %.*s;", _SKCC_STR_ARG(vname), _SKCC_STR_ARG(t), _SKCC_STR_ARG(init));
         } else {
@@ -27084,7 +27174,8 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
         return true;
     }
 
-    // backends
+    // backends; a message that an earlier language gave already (same text
+    // and line, e.g. an error of the shared textgen) is not added again
     size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1);
     job->res.sources = _SKCC_ARENA_NEW_N(&job->arena, _skcc_str_t, num_src);
     job->res.stages = _SKCC_ARENA_NEW_N(&job->arena, const _skcc_refl_stage_t*, num_src);
@@ -27093,6 +27184,10 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             continue;
         }
         _skcc_family_t f = _skcc_slang_family((_skcc_slang_t)sl);
+        _skcc_diag_t scratch;
+        _skcc_diag_init(&scratch, &job->arena);
+        scratch.files = job->diag.files;
+        scratch.fmt = job->diag.fmt;
         for (int i = 0; i < n; i++) {
             _skcc_stage_out_t* so = _skcc_job_stage_out(job, f, i);
             if (!so->ok) {
@@ -27100,10 +27195,11 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             }
             const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
             job->res.stages[sl * n + i] = &so->refl;
-            _skcc_back_res_t r = _skcc_back_gen(&job->arena, &job->diag, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
+            _skcc_back_res_t r = _skcc_back_gen(&job->arena, &scratch, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
             job->res.sources[sl * n + i] = r.src;
             ok &= r.ok;
         }
+        _skcc_job_merge_diags(&job->diag, &scratch);
     }
     return ok;
 }

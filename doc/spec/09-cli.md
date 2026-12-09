@@ -28,7 +28,7 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `--defines <a:b:c>` | extra preprocessor defines; each name must be an identifier (error "invalid define name 'A=1' (must be an identifier)") |
 | `-m`, `--module <name>` | overrides the `@module` name (as sokol-shdc) |
 | `-r`, `--reflection` | write reflection functions |
-| `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files |
+| `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files (only when the compile has no errors, as the output file) |
 | `--no-log-cmdline` | no command line in the output comment |
 | `--dependency-file <path>` | not implemented: error "option '--dependency-file' is not implemented" |
 | `-t`, `--tmpdir <dir>` | directory for the temporary files of `--bytecode`, default: output directory |
@@ -40,5 +40,11 @@ skcc-only options (prefix `--x-`, never used by build tools):
 |--------|---------|
 | `--x-stop-after <phase>` | stop after `input`, `lex`, `pp`, `parse`, `sema`, `lower`, `opt`, `reflect`; dump the result to stdout (`reflect`: the `bare_yaml` reflection with member lists). Without `-l` the target is glsl410 |
 | `--x-no-opt` | skip the optimizer (functions stay; GLSL output rejects texture and sampler parameters) |
+
+Files: the tool writes the output file(s) and the `.spv` files of
+`--save-intermediate-spirv` only when the compile (with `--bytecode` also
+the bytecode compile) has no errors. With `--x-stop-after` it writes no
+output file, only the dump to stdout, and the `.spv` files from phase
+`lower` on (`tests/corpus.sh`). `--bytecode` removes its temporary files.
 
 Exit codes: 0 success, 10 user error (diagnostics printed), 20 internal error.

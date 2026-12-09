@@ -100,7 +100,9 @@ The front end and optimizer keep these rules. Backends assert them.
 - `spv_inst_t`: opcode, result type id, result id, operand words
   (`uint32_t*` + count). Instructions are arena allocated. Lists are
   doubly linked, so passes can insert and remove.
-- `spv_func_t`: function instruction, parameters, list of `spv_block_t`.
+- `spv_func_t`: function instruction, parameters, list of `spv_block_t`,
+  source location of the definition (`loc`, set by `spirv/lower`, line 0
+  for a module from `spv_read()`; for backend messages).
 - `spv_block_t`: label id, instruction list, terminator.
 - An id table maps each id to its defining instruction.
 - Types and constants are unique: the builder returns the existing id for
