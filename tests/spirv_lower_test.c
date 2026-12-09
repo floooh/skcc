@@ -328,13 +328,24 @@ TEST(lower_opaque_params) {
 }
 
 TEST(lower_short_circuit) {
-    // simple right operand: OpLogicalAnd / OpLogicalOr, no branches
+    // trivial right operand (glslang isTrivial): OpLogicalAnd / OpLogicalOr, no branches
     LOWER(_SKCC_STAGE_FS,
         "layout(location=0) flat in ivec2 v;\nlayout(location=0) out vec4 c;\n"
-        "void main() { c = vec4(float((v.x > 0) && (v.y > 0)), float((v.x > 1) || (v.y > 1)), 0.0, 1.0); }\n");
+        "void main() { int x = v.x; int y = v.y; c = vec4(float((x > 0) && (y > 0)), float((x > 1) || (y > 1)), 0.0, 1.0); }\n");
     T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_AND), 1);
     T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_OR), 1);
     T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 0);
+    // constant index, member, one component, bool() of a leaf; not trivial:
+    // not and bool() of a member access (a uniform block member is one)
+    LOWER(_SKCC_STAGE_FS,
+        "struct s_t { bool b; };\n"
+        "layout(binding=0) uniform params { int k; };\n"
+        "layout(location=0) flat in ivec2 v;\nlayout(location=0) out vec4 c;\n"
+        "void main() { bool a[2] = bool[2](true, false); s_t s = s_t(true); bvec2 bv = bvec2(v); int i = v.x;\n"
+        "  c = vec4(float((i > 0) && a[1]), float((i > 1) && s.b), float((i > 2) && bv.y), float((i > 3) && !bv.x));\n"
+        "  c.x += float((i > 4) && bool(k)) + float((i > 5) && bool(i)); }\n");
+    T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_AND), 4);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 2);
     // side effects on the right: a selection
     LOWER(_SKCC_STAGE_FS,
         "layout(location=0) flat in ivec2 v;\nlayout(location=0) out vec4 c;\n"
@@ -342,14 +353,40 @@ TEST(lower_short_circuit) {
         "void main() { c = vec4(float((v.x > 0) && bump())); }\n");
     T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_AND), 0);
     T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 1);
+    // not trivial: buffer reads (constant index into a runtime array), integer
+    // division, pipeline inputs, operations on operations
+    LOWER(_SKCC_STAGE_CS,
+        "layout(local_size_x=32) in;\n"
+        "struct item { float v; int n; };\n"
+        "layout(binding=0) buffer sb { item items[]; };\n"
+        "void main() {\n"
+        "    int d = items[0].n;\n"
+        "    if (int(items.length()) > 5 && items[5].v > 0.0) { items[0].v = 1.0; }\n"
+        "    if (d != 0 && (100 / d) > 2) { items[1].v = 2.0; }\n"
+        "}\n");
+    T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_AND), 0);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 4);
+    LOWER(_SKCC_STAGE_FS,
+        "layout(location=0) flat in ivec2 v;\nlayout(location=0) out vec4 c;\n"
+        "void main() { int x = v.x; c = vec4(float((x > 0) && (v.y > 0)), float((x > 1) || (x + 1 > 1)), 0.0, 1.0); }\n");
+    T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_AND), 0);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_LOGICAL_OR), 0);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 2);
 }
 
 TEST(lower_ternary) {
+    // variables and constants: OpSelect
+    LOWER(_SKCC_STAGE_FS,
+        "layout(location=0) in vec4 v;\nlayout(location=0) out vec4 c;\n"
+        "void main() { vec4 w = v.wzyx; float f = v.z; c = (v.x > 0.5) ? v : w; c.x = (v.y > 0.5) ? 1.0 : f; }\n");
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECT), 2);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 0);
+    // other expressions: a selection (glslang)
     LOWER(_SKCC_STAGE_FS,
         "layout(location=0) in vec4 v;\nlayout(location=0) out vec4 c;\n"
         "void main() { c = (v.x > 0.5) ? v : v.wzyx; }\n");
-    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECT), 1);
-    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 0);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECT), 0);
+    T_EQ_INT(count_op(_SKCC_SPV_OP_SELECTION_MERGE), 1);
     LOWER(_SKCC_STAGE_FS,
         "layout(location=0) in vec4 v;\nlayout(location=0) out vec4 c;\n"
         "vec4 f(vec4 x) { return x * 2.0; }\n"

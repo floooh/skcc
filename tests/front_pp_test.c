@@ -211,6 +211,22 @@ TEST(pp_token_pasting) {
     // empty argument: nothing to paste
     T_EQ_CSTR(pp("#define CAT(a, b) a ## b\nCAT(x, )\n", &ok), "x");
     T_ASSERT(ok);
+    // empty left operand (placemarker): the right operand is not pasted onto the token before it
+    T_EQ_CSTR(pp("#define F(x, y) a x ## y\nF(, b) F(c, ) F(, ) F(c, d)\n", &ok), "a b a c a a cd");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#define G(x, y, z) [x ## y ## z]\nG(, , ) G(, , 1) G(1, , ) G(, 1, ) G(1, 2, 3) G(, 1, 2)\n", &ok), "[] [1] [1] [1] [123] [12]");
+    T_EQ_CSTR(pp("#define H(x) q ## x ## r\nH() H(x)\n", &ok), "qr qxr");
+    T_EQ_CSTR(pp("#define K(x) a x ## b\nK()\n", &ok), "a b");
+    T_ASSERT(ok);
+}
+
+TEST(pp_line_continuation) {
+    // backslash-newline joins lines before tokens are made, also inside a token
+    bool ok;
+    T_EQ_CSTR(pp("fl\\\noat x = 1.0;\n#define A 1 +\\\n 2\nfloat y = A;\n", &ok), "float x = 1.0;\nfloat y = 1 + 2;");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#define B(x) x +\\\r\n+ 1\nB(a)\n", &ok), "a ++ 1");
+    T_ASSERT(ok);
 }
 
 TEST(pp_line_directive) {
@@ -258,6 +274,7 @@ void suite_front_pp(void) {
     RUN(pp_directive_after_expansion);
     RUN(pp_line_macro_and_locs);
     RUN(pp_errors);
+    RUN(pp_line_continuation);
     RUN(pp_expansion_errors_once);
     RUN(pp_if_expression_depth);
 }

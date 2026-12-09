@@ -213,6 +213,12 @@ TEST(reflect_errors) {
             "outputs of vs 'vs' don't match inputs of fs 'fs' for attr #0 (vs=a,fs=b)",
         },
         {
+            // interface blocks match by the block name
+            "@vs vs\nout Blk { vec4 c; } vo;\nvoid main() { gl_Position = vec4(0.0); vo.c = vec4(1.0); }\n@end\n"
+            "@fs fs\nin Blk2 { vec4 c; } vo;\nout vec4 c;\nvoid main() { c = vo.c; }\n@end\n@program p vs fs\n",
+            "outputs of vs 'vs' don't match inputs of fs 'fs' for attr #0 (vs=Blk,fs=Blk2)",
+        },
+        {
             // two pairs with the same name "a_b_c"
             "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
             "@fs fs\n"
@@ -231,6 +237,22 @@ TEST(reflect_errors) {
     for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
         REFLECT_ERR(cases[i].src, cases[i].err);
     }
+}
+
+// interface blocks: the vs outputs and fs inputs match by the block name, not
+// the instance name (SPIRV-Cross resource name, as sokol-shdc)
+TEST(reflect_interface_block_names) {
+    T_EQ_CSTR(pipe_run(&tp,
+        "@vs vs\nin vec4 pos;\nout Blk { flat int x; vec4 c; } vo;\nout vec4 color;\n"
+        "void main() { gl_Position = pos; vo.x = 1; vo.c = pos; color = pos; }\n@end\n"
+        "@fs fs\nin Blk { flat int x; vec4 c; } fi;\nin vec4 color;\nout vec4 frag_color;\n"
+        "void main() { frag_color = color * float(fi.x) + fi.c; }\n@end\n@program p vs fs\n",
+        0, PIPE_REFLECT), "");
+    const _skcc_refl_program_t* p = pipe_program(&tp, "p");
+    T_ASSERT(p);
+    T_EQ_CSTR(p->stages[_SKCC_STAGE_VS]->outputs[0].name, "Blk");
+    T_EQ_CSTR(p->stages[_SKCC_STAGE_FS]->inputs[0].name, "Blk");
+    T_EQ_CSTR(p->stages[_SKCC_STAGE_FS]->inputs[2].name, "color");     // the block has locations 0 and 1
 }
 
 // programs come in name order, like sokol-shdc
@@ -320,6 +342,7 @@ void suite_spirv_reflect(void) {
     RUN(reflect_tags);
     RUN(reflect_storage_buffer);
     RUN(reflect_errors);
+    RUN(reflect_interface_block_names);
     RUN(reflect_program_order);
     RUN(reflect_reserved_names);
     RUN(reflect_error_line);

@@ -1,5 +1,6 @@
 // LLM maintained
 #include "test.h"
+#include <locale.h>
 
 TEST(str_compare) {
     T_ASSERT(_skcc_str_eq(_SKCC_STR("abc"), _SKCC_STR("abc")));
@@ -56,10 +57,30 @@ TEST(strbuf_basic) {
     T_EQ_CSTR(_skcc_sb_str(&sb), "");
 }
 
+// numbers use '.' in every C locale (LC_NUMERIC of the host app)
+TEST(str_numbers_locale) {
+    T_ASSERT(_skcc_str_to_double(t_arena(), _SKCC_STR("1.5")) == 1.5);
+    if (!setlocale(LC_NUMERIC, "de_DE.UTF-8") && !setlocale(LC_NUMERIC, "de_DE")) {
+        return;     // no German locale on this system
+    }
+    char dp = _skcc_decimal_point();
+    double d = _skcc_str_to_double(t_arena(), _SKCC_STR("1.5"));
+    double e = _skcc_str_to_double(t_arena(), _SKCC_STR("2.5e-3"));
+    char buf[32];
+    _skcc_snprintf(buf, sizeof(buf), "%.2f", 0.25);
+    _skcc_fix_decimal_point(buf);
+    setlocale(LC_NUMERIC, "C");
+    T_ASSERT(dp == ',');
+    T_ASSERT(d == 1.5);
+    T_ASSERT(e == 2.5e-3);
+    T_EQ_CSTR(_skcc_str_from_cstr(buf), "0.25");
+}
+
 void suite_base_str(void) {
     RUN(str_compare);
     RUN(str_trim_sub_find);
     RUN(str_fmt_dup);
     RUN(str_ident);
     RUN(strbuf_basic);
+    RUN(str_numbers_locale);
 }

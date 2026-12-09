@@ -59,9 +59,18 @@ The front end and optimizer keep these rules. Backends assert them.
    is in exactly one construct. No irreducible control flow.
 2. No `OpPhi`. Values that cross blocks go through `Function` variables.
    Short-circuit `&&`, `||` and `?:` use a temporary variable and a
-   selection. Exception: when the right operand(s) have no side effects and
-   only constant indices, they are evaluated in the same block
-   (`OpLogicalAnd`, `OpLogicalOr`, `OpSelect`).
+   selection. Exceptions (the rules of glslang, so the result is safe and
+   matches sokol-shdc): the right operand of `&&` and `||` is evaluated in
+   the same block (`OpLogicalAnd`, `OpLogicalOr`) when it is trivial
+   (glslang `isTrivial()`): a leaf, or one compare, `!`, `^^`, conversion
+   to `bool`, constant index, struct member, single component, `any()` or
+   `all()` with leaf operands. A leaf is a constant or a local variable, an
+   `in`/`inout` parameter, a global, a constant or a uniform (block)
+   variable; not a pipeline input, built-in, buffer or shared variable,
+   and not a member of a block without instance name (a member access).
+   So a right operand never reads a buffer, divides or calls a function.
+   Both operands of a scalar or vector `?:` are evaluated in the same block
+   (`OpSelect`) when each is a variable (not a member) or a constant.
 3. All `OpVariable` with `Function` storage are in the first block.
 4. After inlining there is one function and no `OpFunctionCall`. Before inlining,
    all non-opaque parameters are `Function` pointers (the caller copies

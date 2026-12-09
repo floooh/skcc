@@ -32,6 +32,12 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 ```
 
 - Global state, as the sokol headers. Not thread-safe.
+- The output does not depend on the C locale of the host app: numbers in
+  the source are read, and float literals are written, with `.` as the
+  decimal separator also when `LC_NUMERIC` uses another one
+  (`setlocale(LC_ALL, "de_DE.UTF-8")`). skcc.h finds the locale's separator
+  with `vsnprintf()` and replaces it. Only a single-byte separator is
+  supported (a multi-byte separator gives wrong numbers).
 - `skcc_setup()`: allocator and logger (`skcc_desc_t`). Zero means
   default: `malloc()`/`free()`, no logging.
 - `skcc_compile()`: discards the previous result, then compiles. Returns

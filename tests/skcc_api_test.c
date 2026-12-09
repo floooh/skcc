@@ -3,6 +3,7 @@
 // skcc_shader_desc with SKCC_SOKOL_GLUE)
 #include "test.h"
 #include <stdlib.h>
+#include <locale.h>
 
 static const char* api_src =
     "@module mod\n"
@@ -377,6 +378,32 @@ TEST(api_sokol_storage) {
 }
 #endif
 
+// the output does not depend on the C locale of the host app (decimal separator)
+TEST(api_locale) {
+    if (!setlocale(LC_NUMERIC, "de_DE.UTF-8") && !setlocale(LC_NUMERIC, "de_DE")) {
+        return;     // no German locale on this system
+    }
+    api_setup();
+    static const char* src =
+        "@vs vs\nin vec4 position;\nvoid main() { gl_Position = position * 0.5; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform fs_params { float s; };\nout vec4 frag_color;\n"
+        "void main() { frag_color = vec4(0.25, 1.5, 1e-5, 1.0) * s; }\n@end\n"
+        "@program p vs fs\n";
+    bool ok = skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = { .glsl430 = true, .hlsl5 = true, .metal_macos = true, .wgsl = true } });
+    setlocale(LC_NUMERIC, "C");
+    T_ASSERT(ok);
+    const skcc_slang_t slangs[] = { SKCC_SLANG_GLSL430, SKCC_SLANG_HLSL5, SKCC_SLANG_METAL_MACOS, SKCC_SLANG_WGSL };
+    for (int i = 0; i < 4; i++) {
+        skcc_shader_t sh = skcc_shader("p", slangs[i]);
+        T_ASSERT(api_has(sh.vertex_func.source, "0.5"));
+        T_ASSERT(api_has(sh.fragment_func.source, "0.25"));
+        T_ASSERT(api_has(sh.fragment_func.source, "1.5"));
+        T_ASSERT(api_has(sh.fragment_func.source, "1e-05"));
+        T_ASSERT(!api_has(sh.vertex_func.source, "0,5"));
+        T_ASSERT(!api_has(sh.fragment_func.source, "1,5"));
+    }
+}
+
 void suite_skcc_api(void) {
     RUN(api_compile_glsl);
     RUN(api_compile_all_families);
@@ -387,6 +414,7 @@ void suite_skcc_api(void) {
     RUN(api_cached_results);
     RUN(api_include);
     RUN(api_allocator);
+    RUN(api_locale);
 #if defined(SKCC_SOKOL_GLUE)
     RUN(api_sokol_glue);
     RUN(api_sokol_storage);

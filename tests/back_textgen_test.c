@@ -35,6 +35,28 @@ TEST(textgen_unique) {
     T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("y_"), 7), "y_");
     T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("y_"), 8), "y_8");
     T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("y__"), 9), "y_9");
+    // "<name>_<id>" is used too: a counter suffix until the name is free
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("t_92"), 10), "t_92");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("t"), 11), "t");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("t_92_1"), 12), "t_92_1");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("t"), 92), "t_92_2");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("t"), 92), "t_92_3");
+    // never a temporary name "_<n>"
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("_"), 13), "_");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("_"), 14), "_14_1");
+}
+
+// sorted word lists: binary search
+TEST(textgen_sorted_has) {
+    static const char* words[] = { "Ab", "a", "ab", "abc", "b" };
+    for (int i = 0; i < 5; i++) {
+        T_ASSERT(_skcc_tg_sorted_has(words, 5, _skcc_str_from_cstr(words[i])));
+    }
+    T_ASSERT(!_skcc_tg_sorted_has(words, 5, _SKCC_STR("")));
+    T_ASSERT(!_skcc_tg_sorted_has(words, 5, _SKCC_STR("A")));
+    T_ASSERT(!_skcc_tg_sorted_has(words, 5, _SKCC_STR("aa")));
+    T_ASSERT(!_skcc_tg_sorted_has(words, 5, _SKCC_STR("c")));
+    T_ASSERT(!_skcc_tg_sorted_has(words, 0, _SKCC_STR("a")));
 }
 
 // each error once, also after more than 16 different errors
@@ -267,6 +289,7 @@ TEST(textgen_tables) {
 
 void suite_back_textgen(void) {
     RUN(textgen_unique);
+    RUN(textgen_sorted_has);
     RUN(textgen_error_once);
     RUN(textgen_float_literal);
     RUN(textgen_switch_case_to_merge);

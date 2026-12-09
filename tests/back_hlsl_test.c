@@ -198,6 +198,80 @@ TEST(hlsl_cbuffer_member_names) {
     T_ASSERT(pipe_src_valid(&tp));
 }
 
+TEST(hlsl_intrinsic_names) {
+    // locals are declared at the top of the function: a local named like an
+    // intrinsic gets a '_' suffix, also intrinsics the input does not call (mod: floor)
+    T_EQ_CSTR(hlsl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\nflat out int idx;\n"
+        "void main() { gl_Position = position; col = position; idx = int(position.z); }\n@end\n"
+        "@fs fs\nin vec4 col;\nflat in int idx;\nout vec4 frag_color;\n"
+        "void main() {\n"
+        "    float floor[4] = float[4](col.x, col.y, col.z, col.w);\n"
+        "    float round[4] = float[4](col.x, col.y, col.z, col.w);\n"
+        "    floor[idx & 3] = 2.0;\n"
+        "    round[idx & 1] = 3.0;\n"
+        "    frag_color = vec4(mod(col.y, floor[idx]), sign(col.x), round[idx], dot(col, col));\n"
+        "}\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "fs", "float floor_[4];");
+    T_SRC_HAS(H5, "fs", "float round_[4];");
+    T_SRC_HAS(H5, "fs", " * floor(");
+    T_ASSERT(pipe_src_valid(&tp));
+    T_ASSERT(_skcc_hlsl_reserved(_SKCC_STR("HullShader")));
+    T_ASSERT(_skcc_hlsl_reserved(_SKCC_STR("lerp")));
+    T_ASSERT(_skcc_hlsl_reserved(_SKCC_STR("float3x4")));
+    T_ASSERT(!_skcc_hlsl_reserved(_SKCC_STR("Hullshader")));
+    T_ASSERT(!_skcc_hlsl_reserved(_SKCC_STR("color")));
+}
+
+TEST(hlsl_member_names) {
+    // struct members can't hide functions: only keywords and types are renamed
+    T_EQ_CSTR(hlsl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\n"
+        "struct hit_t { float dst; float packoffset; };\n"
+        "void main() { hit_t h; h.dst = position.x; h.packoffset = position.y; gl_Position = position; col = vec4(h.dst, h.packoffset, 0.0, 1.0); }\n@end\n"
+        "@fs fs\nin vec4 col;\nout vec4 frag_color;\nvoid main() { frag_color = col; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "vs", "float dst;");
+    T_SRC_HAS(H5, "vs", "float packoffset_;");
+    T_ASSERT(pipe_src_valid(&tp));
+    T_ASSERT(_skcc_hlsl_reserved_member(_SKCC_STR("packoffset")));
+    T_ASSERT(_skcc_hlsl_reserved_member(_SKCC_STR("float4")));
+    T_ASSERT(!_skcc_hlsl_reserved_member(_SKCC_STR("dst")));
+    T_ASSERT(!_skcc_hlsl_reserved_member(_SKCC_STR("lerp")));
+}
+
+TEST(hlsl_storage_image_r11g11b10) {
+    // r11f_g11f_b10f has 3 components
+    T_EQ_CSTR(hlsl_gen(
+        "@cs cs\nlayout(local_size_x=8, local_size_y=8) in;\n"
+        "layout(binding=0, r11f_g11f_b10f) uniform image2D dst;\n"
+        "void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(dst, p, imageLoad(dst, p) + vec4(1.0, 2.0, 3.0, 4.0)); }\n"
+        "@end\n@program p cs\n", _SKCC_SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "cs", "RWTexture2D<float3> dst : register(u0);");
+    T_SRC_HAS(H5, "cs", "float4(dst[");
+    T_SRC_HAS(H5, "cs", ".xyz;");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(hlsl_matrix_vertex_input) {
+    // one float4 per GLSL column (TEXCOORD<location + column>), the matrix gets them as rows
+    T_EQ_CSTR(hlsl_gen(
+        "@vs vs\nin vec4 position;\nin mat4 inst_mat;\nin mat2x3 m23;\nout vec4 col;\n"
+        "void main() { gl_Position = inst_mat * position; col = vec4(m23 * position.xy, 1.0); }\n@end\n"
+        "@fs fs\nin vec4 col;\nout vec4 frag_color;\nvoid main() { frag_color = col; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "vs",
+        "    float4 position : TEXCOORD0;\n"
+        "    float4 inst_mat_0 : TEXCOORD1;\n"
+        "    float4 inst_mat_1 : TEXCOORD2;\n"
+        "    float4 inst_mat_2 : TEXCOORD3;\n"
+        "    float4 inst_mat_3 : TEXCOORD4;\n"
+        "    float3 m23_0 : TEXCOORD5;\n"
+        "    float3 m23_1 : TEXCOORD6;\n");
+    T_SRC_HAS(H5, "vs", "float4x4 inst_mat = float4x4(stage_input.inst_mat_0, stage_input.inst_mat_1, stage_input.inst_mat_2, stage_input.inst_mat_3);\n");
+    T_SRC_HAS(H5, "vs", "float2x3 m23 = float2x3(stage_input.m23_0, stage_input.m23_1);\n");
+    T_SRC_HAS(H5, "vs", "mul(stage_input.position, inst_mat)");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
 void suite_back_hlsl(void) {
     RUN(hlsl_texcube);
     RUN(hlsl_cbuffer_offsets);
@@ -210,6 +284,10 @@ void suite_back_hlsl(void) {
     RUN(hlsl_dual_source);
     RUN(hlsl_discard_return);
     RUN(hlsl_cbuffer_member_names);
+    RUN(hlsl_intrinsic_names);
+    RUN(hlsl_member_names);
+    RUN(hlsl_storage_image_r11g11b10);
+    RUN(hlsl_matrix_vertex_input);
 }
 
 // unity build: macros are local to this file

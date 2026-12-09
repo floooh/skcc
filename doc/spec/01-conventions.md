@@ -99,6 +99,11 @@ LLM maintained.
     array to append to) and for large inputs.
   - Large structs get internal structure: related fields in named nested
     structs (for example the inputs and the results of the job).
+- No two calls with side effects in one expression (argument evaluation
+  order is unspecified). Side effects: new ids, instructions, output text,
+  diagnostics, changes of a context; arena allocation alone does not count.
+  Put such calls in separate statements, in the order the work must happen.
+  This also applies to initializer lists and to `_SKCC_LOWER_OPS()`.
 - Comments: short, Simplified Technical English.
 - Every file starts with the line `// LLM maintained`.
 

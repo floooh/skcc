@@ -60,8 +60,21 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
   - All other results get a temporary named `_<id>`. A temporary used in
     another block is declared at the top of the function.
 - Names: `OpName` names. Runs of `__` become `_` (reserved in GLSL).
-  Names that collide with target keywords, or start with `gl_`, get a `_`
-  suffix. Duplicate names get a `_<id>` suffix. Interface and resource
+  Names that collide with target keywords, type names or built-in
+  function names (all locals, also the inlined ones, are declared at the
+  top of the function, so such a local would hide the function in the
+  whole function; the backends also write calls that the input does not
+  have, e.g. `floor` for HLSL `mod`), or start with `gl_`, get a `_`
+  suffix. The reserved hook of each backend has these words: GLSL the
+  SPIRV-Cross list of `spirv/lower` and the rest of the GLSL built-in
+  functions, HLSL the keywords and all intrinsic functions, MSL and WGSL
+  the keywords and the built-in functions; sorted lists use a binary
+  search (`tg_sorted_has()`). Struct member names can't hide a function:
+  the optional `reserved_member` hook is used for them (HLSL: keywords and
+  type names only, so a member `dst` stays `dst`, as in sokol-shdc).
+  Duplicate names get a `_<id>` suffix, and
+  `_<id>_<k>` (k = 1, 2, ...) when that name is used too; never a
+  temporary name `_<n>`. Interface and resource
   names never change (reflection uses them), except where a rule below
   says so. GLSL keeps all struct member names (`opts.keep_member_names`): they
   are valid in the input, and sokol_gfx GL finds uniform members by name.
@@ -152,12 +165,22 @@ the optimizer output: one function (the entry point), no calls.
   are copied one member at a time. `.length()` uses `GetDimensions`. Atomics:
   `<buf>.Interlocked<Op>(offset, value, result)`.
 - Storage images: `RWTexture2D<T> <name> : register(u<n>)`, `T` with the
-  component count of the format; `img[coord]` for load and store.
+  component count of the format (SPIRV-Cross: `r11f_g11f_b10f` has 3,
+  other formats by their `r`/`rg`/`rgb(a)` prefix); `img[coord]` for load
+  and store, a load fills the missing components with 0 and alpha 1.
 - Stage IO: `struct skcc_input` (parameter `stage_input`) and
   `struct skcc_output` (local `stage_output`, zero at the start, returned at
   each return). Members ordered by location, built-ins last. The interface
   variables are named `stage_input.<name>` and `stage_output.<name>`.
-  Vertex inputs and varyings: `TEXCOORD<location>`. `gl_Position`:
+  Vertex inputs and varyings: `TEXCOORD<location>`. A matrix vertex input
+  (not an array) is one vector member per GLSL column,
+  `<name>_<column> : TEXCOORD<location + column>` (the locations of the
+  columns, as sokol_gfx feeds them), and the prologue makes the local
+  `<matrix type> <name> = <matrix type>(stage_input.<name>_0, ...)`: the
+  columns become the rows of the HLSL matrix. A matrix in the input
+  signature would get them as columns (`column_major`), the transposed
+  matrix. Matrix varyings stay matrices (the same layout on both sides).
+  `gl_Position`:
   `SV_Position`. Fragment outputs: `SV_Target<location + index>`
   (dual-source blending: `Index` 1 is `SV_Target1`). `gl_FragCoord`:
   `SV_Position` with `w = 1.0 / w` at the start. `gl_VertexIndex`:

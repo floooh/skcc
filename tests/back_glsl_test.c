@@ -307,8 +307,63 @@ TEST(glsl_member_names) {
     T_ASSERT(pipe_src_valid(&tp));
 }
 
+TEST(glsl_double_negate) {
+    // "-" before a negative operand gets parentheses ("--" is the decrement operator)
+    T_EQ_CSTR(glsl_gen(
+        TRIVIAL_VS
+        "@fs fs\nlayout(binding=0) uniform fs_params { float s; };\nout vec4 c;\n"
+        "vec3 flip(vec3 v) { return -v; }\n"
+        "void main() { float x = s * 2.0; float a = -(-x); c = vec4(a, x, flip(-vec3(s)).x, 1.0); }\n@end\n" PROG_TAIL,
+        _SKCC_SLANG_GLSL410), "");
+    T_HAS(_SKCC_SLANG_GLSL410, "fs", "-(-");
+    T_HAS_NOT(_SKCC_SLANG_GLSL410, "fs", "--");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(glsl_sample_mask_in) {
+    // gl_SampleMaskIn and gl_SampleMask share the SampleMask built-in
+    T_EQ_CSTR(glsl_gen(
+        TRIVIAL_VS
+        "@fs fs\nout vec4 c;\n"
+        "void main() { c = vec4(1.0); gl_SampleMask[0] = gl_SampleMaskIn[0] & 1; }\n@end\n" PROG_TAIL,
+        _SKCC_SLANG_GLSL430), "");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "fs", "gl_SampleMask[0] = gl_SampleMaskIn[0] & 1;");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(glsl_builtin_function_names) {
+    // locals are declared at the top of the function: a local with the
+    // name of a built-in function gets a '_' suffix, it would hide the function
+    T_EQ_CSTR(glsl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\nflat out int idx;\n"
+        "void main() { gl_Position = position; col = position; idx = int(position.z); }\n@end\n"
+        "@fs fs\nin vec4 col;\nflat in int idx;\nout vec4 frag_color;\n"
+        "void main() {\n"
+        "    float r;\n"
+        "    { float floor[4] = float[4](col.x, col.y, col.z, col.w); floor[idx & 3] = 2.0; r = floor[idx]; }\n"
+        "    float c;\n"
+        "    { float clamp = col.x * 2.0; c = clamp; }\n"
+        "    frag_color = vec4(floor(r), clamp(r, 0.0, 1.0), c, 1.0);\n"
+        "}\n@end\n" PROG_TAIL, _SKCC_SLANG_GLSL430), "");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "fs", "float floor_[4];");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "fs", " = floor_[idx];");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "fs", "floor(_");
+    T_SRC_HAS_NOT(_SKCC_SLANG_GLSL430, "fs", "float floor[");
+    T_ASSERT(pipe_src_valid(&tp));
+    // every built-in function name is reserved
+    for (int i = 1; i < _SKCC_BI_NUM; i++) {
+        T_ASSERT(_skcc_glsl_reserved(_skcc_str_from_cstr(_skcc_builtins_fn_name((_skcc_builtin_fn_t)i))));
+    }
+    T_ASSERT(_skcc_glsl_reserved(_SKCC_STR("main")));
+    T_ASSERT(_skcc_glsl_reserved(_SKCC_STR("input")));
+    T_ASSERT(!_skcc_glsl_reserved(_SKCC_STR("color")));
+}
+
 void suite_back_glsl(void) {
     RUN(glsl_texcube_410);
+    RUN(glsl_double_negate);
+    RUN(glsl_sample_mask_in);
+    RUN(glsl_builtin_function_names);
     RUN(glsl_texcube_300es);
     RUN(glsl_es_function_precision);
     RUN(glsl_flattened_ub);

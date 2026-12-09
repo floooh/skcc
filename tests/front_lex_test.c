@@ -68,6 +68,35 @@ TEST(lex_lines_and_flags) {
     T_EQ_INT(t.items[7].loc.line, 5);
 }
 
+TEST(lex_line_continuation) {
+    // backslash-newline is removed before tokens are made: one token, the
+    // next lines keep their line numbers and columns
+    _skcc_token_arr_t t = lex("fl\\\noat x;\n+\\\r\n+ y\\\n\\\nz\nw");
+    T_EQ_INT(t.len, 7);
+    T_EQ_CSTR(t.items[0].text, "float");
+    T_EQ_INT(t.items[0].loc.line, 1);
+    T_EQ_INT(t.items[0].loc.col, 1);
+    T_EQ_CSTR(t.items[1].text, "x");
+    T_EQ_INT(t.items[1].loc.line, 2);
+    T_EQ_INT(t.items[1].loc.col, 5);
+    T_EQ_INT(t.items[3].kind, _SKCC_TOK_INC);
+    T_EQ_CSTR(t.items[3].text, "++");
+    T_EQ_INT(t.items[3].loc.line, 3);
+    T_EQ_CSTR(t.items[4].text, "yz");
+    T_EQ_INT(t.items[4].loc.line, 4);
+    T_EQ_INT(t.items[4].loc.col, 3);
+    T_EQ_CSTR(t.items[5].text, "w");
+    T_EQ_INT(t.items[5].loc.line, 7);
+    T_ASSERT(t.items[5].flags & _SKCC_TOKF_BOL);
+    // in a number and a comment
+    t = lex("1.\\\n5e\\\n-3 // c \\\n d\ne");
+    T_EQ_INT(t.len, 3);
+    T_EQ_CSTR(t.items[0].text, "1.5e-3");
+    T_EQ_INT(t.items[0].kind, _SKCC_TOK_FLOAT_LIT);
+    T_EQ_CSTR(t.items[1].text, "e");
+    T_EQ_INT(t.items[1].loc.line, 5);
+}
+
 TEST(lex_line_map) {
     _skcc_diag_init(&diag, t_arena());
     _skcc_src_loc_t locs[2] = { { 3, 10, 0 }, { 4, 20, 0 } };
@@ -110,6 +139,7 @@ void suite_front_lex(void) {
     RUN(lex_numbers);
     RUN(lex_punct_longest_match);
     RUN(lex_lines_and_flags);
+    RUN(lex_line_continuation);
     RUN(lex_line_map);
     RUN(lex_keywords);
     RUN(lex_other_and_unterminated);

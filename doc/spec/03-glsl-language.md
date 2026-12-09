@@ -48,6 +48,10 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
   arguments are expanded before substitution. glslang differs when an
   argument that is expanded one level up holds several tokens (its test
   `cppMerge.frag` pastes `imag ## e1 D` to `image1D`, skcc gives `image1 D`).
+  An empty argument is a placemarker (C rule): `#define F(x, y) a x ## y`
+  gives `a b` for `F(, b)` (not `ab`); an empty right operand leaves the
+  left one, two empty operands give nothing (glslang rejects an empty
+  left operand: "'##' : unexpected location").
 - `#version`: error, because skcc sets the version (same as sokol-shdc,
   where glslang rejects a `#version` that is not first).
 - `#line N` and `#line N S`: change the line number of the next line and
@@ -72,6 +76,11 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
 
 - All GLSL 4.50 tokens, literals with `u`/`U`, `f`/`F` and `lf`/`LF` suffixes,
   decimal, octal and hex integers, line continuation.
+- Line continuation (backslash and newline, also backslash and `\r\n`) is
+  removed before tokens are made, as in glslang and C: also inside a
+  token (`fl\<newline>oat` is `float`), a number and a comment (a `//`
+  comment that ends with a backslash continues on the next line). Tokens
+  after it keep the line and column of their physical line.
 - Reserved words of GLSL 4.50 section 3.6 (`asm`, `class`, `union`,
   `enum`, `typedef`, `template`, `this`, `goto`, `inline`, `noinline`,
   `public`, `static`, `extern`, `external`, `interface`, `long`, `short`,

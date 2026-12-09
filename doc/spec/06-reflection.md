@@ -65,7 +65,10 @@ are checked here, on the reflection data, with the sokol-shdc error texts.
   of glslang, which follows the first use; the order only changes the
   order of `#define` lines and reflection-function branches, not slots.
 - Vertex outputs and fragment inputs match by location and name (as
-  sokol-shdc, the type is not compared). A mismatch is an error.
+  sokol-shdc, the type is not compared). A mismatch is an error. The name
+  of an interface block (`out Blk { ... } vo;`) is the block name `Blk`,
+  not the instance name (SPIRV-Cross resource name), at the location of
+  the block.
 - Bind slots are per program, not per stage: two resources of one kind in
   the same program can't use the same binding, also in different stages.
   A resource with the same name in two stages is a conflict.
