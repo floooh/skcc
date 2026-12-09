@@ -39,7 +39,7 @@ bool out_bare(_skcc_arena_t* a, _skcc_diag_t* d, const out_desc_t* desc) {
                 src = (bin.len > 0) ? bin : src;
                 _skcc_str_t path = out_bare_path(a, desc, p, (_skcc_slang_t)sl, (_skcc_stage_t)s);
                 if (!fs_write_file(path, src.ptr, (size_t)src.len)) {
-                    _skcc_src_loc_t loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
+                    _skcc_src_loc_t loc = { .file = _SKCC_DIAG_FILE_SKCC };
                     _skcc_diag_error(d, loc, "can't write file '%.*s'", _SKCC_STR_ARG(path));
                     return false;
                 }

@@ -64,12 +64,15 @@ TEST(yaml_files) {
     T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_BACKEND), "");
     out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), YAML_OUT);
     T_ASSERT(out_bare_yaml(t_arena(), &tp.diag, &d));
-    _skcc_str_t text;
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_reflection.yaml"), &text));
+    _skcc_input_read_t f = fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_reflection.yaml"));
+    T_ASSERT(f.ok);
+    _skcc_str_t text = f.text;
     T_YAML_HAS(text, "_tc_texcube_spirv_vk_fragment\n          is_binary: true\n");
     T_YAML_HAS(text, "spirv_set0_binding_n: 0\n");
     T_ASSERT(!pipe_has(text, "members:"));
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_texcube_spirv_vk_vertex"), &text));
+    f = fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_texcube_spirv_vk_vertex"));
+    T_ASSERT(f.ok);
+    text = f.text;
     T_ASSERT((text.len > 4) && ((uint8_t)text.ptr[0] == 0x03) && ((uint8_t)text.ptr[3] == 0x07));
 }
 

@@ -37,10 +37,11 @@ static options_t drv_opts(const char* src, format_t format) {
 }
 
 static bool drv_file_has(const char* path, const char* text) {
-    _skcc_str_t s;
-    if (!fs_read_file(t_arena(), _skcc_str_from_cstr(path), &s)) {
+    _skcc_input_read_t f = fs_read_file(t_arena(), _skcc_str_from_cstr(path));
+    if (!f.ok) {
         return false;
     }
+    _skcc_str_t s = f.text;
     const size_t n = strlen(text);
     for (int i = 0; (i + (int)n) <= s.len; i++) {
         if (memcmp(s.ptr + i, text, n) == 0) {
@@ -67,13 +68,14 @@ TEST(driver_save_spirv) {
     options_t o = drv_opts(drv_src, FORMAT_SOKOL);
     o.save_spirv = true;
     T_EQ_INT(driver_run(&o), SKCC_EXIT_OK);
-    _skcc_str_t spv;
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_vs_glsl410.spv"), &spv));
+    _skcc_input_read_t f = fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_vs_glsl410.spv"));
+    T_ASSERT(f.ok);
+    _skcc_str_t spv = f.text;
     T_ASSERT(spv.len > 20);
     uint32_t magic;
     memcpy(&magic, spv.ptr, sizeof(magic));
     T_EQ_INT(magic, 0x07230203);
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_fs_glsl410.spv"), &spv));
+    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(DRV_OUT "_fs_glsl410.spv")).ok);
 }
 
 TEST(driver_user_error) {

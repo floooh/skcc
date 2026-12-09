@@ -9,7 +9,7 @@
 #include "out/yaml.h"
 #include <stdio.h>
 
-static const _skcc_src_loc_t no_loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
+static const _skcc_src_loc_t no_loc = { .file = _SKCC_DIAG_FILE_SKCC };
 
 void driver_print_diags(const _skcc_diag_t* d, FILE* fp) {
     _skcc_arena_t tmp;
@@ -26,9 +26,7 @@ void driver_print_diags(const _skcc_diag_t* d, FILE* fp) {
 
 static _skcc_input_read_t read_file(void* user, _skcc_arena_t* a, _skcc_str_t path) {
     (void)user;
-    _skcc_input_read_t r = {0};
-    r.ok = fs_read_file(a, path, &r.text);
-    return r;
+    return fs_read_file(a, path);
 }
 
 static int finish(_skcc_job_t* job, int code) {
@@ -55,7 +53,7 @@ static bool save_spirv(_skcc_job_t* job, const options_t* o) {
                 continue;
             }
             const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
-            _skcc_spv_words_t words = { 0 };
+            _skcc_spv_words_t words = {0};
             _skcc_spv_write(&so->mod, &job->arena, &words);
             for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
                 if ((o->slangs & _SKCC_SLANG_BIT(sl)) && (_skcc_slang_family((_skcc_slang_t)sl) == (_skcc_family_t)f)) {
@@ -71,24 +69,25 @@ static bool save_spirv(_skcc_job_t* job, const options_t* o) {
     return true;
 }
 
-static out_desc_t make_out_desc(const _skcc_job_t* job, const options_t* o) {
-    out_desc_t d;
-    memset(&d, 0, sizeof(d));
-    d.inp = &job->res.input;
-    d.refl = &job->res.refl;
-    d.slangs = o->slangs;
-    d.sources = job->res.sources;
-    d.stages = job->res.stages;
-    d.num_snippets = job->res.num_snippets;
-    d.output_path = o->output;
-    d.module = o->module;
-    d.cmdline = o->cmdline;
-    d.no_log_cmdline = o->no_log_cmdline;
-    d.genver = o->genver;
-    d.reflection = o->reflection;
-    d.ifdef = o->ifdef;
-    d.impl = (o->format == FORMAT_SOKOL_IMPL);
-    return d;
+// bytecode: back_bytecode() result or NULL
+static out_desc_t make_out_desc(const _skcc_job_t* job, const options_t* o, const _skcc_str_t* bytecode) {
+    return (out_desc_t){
+        .inp = &job->res.input,
+        .refl = &job->res.refl,
+        .slangs = o->slangs,
+        .sources = job->res.sources,
+        .stages = job->res.stages,
+        .bytecode = bytecode,
+        .num_snippets = job->res.num_snippets,
+        .output_path = o->output,
+        .module = o->module,
+        .cmdline = o->cmdline,
+        .no_log_cmdline = o->no_log_cmdline,
+        .genver = o->genver,
+        .reflection = o->reflection,
+        .ifdef = o->ifdef,
+        .impl = (o->format == FORMAT_SOKOL_IMPL),
+    };
 }
 
 static bool write_output(_skcc_job_t* job, const options_t* o, const _skcc_str_t* bytecode) {
@@ -97,8 +96,7 @@ static bool write_output(_skcc_job_t* job, const options_t* o, const _skcc_str_t
     bool zig = (o->format == FORMAT_SOKOL_ZIG);
     // cli_parse() rejects the formats that are not implemented
     SKCC_ASSERT(bare || yaml || zig || (o->format == FORMAT_SOKOL) || (o->format == FORMAT_SOKOL_IMPL) || (o->format == FORMAT_SOKOL_DECL));
-    out_desc_t d = make_out_desc(job, o);
-    d.bytecode = bytecode;
+    out_desc_t d = make_out_desc(job, o, bytecode);
     if (bare) {
         return out_bare(&job->arena, &job->diag, &d);
     }
@@ -137,25 +135,25 @@ int driver_run(const options_t* opts) {
     }
     if (opts->stop_after == _SKCC_STOP_REFLECT) {
         // the bare_yaml reflection with member lists
-        out_desc_t d;
-        memset(&d, 0, sizeof(d));
-        d.inp = &job.res.input;
-        d.refl = &job.res.refl;
-        d.slangs = opts->slangs;
-        d.output_path = _SKCC_STR("out");
-        d.module = opts->module;
-        d.reflection = true;
+        out_desc_t d = {
+            .inp = &job.res.input,
+            .refl = &job.res.refl,
+            .slangs = opts->slangs,
+            .output_path = _SKCC_STR("out"),
+            .module = opts->module,
+            .reflection = true,
+        };
         _skcc_sb_put(&job.dump, out_yaml(&job.arena, &d));
         return finish(&job, SKCC_EXIT_OK);
     }
-    _skcc_str_t* bytecode = 0;
+    const _skcc_str_t* bytecode = 0;
     if (opts->bytecode) {
-        size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(job.res.num_snippets, 1);
-        bytecode = _SKCC_ARENA_NEW_N(&job.arena, _skcc_str_t, num_src);
         _skcc_str_t tmp_dir = (opts->tmpdir.len > 0) ? opts->tmpdir : _skcc_str_path_dirname(opts->output);
-        if (!back_bytecode(bytecode, &job.arena, &job.diag, &job.res.input, opts->slangs, job.res.sources, opts->output, tmp_dir)) {
+        bytecode_res_t bc = back_bytecode(&job.arena, &job.diag, &job.res.input, opts->slangs, job.res.sources, opts->output, tmp_dir);
+        if (!bc.ok) {
             return finish(&job, SKCC_EXIT_USER_ERROR);
         }
+        bytecode = bc.bytecode;
     }
     if (!write_output(&job, opts, bytecode)) {
         return finish(&job, SKCC_EXIT_USER_ERROR);

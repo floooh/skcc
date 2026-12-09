@@ -26,7 +26,8 @@ static void gen_prerequisites(gen_t* g) {
         l(g, "#include <string.h>\n");
     }
     l(g, "#if !defined(SOKOL_GFX_INCLUDED)\n");
-    l(g, "#error \"Please include sokol_gfx.h before %.*s\"\n", _SKCC_STR_ARG(basename_of(d->output_path)));
+    _skcc_str_t file = basename_of(d->output_path);
+    l(g, "#error \"Please include sokol_gfx.h before %.*s\"\n", _SKCC_STR_ARG(file));
     l(g, "#endif\n");
     l(g, "#if !defined(SOKOL_SHDC_ALIGN)\n");
     l(g, "#if defined(_MSC_VER)\n");

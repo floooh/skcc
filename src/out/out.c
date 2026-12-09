@@ -32,7 +32,7 @@ _skcc_str_t out_binary(const out_desc_t* desc, _skcc_slang_t sl, int snippet) {
 }
 
 out_shaders_t out_shaders(_skcc_arena_t* a, const out_desc_t* desc) {
-    out_shaders_t res = { 0 };
+    out_shaders_t res = {0};
     for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
         if (!(desc->slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
@@ -45,14 +45,20 @@ out_shaders_t out_shaders(_skcc_arena_t* a, const out_desc_t* desc) {
             }
             _skcc_str_t src = desc->sources[sl * desc->num_snippets + sn];
             _skcc_str_t bin = out_binary(desc, (_skcc_slang_t)sl, sn);
-            out_shader_t sh = { (_skcc_slang_t)sl, s->name, (bin.len > 0) ? "bytecode" : "source", src, bin };
+            out_shader_t sh = {
+                .slang = (_skcc_slang_t)sl,
+                .snippet = s->name,
+                .kind = (bin.len > 0) ? "bytecode" : "source",
+                .text = src,
+                .data = bin,
+            };
             if (spirv) {
                 sh.text = spirv_listing(a, src);
             } else if (bin.len == 0) {
                 char* data = _SKCC_ARENA_NEW_N(a, char, src.len + 1);
                 memcpy(data, src.ptr, (size_t)src.len);
                 data[src.len] = 0;
-                sh.data = (_skcc_str_t){ data, src.len + 1 };
+                sh.data = (_skcc_str_t){ .ptr = data, .len = src.len + 1 };
             }
             _skcc_arr_push(a, &res, sh);
         }
@@ -80,7 +86,7 @@ bool out_next_line(_skcc_str_t* rest, _skcc_str_t* line) {
     while ((n < rest->len) && (rest->ptr[n] != '\n')) {
         n++;
     }
-    *line = (_skcc_str_t){ rest->ptr, n };
+    *line = (_skcc_str_t){ .ptr = rest->ptr, .len = n };
     int skip = (n < rest->len) ? (n + 1) : n;
     rest->ptr += skip;
     rest->len -= skip;

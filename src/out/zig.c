@@ -65,7 +65,8 @@ static void pad(zig_gen_t* g, int cur, int n) {
 }
 
 static void zig_gen_ub_decl(zig_gen_t* g, const _skcc_refl_ub_t* ub) {
-    l_open(g, "pub const %.*s = extern struct {\n", _SKCC_STR_ARG(out_struct_name(g, ub->name)));
+    _skcc_str_t sn = out_struct_name(g, ub->name);
+    l_open(g, "pub const %.*s = extern struct {\n", _SKCC_STR_ARG(sn));
     int cur = 0;
     for (int i = 0; i < ub->layout.num_items; i++) {
         const _skcc_refl_type_t* u = &ub->layout.items[i];
@@ -161,14 +162,16 @@ static void zig_gen_struct_interior(zig_gen_t* g, const _skcc_refl_type_t* st, i
 }
 
 static void zig_gen_sbuf_decl(zig_gen_t* g, const _skcc_refl_type_t* st) {
-    l_open(g, "pub const %.*s = extern struct {\n", _SKCC_STR_ARG(out_struct_name(g, st->struct_name)));
+    _skcc_str_t sn = out_struct_name(g, st->struct_name);
+    l_open(g, "pub const %.*s = extern struct {\n", _SKCC_STR_ARG(sn));
     zig_gen_struct_interior(g, st, st->align, st->size);
     l_close(g, "};\n");
 }
 
 static void zig_gen_desc_func(zig_gen_t* g, const _skcc_refl_program_t* p) {
     const out_desc_t* d = g->d;
-    l_open(g, "pub fn %.*sShaderDesc(backend: sg.Backend) sg.ShaderDesc {\n", _SKCC_STR_ARG(out_camel_case(g->a, p->name)));
+    _skcc_str_t fn = out_camel_case(g->a, p->name);
+    l_open(g, "pub fn %.*sShaderDesc(backend: sg.Backend) sg.ShaderDesc {\n", _SKCC_STR_ARG(fn));
     l(g, "var desc: sg.ShaderDesc = .{};\n");
     l(g, "desc.label = \"%.*s_shader\";\n", _SKCC_STR_ARG(p->name));
     l_open(g, "switch (backend) {\n");
@@ -191,7 +194,8 @@ static void zig_gen_desc_func(zig_gen_t* g, const _skcc_refl_program_t* p) {
 
 // "pub fn <prog><Name>(<params>) ?<ret> {"
 static void zig_refl_func_begin(zig_gen_t* g, _skcc_str_t prog, const char* name, const char* params, const char* ret) {
-    l_open(g, "pub fn %.*s%s(%s) ?%s {\n", _SKCC_STR_ARG(out_camel_case(g->a, prog)), name, params, ret);
+    _skcc_str_t fn = out_camel_case(g->a, prog);
+    l_open(g, "pub fn %.*s%s(%s) ?%s {\n", _SKCC_STR_ARG(fn), name, params, ret);
 }
 
 static void refl_func_end(zig_gen_t* g, bool any, const char* param) {

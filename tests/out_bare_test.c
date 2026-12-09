@@ -35,10 +35,13 @@ TEST(bare_files) {
     T_EQ_CSTR(pipe_run(&tp, bare_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL300ES), PIPE_BACKEND), "");
     out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL300ES), BARE_OUT);
     T_ASSERT(out_bare(t_arena(), &tp.diag, &d));
-    _skcc_str_t text;
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BARE_OUT "_tc_texcube_glsl300es_vertex.glsl"), &text));
+    _skcc_input_read_t f = fs_read_file(t_arena(), _SKCC_STR(BARE_OUT "_tc_texcube_glsl300es_vertex.glsl"));
+    T_ASSERT(f.ok);
+    _skcc_str_t text = f.text;
     T_ASSERT(_skcc_str_starts_with(text, _SKCC_STR("#version 300 es\n")));
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BARE_OUT "_tc_texcube_glsl300es_fragment.glsl"), &text));
+    f = fs_read_file(t_arena(), _SKCC_STR(BARE_OUT "_tc_texcube_glsl300es_fragment.glsl"));
+    T_ASSERT(f.ok);
+    text = f.text;
     T_ASSERT(bare_has(text, "uniform highp sampler2D tex_smp;"));
 }
 
@@ -47,8 +50,9 @@ TEST(bare_module_override) {
     out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), BARE_OUT);
     d.module = _SKCC_STR("cli");
     T_ASSERT(out_bare(t_arena(), &tp.diag, &d));
-    _skcc_str_t text;
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BARE_OUT "_cli_texcube_glsl410_vertex.glsl"), &text));
+    _skcc_input_read_t f = fs_read_file(t_arena(), _SKCC_STR(BARE_OUT "_cli_texcube_glsl410_vertex.glsl"));
+    T_ASSERT(f.ok);
+    _skcc_str_t text = f.text;
     T_ASSERT(_skcc_str_starts_with(text, _SKCC_STR("#version 410\n")));
 }
 

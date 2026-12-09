@@ -86,8 +86,14 @@ static _skcc_str_t shell_quote(_skcc_arena_t* a, _skcc_str_t s) {
     return _skcc_sb_str(&sb);
 }
 
-// runs a command, output: stdout and stderr; returns the exit code
-static int run(_skcc_arena_t* a, _skcc_str_t cmd, _skcc_str_t* output) {
+// result of run()
+typedef struct {
+    int code;               // exit code, -1: the command does not run
+    _skcc_str_t output;     // stdout and stderr
+} run_res_t;
+
+// runs a command
+static run_res_t run(_skcc_arena_t* a, _skcc_str_t cmd) {
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, a);
     int code = -1;
@@ -102,8 +108,7 @@ static int run(_skcc_arena_t* a, _skcc_str_t cmd, _skcc_str_t* output) {
         }
         code = pclose(p);
     }
-    *output = _skcc_sb_str(&sb);
-    return code;
+    return (run_res_t){ .code = code, .output = _skcc_sb_str(&sb) };
 }
 
 typedef enum {
@@ -111,6 +116,12 @@ typedef enum {
     MTL_ERROR,          // compile error (reported)
     MTL_NO_TOOL,        // the tool does not run (warning reported, source code)
 } mtl_result_t;
+
+// result of metal_compile()
+typedef struct {
+    mtl_result_t res;
+    _skcc_str_t bytecode;   // the .metallib bytes, len 0: none
+} mtl_lib_t;
 
 // a failed tool: the compiler errors, or a warning and source code when the tool does not run
 static mtl_result_t tool_failed(_skcc_diag_t* d, _skcc_src_loc_t loc, const char* tool, _skcc_str_t output) {
@@ -124,7 +135,7 @@ static mtl_result_t tool_failed(_skcc_diag_t* d, _skcc_src_loc_t loc, const char
     return MTL_NO_TOOL;
 }
 
-static mtl_result_t metal_compile(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, _skcc_slang_t sl, _skcc_str_t src, _skcc_str_t base) {
+static mtl_lib_t metal_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, _skcc_slang_t sl, _skcc_str_t src, _skcc_str_t base) {
     const bool macos = (sl == _SKCC_SLANG_METAL_MACOS);
     const char* sdk = macos ? "macosx" : "iphoneos";
     const char* std = macos ? "-mmacosx-version-min=10.11 -std=macos-metal1.2" : "-miphoneos-version-min=9.0 -std=ios-metal2.0";
@@ -133,27 +144,34 @@ static mtl_result_t metal_compile(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     _skcc_str_t lib_path = _skcc_str_fmt(a, "%.*s.metallib", _SKCC_STR_ARG(base));
     if (!fs_write_file(src_path, src.ptr, (size_t)src.len)) {
         _skcc_diag_error(d, loc, "can't write file '%.*s'", _SKCC_STR_ARG(src_path));
-        return MTL_ERROR;
+        return (mtl_lib_t){ .res = MTL_ERROR };
     }
-    _skcc_str_t output;
-    mtl_result_t res = MTL_OK;
-    _skcc_str_t cc = _skcc_str_fmt(a, "xcrun --sdk %s metal -arch air64 -emit-llvm -ffast-math -c %s -o %.*s %.*s", sdk, std,
-        _SKCC_STR_ARG(shell_quote(a, air_path)), _SKCC_STR_ARG(shell_quote(a, src_path)));
-    if (run(a, cc, &output) != 0) {
-        res = tool_failed(d, loc, "metal", output);
+    mtl_lib_t lib = { .res = MTL_OK };
+    _skcc_str_t air_q = shell_quote(a, air_path);
+    _skcc_str_t src_q = shell_quote(a, src_path);
+    _skcc_str_t cc = _skcc_str_fmt(a, "xcrun --sdk %s metal -arch air64 -emit-llvm -ffast-math -c %s -o %.*s %.*s", sdk, std, _SKCC_STR_ARG(air_q), _SKCC_STR_ARG(src_q));
+    run_res_t r = run(a, cc);
+    if (r.code != 0) {
+        lib.res = tool_failed(d, loc, "metal", r.output);
     } else {
-        _skcc_str_t link = _skcc_str_fmt(a, "xcrun --sdk %s metallib -o %.*s %.*s", sdk, _SKCC_STR_ARG(shell_quote(a, lib_path)), _SKCC_STR_ARG(shell_quote(a, air_path)));
-        if (run(a, link, &output) != 0) {
-            res = tool_failed(d, loc, "metallib", output);
-        } else if (!fs_read_file(a, lib_path, out)) {
-            _skcc_diag_warning(d, loc, "can't read Metal bytecode file '%.*s', writing source code", _SKCC_STR_ARG(lib_path));
-            *out = _SKCC_STR("");
+        _skcc_str_t lib_q = shell_quote(a, lib_path);
+        _skcc_str_t link = _skcc_str_fmt(a, "xcrun --sdk %s metallib -o %.*s %.*s", sdk, _SKCC_STR_ARG(lib_q), _SKCC_STR_ARG(air_q));
+        r = run(a, link);
+        if (r.code != 0) {
+            lib.res = tool_failed(d, loc, "metallib", r.output);
+        } else {
+            _skcc_input_read_t f = fs_read_file(a, lib_path);
+            if (f.ok) {
+                lib.bytecode = f.text;
+            } else {
+                _skcc_diag_warning(d, loc, "can't read Metal bytecode file '%.*s', writing source code", _SKCC_STR_ARG(lib_path));
+            }
         }
     }
     remove(_skcc_str_cstr(a, src_path));
     remove(_skcc_str_cstr(a, air_path));
     remove(_skcc_str_cstr(a, lib_path));
-    return res;
+    return lib;
 }
 #endif
 
@@ -182,12 +200,18 @@ static bool load_d3dcompiler(void) {
     return d3d_compile_func != 0;
 }
 
-static bool d3d_compile(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, _skcc_slang_t sl, _skcc_stage_t st, _skcc_str_t src) {
+// result of d3d_compile()
+typedef struct {
+    bool ok;                // false: compile errors are reported
+    _skcc_str_t bytecode;   // len 0: none
+} d3d_res_t;
+
+static d3d_res_t d3d_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, _skcc_slang_t sl, _skcc_stage_t st, _skcc_str_t src) {
     ID3DBlob* code = 0;
     ID3DBlob* errors = 0;
     HRESULT hr = d3d_compile_func(src.ptr, (SIZE_T)src.len, 0, 0, 0, "main", d3d_target(sl, st),
         D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-    bool ok = true;
+    d3d_res_t res = { .ok = true };
     if (FAILED(hr)) {
         _skcc_str_t text = _SKCC_STR("");
         if (errors) {
@@ -197,14 +221,16 @@ static bool d3d_compile(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _sk
             while ((len > 0) && (ptr[len - 1] == 0)) {
                 len--;
             }
-            text = _skcc_str_dup(a, (_skcc_str_t){ ptr, len });
+            text = _skcc_str_dup(a, (_skcc_str_t){ .ptr = ptr, .len = len });
         }
         if (report_errors(d, loc, "D3DCompile", text) == 0) {
-            _skcc_diag_error(d, loc, "D3DCompile failed (HRESULT 0x%08lx): %.*s", (unsigned long)hr, _SKCC_STR_ARG(_skcc_str_trim(text)));
+            _skcc_str_t msg = _skcc_str_trim(text);
+            _skcc_diag_error(d, loc, "D3DCompile failed (HRESULT 0x%08lx): %.*s", (unsigned long)hr, _SKCC_STR_ARG(msg));
         }
-        ok = false;
+        res.ok = false;
     } else if (code) {
-        *out = _skcc_str_dup(a, (_skcc_str_t){ (const char*)ID3D10Blob_GetBufferPointer(code), (int)ID3D10Blob_GetBufferSize(code) });
+        _skcc_str_t bin = { .ptr = (const char*)ID3D10Blob_GetBufferPointer(code), .len = (int)ID3D10Blob_GetBufferSize(code) };
+        res.bytecode = _skcc_str_dup(a, bin);
     }
     if (code) {
         ID3D10Blob_Release(code);
@@ -212,13 +238,14 @@ static bool d3d_compile(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _sk
     if (errors) {
         ID3D10Blob_Release(errors);
     }
-    return ok;
+    return res;
 }
 #endif
 
-bool back_bytecode(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, const _skcc_input_t* inp, uint32_t slangs, const _skcc_str_t* sources, _skcc_str_t output_path, _skcc_str_t tmp_dir) {
+bytecode_res_t back_bytecode(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_input_t* inp, uint32_t slangs, const _skcc_str_t* sources, _skcc_str_t output_path, _skcc_str_t tmp_dir) {
     const int n = inp->snippets.len;
-    memset(out, 0, sizeof(_skcc_str_t) * (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1));
+    // zero-initialized: len 0, no bytecode
+    _skcc_str_t* out = _SKCC_ARENA_NEW_N(a, _skcc_str_t, (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1));
     bool ok = true;
 #if defined(__APPLE__) || defined(_WIN32)
     _skcc_str_t name = output_path;
@@ -242,7 +269,7 @@ bool back_bytecode(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, const _s
             continue;
         }
         if (!load_d3dcompiler()) {
-            _skcc_src_loc_t loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
+            _skcc_src_loc_t loc = { .file = _SKCC_DIAG_FILE_SKCC };
             _skcc_diag_warning(d, loc, "can't load d3dcompiler_47.dll, writing source code");
             continue;
         }
@@ -255,19 +282,22 @@ bool back_bytecode(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, const _s
             }
 #if defined(__APPLE__)
             _skcc_str_t base = _skcc_str_path_join(a, tmp_dir, _skcc_str_fmt(a, "%.*s_%s_%.*s", _SKCC_STR_ARG(name), _skcc_slang_name(sl), _SKCC_STR_ARG(s->name)));
-            mtl_result_t res = metal_compile(&out[si * n + sn], a, d, s->loc, sl, src, base);
-            ok &= (res != MTL_ERROR);
-            if (res == MTL_NO_TOOL) {
+            mtl_lib_t lib = metal_compile(a, d, s->loc, sl, src, base);
+            out[si * n + sn] = lib.bytecode;
+            ok &= (lib.res != MTL_ERROR);
+            if (lib.res == MTL_NO_TOOL) {
                 break;      // one warning per slang, source code for all snippets
             }
 #else
             (void)tmp_dir;
-            ok &= d3d_compile(&out[si * n + sn], a, d, s->loc, sl, snippet_stage(s->kind), src);
+            d3d_res_t res = d3d_compile(a, d, s->loc, sl, snippet_stage(s->kind), src);
+            out[si * n + sn] = res.bytecode;
+            ok &= res.ok;
 #endif
         }
     }
 #else
-    (void)a; (void)d; (void)inp; (void)slangs; (void)sources; (void)output_path; (void)tmp_dir;
+    (void)d; (void)inp; (void)slangs; (void)sources; (void)output_path; (void)tmp_dir;
 #endif
-    return ok;
+    return (bytecode_res_t){ .ok = ok, .bytecode = out };
 }

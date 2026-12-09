@@ -86,7 +86,7 @@ LLM maintained.
   `cli_parse()`.
 - Prefix `_` is only used for the private names of `skcc.h`.
 - Every `switch` case ends with `break;` or `return`, also the last case.
-- `skcc.h` implementation: modern C99 as in sokol-samples.
+- `skcc.h` implementation and the tool in `src/`: modern C99 as in sokol-samples.
   - Struct values with designated initializers: `T x = { .a = 1, .b = b };`,
     `*p = (T){ .a = 1 };`, `f(&(T){ .a = 1 })`, zero: `T x = {0};`. No
     `memset()` followed by single field assignments. `memset()` only for

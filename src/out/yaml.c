@@ -89,7 +89,8 @@ static const char* pixel_format_str(uint32_t format) {
 static void gen_func(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _skcc_refl_program_t* p, _skcc_slang_t sl, _skcc_stage_t st) {
     static const char* keys[_SKCC_STAGE_NUM] = { "vertex_func", "fragment_func", "compute_func" };
     y_open(w, "%s:", keys[st]);
-    y(w, "path: %.*s", _SKCC_STR_ARG(out_bare_path(a, d, p, sl, st)));
+    _skcc_str_t path = out_bare_path(a, d, p, sl, st);
+    y(w, "path: %.*s", _SKCC_STR_ARG(path));
     bool spirv = (_skcc_slang_family(sl) == _SKCC_FAMILY_SPIRV);
     y(w, "is_binary: %s", yaml_bool_str(spirv || (out_binary(d, sl, p->stages[st]->snippet).len > 0)));
     y(w, "entry_point: %s", _skcc_entry_name(sl));
@@ -140,7 +141,8 @@ static void gen_ub(yw_t* w, const out_desc_t* d, const _skcc_refl_program_t* p, 
     y(w, "stage: %s", stage_str(ub->stage));
     y(w, "size: %d", size);
     y(w, "struct_name: %.*s", _SKCC_STR_ARG(ub->name));
-    y(w, "inst_name: %.*s", _SKCC_STR_ARG(out_ub_inst_name(d, p, ub, sl)));
+    _skcc_str_t inst = out_ub_inst_name(d, p, ub, sl);
+    y(w, "inst_name: %.*s", _SKCC_STR_ARG(inst));
     switch (fam) {
         case _SKCC_FAMILY_HLSL: y(w, "hlsl_register_b_n: %d", ub->bind.hlsl_b); break;
         case _SKCC_FAMILY_MSL: y(w, "msl_buffer_n: %d", ub->bind.msl_buffer); break;
@@ -353,8 +355,7 @@ static void gen_program(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _s
 }
 
 _skcc_str_t out_yaml(_skcc_arena_t* a, const out_desc_t* desc) {
-    yw_t w;
-    memset(&w, 0, sizeof(w));
+    yw_t w = {0};
     _skcc_sb_init(&w.sb, a);
     y_open(&w, "shaders:");
     for (int si = 0; si < _SKCC_SLANG_NUM; si++) {
@@ -398,9 +399,10 @@ bool out_bare_yaml(_skcc_arena_t* a, _skcc_diag_t* d, const out_desc_t* desc) {
         return false;
     }
     _skcc_str_t text = out_yaml(a, desc);
-    _skcc_str_t path = _skcc_str_fmt(a, "%.*s_%.*sreflection.yaml", _SKCC_STR_ARG(desc->output_path), _SKCC_STR_ARG(out_prefix(a, desc)));
+    _skcc_str_t prefix = out_prefix(a, desc);
+    _skcc_str_t path = _skcc_str_fmt(a, "%.*s_%.*sreflection.yaml", _SKCC_STR_ARG(desc->output_path), _SKCC_STR_ARG(prefix));
     if (!fs_write_file(path, text.ptr, (size_t)text.len)) {
-        _skcc_src_loc_t loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
+        _skcc_src_loc_t loc = { .file = _SKCC_DIAG_FILE_SKCC };
         _skcc_diag_error(d, loc, "can't write file '%.*s'", _SKCC_STR_ARG(path));
         return false;
     }

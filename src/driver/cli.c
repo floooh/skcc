@@ -171,15 +171,13 @@ static bool apply_opt(_skcc_arena_t* a, const opt_desc_t* od, _skcc_str_t val, o
 }
 
 bool cli_parse(_skcc_arena_t* a, int argc, const char* const* argv, options_t* out, _skcc_strbuf_t* err) {
-    memset(out, 0, sizeof(*out));
     _skcc_strbuf_t cmd;
     _skcc_sb_init(&cmd, a);
     _skcc_sb_puts(&cmd, "skcc");
     for (int i = 1; i < argc; i++) {
         _skcc_sb_printf(&cmd, " %s", argv[i]);
     }
-    out->cmdline = _skcc_sb_str(&cmd);
-    out->genver = 1;
+    *out = (options_t){ .cmdline = _skcc_sb_str(&cmd), .genver = 1 };
     for (int i = 1; i < argc; i++) {
         _skcc_str_t arg = _skcc_str_from_cstr(argv[i]);
         const opt_desc_t* od = 0;

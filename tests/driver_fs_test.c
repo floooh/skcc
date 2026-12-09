@@ -15,12 +15,13 @@ TEST(fs_paths) {
 TEST(fs_read_write) {
     _skcc_str_t path = _SKCC_STR(SKCC_TEST_DIR "/../.fibs/skcc-fs-test.txt");
     T_ASSERT(fs_write_file(path, "hello\n", 6));
-    _skcc_str_t content;
-    T_ASSERT(fs_read_file(t_arena(), path, &content));
+    _skcc_input_read_t f = fs_read_file(t_arena(), path);
+    T_ASSERT(f.ok);
+    _skcc_str_t content = f.text;
     T_EQ_CSTR(content, "hello\n");
     T_ASSERT(content.ptr[content.len] == 0);
     remove(_skcc_str_cstr(t_arena(), path));
-    T_ASSERT(!fs_read_file(t_arena(), path, &content));
+    T_ASSERT(!fs_read_file(t_arena(), path).ok);
 }
 
 void suite_driver_fs(void) {

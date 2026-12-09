@@ -31,17 +31,19 @@ static _skcc_str_t bc(const _skcc_str_t* b, _skcc_slang_t sl, int snippet) {
 }
 
 // runs back_bytecode, false when the Metal tools do not run (test skipped)
-static bool run_bytecode(_skcc_str_t* b, out_desc_t* d, bool* ok) {
-    *ok = back_bytecode(b, t_arena(), &tp.diag, &tp.input, d->slangs, tp.sources, d->output_path, _SKCC_STR(BC_TMP));
+static bool run_bytecode(_skcc_str_t** b, out_desc_t* d, bool* ok) {
+    bytecode_res_t res = back_bytecode(t_arena(), &tp.diag, &tp.input, d->slangs, tp.sources, d->output_path, _SKCC_STR(BC_TMP));
+    *b = res.bytecode;
+    *ok = res.ok;
     return !pipe_has_warning(&tp, "failed to run Metal tool");
 }
 
 TEST(bytecode_metal) {
     T_EQ_CSTR(pipe_run(&tp, bytecode_src, bytecode_slangs, PIPE_BACKEND), "");
     out_desc_t d = pipe_out_desc(&tp, bytecode_slangs, BC_OUT);
-    _skcc_str_t* b = _SKCC_ARENA_NEW_N(t_arena(), _skcc_str_t, _SKCC_SLANG_NUM * tp.num_snippets);
+    _skcc_str_t* b = 0;
     bool ok;
-    if (!run_bytecode(b, &d, &ok)) {
+    if (!run_bytecode(&b, &d, &ok)) {
         return;
     }
     T_ASSERT(ok);
@@ -60,12 +62,12 @@ TEST(bytecode_metal) {
 #endif
     T_ASSERT(pipe_has(h, "desc.vertex_func.source = (const char*)tc_vs_source_metal_sim;"));
     T_ASSERT(out_bare(t_arena(), &tp.diag, &d));
-    _skcc_str_t lib;
 #if defined(__APPLE__)
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_macos_vertex.metallib"), &lib));
-    T_EQ_INT(lib.len, bc(b, _SKCC_SLANG_METAL_MACOS, 0).len);
+    _skcc_input_read_t lib = fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_macos_vertex.metallib"));
+    T_ASSERT(lib.ok);
+    T_EQ_INT(lib.text.len, bc(b, _SKCC_SLANG_METAL_MACOS, 0).len);
 #endif
-    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_sim_vertex.metal"), &lib));
+    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_sim_vertex.metal")).ok);
 }
 
 TEST(bytecode_error_lines) {
@@ -87,9 +89,9 @@ TEST(bytecode_metal_error) {
     T_EQ_CSTR(pipe_run(&tp, bytecode_src, bytecode_slangs, PIPE_BACKEND), "");
     tp.sources[_SKCC_SLANG_METAL_MACOS * tp.num_snippets + 0] = _SKCC_STR("vertex float4 main0() { return undeclared; }\n");
     out_desc_t d = pipe_out_desc(&tp, bytecode_slangs, BC_OUT);
-    _skcc_str_t* b = _SKCC_ARENA_NEW_N(t_arena(), _skcc_str_t, _SKCC_SLANG_NUM * tp.num_snippets);
+    _skcc_str_t* b = 0;
     bool ok;
-    if (!run_bytecode(b, &d, &ok)) {
+    if (!run_bytecode(&b, &d, &ok)) {
         return;
     }
 #if defined(__APPLE__)
@@ -108,11 +110,12 @@ TEST(bytecode_no_tool) {
 #if defined(__APPLE__)
     T_EQ_CSTR(pipe_run(&tp, bytecode_src, bytecode_slangs, PIPE_BACKEND), "");
     out_desc_t d = pipe_out_desc(&tp, bytecode_slangs, BC_OUT);
-    _skcc_str_t* b = _SKCC_ARENA_NEW_N(t_arena(), _skcc_str_t, _SKCC_SLANG_NUM * tp.num_snippets);
     const char* path = getenv("PATH");
     _skcc_str_t saved = _skcc_str_dup(t_arena(), _skcc_str_from_cstr(path ? path : ""));
     setenv("PATH", "/nonexistent", 1);
-    bool ok = back_bytecode(b, t_arena(), &tp.diag, &tp.input, d.slangs, tp.sources, d.output_path, _SKCC_STR(BC_TMP));
+    bytecode_res_t res = back_bytecode(t_arena(), &tp.diag, &tp.input, d.slangs, tp.sources, d.output_path, _SKCC_STR(BC_TMP));
+    _skcc_str_t* b = res.bytecode;
+    bool ok = res.ok;
     setenv("PATH", _skcc_str_cstr(t_arena(), saved), 1);
     T_ASSERT(ok);
     int n = 0;

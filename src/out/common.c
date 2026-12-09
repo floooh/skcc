@@ -8,13 +8,14 @@
 #include <string.h>
 
 void out_gen_init(out_gen_t* g, _skcc_arena_t* a, const out_desc_t* desc, out_lang_t lang) {
-    memset(g, 0, sizeof(*g));
-    g->a = a;
-    g->d = desc;
-    g->lang = lang;
+    *g = (out_gen_t){
+        .a = a,
+        .d = desc,
+        .lang = lang,
+        // Zig code has no module prefix (Zig files are namespaces)
+        .prefix = (lang == OUT_LANG_C) ? out_prefix(a, desc) : _SKCC_STR(""),
+    };
     _skcc_sb_init(&g->sb, a);
-    // Zig code has no module prefix (Zig files are namespaces)
-    g->prefix = (lang == OUT_LANG_C) ? out_prefix(a, desc) : _SKCC_STR("");
 }
 
 static void indent(out_gen_t* g, int n) {
@@ -259,7 +260,8 @@ void out_gen_header(out_gen_t* g) {
     if (!d->no_log_cmdline) {
         out_cbl(g, "Cmdline:\n");
         g->indent += 4;
-        out_cbl(g, "%.*s\n", _SKCC_STR_ARG(comment_safe(g->a, d->cmdline)));
+        _skcc_str_t cmdline = comment_safe(g->a, d->cmdline);
+        out_cbl(g, "%.*s\n", _SKCC_STR_ARG(cmdline));
         g->indent -= 4;
         out_cbl(g, "\n");
     }
@@ -270,7 +272,8 @@ void out_gen_header(out_gen_t* g) {
         out_cbl(g, "Shader program: '%.*s':\n", _SKCC_STR_ARG(p->name));
         g->indent += 4;
         if (zig) {
-            out_cbl(g, "Get shader desc: shd.%.*sShaderDesc(sg.queryBackend());\n", _SKCC_STR_ARG(out_camel_case(g->a, p->name)));
+            _skcc_str_t fn = out_camel_case(g->a, p->name);
+            out_cbl(g, "Get shader desc: shd.%.*sShaderDesc(sg.queryBackend());\n", _SKCC_STR_ARG(fn));
         } else {
             out_cbl(g, "Get shader desc: %.*s%.*s_shader_desc(sg_query_backend());\n", _SKCC_STR_ARG(g->prefix), _SKCC_STR_ARG(p->name));
         }
@@ -301,7 +304,8 @@ void out_gen_header(out_gen_t* g) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[i];
         out_cbl(g, "Uniform block '%.*s':\n", _SKCC_STR_ARG(ub->name));
         g->indent += 4;
-        out_cbl(g, "%s struct: %.*s\n", lang, _SKCC_STR_ARG(out_struct_name(g, ub->name)));
+        _skcc_str_t sn = out_struct_name(g, ub->name);
+        out_cbl(g, "%s struct: %.*s\n", lang, _SKCC_STR_ARG(sn));
         out_cbl(g, "Bind slot: UB_%.*s%.*s => %d\n", _SKCC_STR_ARG(g->prefix), _SKCC_STR_ARG(ub->name), ub->slot);
         g->indent -= 4;
     }
@@ -310,7 +314,8 @@ void out_gen_header(out_gen_t* g) {
         out_cbl(g, "Storage buffer '%.*s':\n", _SKCC_STR_ARG(sb->name));
         g->indent += 4;
         _skcc_str_t item = (sb->layout.num_items > 0) ? sb->layout.items[0].struct_name : _SKCC_STR("");
-        out_cbl(g, "%s struct: %.*s\n", lang, _SKCC_STR_ARG(out_struct_name(g, item)));
+        _skcc_str_t sn = out_struct_name(g, item);
+        out_cbl(g, "%s struct: %.*s\n", lang, _SKCC_STR_ARG(sn));
         out_cbl(g, "Bind slot: VIEW_%.*s%.*s => %d\n", _SKCC_STR_ARG(g->prefix), _SKCC_STR_ARG(sb->name), sb->slot);
         out_cbl(g, "Readonly: %s\n", bool_str(sb->readonly));
         g->indent -= 4;
@@ -356,7 +361,8 @@ void out_gen_shader_arrays(out_gen_t* g) {
         cbl_start(g);
         _skcc_str_t rest = s->text, line;
         while (out_next_line(&rest, &line)) {
-            out_cbl(g, "%.*s\n", _SKCC_STR_ARG(comment_safe(g->a, line)));
+            _skcc_str_t safe = comment_safe(g->a, line);
+            out_cbl(g, "%.*s\n", _SKCC_STR_ARG(safe));
         }
         cbl_end(g);
         if (g->lang == OUT_LANG_ZIG) {
