@@ -112,7 +112,7 @@ TEST(textgen_switch_case_to_merge) {
     _skcc_spv_inst_t* sm = find_op(m, _SKCC_SPV_OP_SELECTION_MERGE);
     T_ASSERT(sw && sm && (sw->num_ops == 4));
     sw->ops[3] = sm->ops[0];
-    _skcc_glsl_gen_res_t r = _skcc_glsl_gen(t_arena(), &tp.diag, tp.input.snippets.items[fs].loc, m, &tp.stages[fs], _SKCC_SLANG_GLSL410, 0);
+    _skcc_back_res_t r = _skcc_glsl_gen(t_arena(), &tp.diag, tp.input.snippets.items[fs].loc, m, &tp.stages[fs], _SKCC_SLANG_GLSL410, 0);
     T_ASSERT(r.ok);
     T_HAS(r.src, "        case 1:\n        {\n            break;\n        }\n");
     T_HAS(r.src, "default:");

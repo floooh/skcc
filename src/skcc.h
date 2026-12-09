@@ -1938,6 +1938,15 @@ typedef struct {
     _skcc_refl_t refl;
 } _skcc_refl_programs_res_t;
 
+// >>> back/back.h
+// back: backend dispatch by shader language. See doc/spec/07-backends.md.
+
+// result of _skcc_back_gen() and of each backend (_skcc_glsl_gen(), ...)
+typedef struct {
+    bool ok;                // false: errors are reported
+    _skcc_str_t src;        // the source text (SPIR-V: the binary as bytes), can be empty when not ok
+} _skcc_back_res_t;
+
 // >>> back/textgen.h
 #if defined(_SKCC_ENABLE_TEXTGEN)
 // textgen: shared parts of the text backends: names, use counts, expression
@@ -20872,14 +20881,8 @@ _SKCC_PRIVATE void _skcc_glsl_func_signature(_skcc_glsl_gl_t* c, const _skcc_spv
     _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
 }
 
-// result of _skcc_glsl_gen()
-typedef struct {
-    bool ok;                // false: errors are reported
-    _skcc_str_t src;        // the source text, also when not ok
-} _skcc_glsl_gen_res_t;
-
 // source of one stage module; opts: INPUT_OPT_* bits of @glsl_options
-_SKCC_PRIVATE _skcc_glsl_gen_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
     int version = 0;
     bool es = false;
     switch (slang) {
@@ -20925,7 +20928,7 @@ _SKCC_PRIVATE _skcc_glsl_gen_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t
     });
     _skcc_tg_t* g = &c.g;
     if (!_skcc_tg_module_info(g)) {
-        return (_skcc_glsl_gen_res_t){ .ok = false };
+        return (_skcc_back_res_t){ .ok = false };
     }
     _skcc_glsl_runtime_features(&c);
     const bool* used = g->mod.used;
@@ -20997,7 +21000,7 @@ _SKCC_PRIVATE _skcc_glsl_gen_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t
             _skcc_tg_line(g, "");
         }
     }
-    return (_skcc_glsl_gen_res_t){ .ok = g->ok, .src = _skcc_sb_str(&sb) };
+    return (_skcc_back_res_t){ .ok = g->ok, .src = _skcc_sb_str(&sb) };
 }
 #endif
 
@@ -21012,10 +21015,13 @@ typedef struct {
     uint32_t opts;
     _skcc_stage_t stage;
     bool sm5;
-    bool has_in, has_out;
-    uint32_t pos_var;           // gl_Position output, 0: none
-    uint32_t coord_var;         // gl_FragCoord input, 0: none
-    _skcc_str_t mask_in, mask_out;    // gl_SampleMaskIn, gl_SampleMask: local arrays
+    // stage IO (hlsl_io_struct)
+    struct {
+        bool has_in, has_out;
+        uint32_t pos_var;               // gl_Position output, 0: none
+        uint32_t coord_var;             // gl_FragCoord input, 0: none
+        _skcc_str_t mask_in, mask_out;  // gl_SampleMaskIn, gl_SampleMask: local arrays
+    } io;
 } _skcc_hlsl_hl_t;
 
 #define _SKCC_HLSL_CTX(g) ((_skcc_hlsl_hl_t*)(g)->user)
@@ -21084,13 +21090,20 @@ _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_type_name(_skcc_tg_t* g, uint32_t type) {
 
 _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_decl(_skcc_tg_t* g, uint32_t type, _skcc_str_t name) {
     _skcc_hlsl_hl_t* c = _SKCC_HLSL_CTX(g);
-    return _skcc_str_fmt(g->a, "%.*s %.*s%.*s", _SKCC_STR_ARG(_skcc_hlsl_base_name(c, type)), _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_hlsl_array_suffix(c, type)));
+    _skcc_str_t base = _skcc_hlsl_base_name(c, type);
+    _skcc_str_t suffix = _skcc_hlsl_array_suffix(c, type);
+    return _skcc_str_fmt(g->a, "%.*s %.*s%.*s", _SKCC_STR_ARG(base), _SKCC_STR_ARG(name), _SKCC_STR_ARG(suffix));
 }
 
 // --- constants ---
 
 // literal forms
-static const _skcc_tg_lits_t _skcc_hlsl_lits = { "", "", "(-2147483647 - 1)", "asfloat", false };
+static const _skcc_tg_lits_t _skcc_hlsl_lits = {
+    .float_suffix = "",
+    .int_suffix = "",
+    .int_min = "(-2147483647 - 1)",
+    .float_bits = "asfloat",
+};
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_scalar_const(_skcc_hlsl_hl_t* c, const _skcc_spv_inst_t* t, const uint32_t* v) {
     return _skcc_tg_scalar_const(&c->g, t, v, &_skcc_hlsl_lits);
@@ -21109,7 +21122,8 @@ _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_init_list(_skcc_hlsl_hl_t* c, uint32_t id) 
     _skcc_sb_puts(&sb, "{ ");
     if (i->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) {
         for (int k = 0; k < i->num_ops; k++) {
-            _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(_skcc_hlsl_init_list(c, i->ops[k])));
+            _skcc_str_t e = _skcc_hlsl_init_list(c, i->ops[k]);
+            _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(e));
         }
     } else {
         // null or undef: zero
@@ -21138,7 +21152,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_constant(_skcc_tg_t* g, const _skcc_spv
     }
     // null and undef: zero
     if ((t->op == _SKCC_SPV_OP_TYPE_VECTOR) || (t->op == _SKCC_SPV_OP_TYPE_MATRIX)) {
-        return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "(%.*s)0", _SKCC_STR_ARG(_skcc_hlsl_base_name(c, i->type)));
+        _skcc_str_t tn = _skcc_hlsl_base_name(c, i->type);
+        return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "(%.*s)0", _SKCC_STR_ARG(tn));
     }
     static const uint32_t zero[2] = { 0, 0 };
     return _skcc_hlsl_scalar_const(c, t, zero);
@@ -21170,16 +21185,21 @@ _SKCC_PRIVATE void _skcc_hlsl_chain_indices(_skcc_hlsl_hl_t* c, uint32_t ptr, _s
     }
 }
 
-// byte offset of a pointer into a storage buffer; returns the pointee type,
-// mstride: matrix stride of the last struct member on the way
-_SKCC_PRIVATE uint32_t _skcc_hlsl_buf_offset(_skcc_hlsl_hl_t* c, uint32_t ptr, uint32_t var, _skcc_hlsl_boff_t* o, uint32_t* mstride) {
+// a pointer into a storage buffer (hlsl_buf_offset)
+typedef struct {
+    _skcc_hlsl_boff_t off;      // byte offset
+    uint32_t type;              // pointee type
+    uint32_t mstride;           // matrix stride of the last struct member on the way
+} _skcc_hlsl_buf_ptr_t;
+
+// byte offset and pointee type of a pointer into a storage buffer
+_SKCC_PRIVATE _skcc_hlsl_buf_ptr_t _skcc_hlsl_buf_offset(_skcc_hlsl_hl_t* c, uint32_t ptr, uint32_t var) {
     _skcc_tg_t* g = &c->g;
-    _skcc_hlsl_u32_arr_t idx = { 0 };
+    _skcc_hlsl_u32_arr_t idx = {0};
     _skcc_hlsl_chain_indices(c, ptr, &idx);
     uint32_t type = _skcc_tg_pointee(g, _skcc_hlsl_def(c, var)->type)->id;
-    o->off = 0;
-    o->dyn = _SKCC_STR("");
-    *mstride = 16;
+    _skcc_hlsl_boff_t o = { .off = 0, .dyn = _SKCC_STR("") };
+    uint32_t mstride = 16;
     for (int k = 0; k < idx.len; k++) {
         const _skcc_spv_inst_t* t = _skcc_hlsl_def(c, type);
         uint32_t stride = 4;
@@ -21188,28 +21208,29 @@ _SKCC_PRIVATE uint32_t _skcc_hlsl_buf_offset(_skcc_hlsl_hl_t* c, uint32_t ptr, u
         bool is_const = cv.ok;
         if (t->op == _SKCC_SPV_OP_TYPE_STRUCT) {
             uint32_t off = _skcc_tg_member_deco(g, type, (int)v, _SKCC_SPV_DECO_OFFSET).val;
-            *mstride = _skcc_tg_member_deco_val(g, type, (int)v, _SKCC_SPV_DECO_MATRIX_STRIDE, *mstride);
+            mstride = _skcc_tg_member_deco_val(g, type, (int)v, _SKCC_SPV_DECO_MATRIX_STRIDE, mstride);
             if (_skcc_tg_member_deco(g, type, (int)v, _SKCC_SPV_DECO_ROW_MAJOR).ok) {
                 _skcc_hlsl_need(c, "row_major matrices in storage buffers", false);
             }
-            o->off += (int)off;
+            o.off += (int)off;
             type = t->ops[v];
             continue;
         }
         if ((t->op == _SKCC_SPV_OP_TYPE_ARRAY) || (t->op == _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY)) {
             stride = _skcc_tg_deco_val(g, type, _SKCC_SPV_DECO_ARRAY_STRIDE, stride);
         } else if (t->op == _SKCC_SPV_OP_TYPE_MATRIX) {
-            stride = *mstride;
+            stride = mstride;
         }
         if (is_const) {
-            o->off += (int)(v * stride);
+            o.off += (int)(v * stride);
         } else {
-            _skcc_str_t term = _skcc_str_fmt(g->a, "%.*s * %u", _SKCC_STR_ARG(_skcc_tg_operand(g, idx.items[k], _SKCC_TG_PREC_MUL)), stride);
-            o->dyn = (o->dyn.len == 0) ? term : _skcc_str_fmt(g->a, "%.*s + %.*s", _SKCC_STR_ARG(o->dyn), _SKCC_STR_ARG(term));
+            _skcc_str_t index = _skcc_tg_operand(g, idx.items[k], _SKCC_TG_PREC_MUL);
+            _skcc_str_t term = _skcc_str_fmt(g->a, "%.*s * %u", _SKCC_STR_ARG(index), stride);
+            o.dyn = (o.dyn.len == 0) ? term : _skcc_str_fmt(g->a, "%.*s + %.*s", _SKCC_STR_ARG(o.dyn), _SKCC_STR_ARG(term));
         }
         type = t->ops[0];
     }
-    return type;
+    return (_skcc_hlsl_buf_ptr_t){ .off = o, .type = type, .mstride = mstride };
 }
 
 // value of a scalar, vector or matrix at a byte offset
@@ -21219,15 +21240,19 @@ _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_buf_load(_skcc_hlsl_hl_t* c, _skcc_str_t bu
     if (t->op == _SKCC_SPV_OP_TYPE_MATRIX) {
         _skcc_strbuf_t sb;
         _skcc_sb_init(&sb, g->a);
-        _skcc_sb_printf(&sb, "%.*s(", _SKCC_STR_ARG(_skcc_hlsl_base_name(c, type)));
+        _skcc_str_t tn = _skcc_hlsl_base_name(c, type);
+        _skcc_sb_printf(&sb, "%.*s(", _SKCC_STR_ARG(tn));
         for (uint32_t k = 0; k < t->ops[1]; k++) {
-            _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(_skcc_hlsl_buf_load(c, buf, o, add + (int)(k * mstride), t->ops[0], mstride)));
+            _skcc_str_t col = _skcc_hlsl_buf_load(c, buf, o, add + (int)(k * mstride), t->ops[0], mstride);
+            _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(col));
         }
         _skcc_sb_putc(&sb, ')');
         return _skcc_sb_str(&sb);
     }
     int n = _skcc_tg_vec_size(g, type);
-    _skcc_str_t raw = _skcc_str_fmt(g->a, "%.*s.Load%s(%.*s)", _SKCC_STR_ARG(buf), (n > 1) ? _skcc_str_fmt(g->a, "%d", n).ptr : "", _SKCC_STR_ARG(_skcc_hlsl_off_str(c, o, add)));
+    const char* ns = (n > 1) ? _skcc_str_fmt(g->a, "%d", n).ptr : "";
+    _skcc_str_t off = _skcc_hlsl_off_str(c, o, add);
+    _skcc_str_t raw = _skcc_str_fmt(g->a, "%.*s.Load%s(%.*s)", _SKCC_STR_ARG(buf), ns, _SKCC_STR_ARG(off));
     const char* s = _skcc_hlsl_scalar_name(c, type);
     if (s[0] == 'f') {
         return _skcc_str_fmt(g->a, "asfloat(%.*s)", _SKCC_STR_ARG(raw));
@@ -21249,7 +21274,8 @@ _SKCC_PRIVATE void _skcc_hlsl_buf_load_into(_skcc_hlsl_hl_t* c, _skcc_str_t dst,
         for (int k = 0; k < t->num_ops; k++) {
             uint32_t off = _skcc_tg_member_deco(g, type, k, _SKCC_SPV_DECO_OFFSET).val;
             uint32_t ms = _skcc_tg_member_deco_val(g, type, k, _SKCC_SPV_DECO_MATRIX_STRIDE, 16);
-            _skcc_str_t d = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(dst), _SKCC_STR_ARG(_skcc_tg_member_name(g, type, k)));
+            _skcc_str_t mn = _skcc_tg_member_name(g, type, k);
+            _skcc_str_t d = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(dst), _SKCC_STR_ARG(mn));
             _skcc_hlsl_buf_load_into(c, d, buf, o, add + (int)off, t->ops[k], ms);
         }
     } else if (t->op == _SKCC_SPV_OP_TYPE_ARRAY) {
@@ -21259,7 +21285,8 @@ _SKCC_PRIVATE void _skcc_hlsl_buf_load_into(_skcc_hlsl_hl_t* c, _skcc_str_t dst,
             _skcc_hlsl_buf_load_into(c, _skcc_str_fmt(g->a, "%.*s[%u]", _SKCC_STR_ARG(dst), k), buf, o, add + (int)(k * stride), t->ops[0], mstride);
         }
     } else {
-        _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(dst), _SKCC_STR_ARG(_skcc_hlsl_buf_load(c, buf, o, add, type, mstride)));
+        _skcc_str_t v = _skcc_hlsl_buf_load(c, buf, o, add, type, mstride);
+        _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(dst), _SKCC_STR_ARG(v));
     }
 }
 
@@ -21271,7 +21298,8 @@ _SKCC_PRIVATE void _skcc_hlsl_buf_store(_skcc_hlsl_hl_t* c, _skcc_str_t buf, con
             for (int k = 0; k < t->num_ops; k++) {
                 uint32_t off = _skcc_tg_member_deco(g, type, k, _SKCC_SPV_DECO_OFFSET).val;
                 uint32_t ms = _skcc_tg_member_deco_val(g, type, k, _SKCC_SPV_DECO_MATRIX_STRIDE, 16);
-                _skcc_str_t v = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(val), _SKCC_STR_ARG(_skcc_tg_member_name(g, type, k)));
+                _skcc_str_t mn = _skcc_tg_member_name(g, type, k);
+                _skcc_str_t v = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(val), _SKCC_STR_ARG(mn));
                 _skcc_hlsl_buf_store(c, buf, o, add + (int)off, t->ops[k], ms, v);
             }
             return;
@@ -21293,7 +21321,8 @@ _SKCC_PRIVATE void _skcc_hlsl_buf_store(_skcc_hlsl_hl_t* c, _skcc_str_t buf, con
             _skcc_str_t ns = (n > 1) ? _skcc_str_fmt(g->a, "%d", n) : _SKCC_STR("");
             _skcc_str_t v = (s[0] == 'b') ? _skcc_str_fmt(g->a, "(uint%.*s)(%.*s)", _SKCC_STR_ARG(ns), _SKCC_STR_ARG(val))
                     : (s[0] == 'u') ? val : _skcc_str_fmt(g->a, "asuint(%.*s)", _SKCC_STR_ARG(val));
-            _skcc_tg_line(g, "%.*s.Store%.*s(%.*s, %.*s);", _SKCC_STR_ARG(buf), _SKCC_STR_ARG(ns), _SKCC_STR_ARG(_skcc_hlsl_off_str(c, o, add)), _SKCC_STR_ARG(v));
+            _skcc_str_t off = _skcc_hlsl_off_str(c, o, add);
+            _skcc_tg_line(g, "%.*s.Store%.*s(%.*s, %.*s);", _SKCC_STR_ARG(buf), _SKCC_STR_ARG(ns), _SKCC_STR_ARG(off), _SKCC_STR_ARG(v));
             return;
         }
     }
@@ -21312,7 +21341,8 @@ _SKCC_PRIVATE const _skcc_refl_ub_t* _skcc_hlsl_ub_of_var(_skcc_hlsl_hl_t* c, ui
 
 _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_ub_member(_skcc_hlsl_hl_t* c, const _skcc_refl_ub_t* ub, int m) {
     uint32_t st = _skcc_tg_pointee(&c->g, _skcc_hlsl_def(c, ub->var)->type)->id;
-    return _skcc_str_fmt(c->g.a, "%.*s_%.*s", _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(_skcc_tg_member_name(&c->g, st, m)));
+    _skcc_str_t mn = _skcc_tg_member_name(&c->g, st, m);
+    return _skcc_str_fmt(c->g.a, "%.*s_%.*s", _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(mn));
 }
 
 _SKCC_PRIVATE int _skcc_hlsl_coord_size(const _skcc_spv_inst_t* it) {
@@ -21325,7 +21355,8 @@ _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_first_comps(_skcc_hlsl_hl_t* c, uint32_t id
     if (_skcc_tg_vec_size(&c->g, _skcc_hlsl_def(c, id)->type) == n) {
         return _skcc_hlsl_arg(c, id);
     }
-    return _skcc_str_fmt(c->g.a, "%.*s.%.*s", _SKCC_STR_ARG(_skcc_tg_operand(&c->g, id, _SKCC_TG_PREC_POSTFIX)), n, "xyzw");
+    _skcc_str_t v = _skcc_tg_operand(&c->g, id, _SKCC_TG_PREC_POSTFIX);
+    return _skcc_str_fmt(c->g.a, "%.*s.%.*s", _SKCC_STR_ARG(v), n, "xyzw");
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_sample(_skcc_hlsl_hl_t* c, const _skcc_spv_inst_t* i) {
@@ -21344,7 +21375,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_sample(_skcc_hlsl_hl_t* c, const 
         _skcc_str_t q = _skcc_str_fmt(g->a, "%.*s.%c", _SKCC_STR_ARG(cs), "xyzw"[n & 3]);
         coord = _skcc_str_fmt(g->a, "%.*s.%.*s / %.*s", _SKCC_STR_ARG(cs), n, "xyzw", _SKCC_STR_ARG(q));
         if (dref) {
-            ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL)), _SKCC_STR_ARG(q));
+            _skcc_str_t r = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL);
+            ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(r), _SKCC_STR_ARG(q));
         }
     } else {
         coord = _skcc_hlsl_first_comps(c, i->ops[1], n);
@@ -21358,15 +21390,20 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_sample(_skcc_hlsl_hl_t* c, const 
         const char* fn = io.lod ? "SampleLevel" : io.dx ? "SampleGrad" : io.bias ? "SampleBias" : "Sample";
         _skcc_sb_printf(&sb, "%.*s.%s(%.*s, %.*s", _SKCC_STR_ARG(tex), fn, _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
         if (io.lod) {
-            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.lod)));
+            _skcc_str_t lod = _skcc_hlsl_arg(c, io.lod);
+            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(lod));
         } else if (io.dx) {
-            _skcc_sb_printf(&sb, ", %.*s, %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.dx)), _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.dy)));
+            _skcc_str_t dx = _skcc_hlsl_arg(c, io.dx);
+            _skcc_str_t dy = _skcc_hlsl_arg(c, io.dy);
+            _skcc_sb_printf(&sb, ", %.*s, %.*s", _SKCC_STR_ARG(dx), _SKCC_STR_ARG(dy));
         } else if (io.bias) {
-            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.bias)));
+            _skcc_str_t bias = _skcc_hlsl_arg(c, io.bias);
+            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(bias));
         }
     }
     if (io.offset) {
-        _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.offset)));
+        _skcc_str_t off = _skcc_hlsl_arg(c, io.offset);
+        _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
     }
     _skcc_sb_putc(&sb, ')');
     return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
@@ -21394,13 +21431,20 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_op(_skcc_hlsl_hl_t* c, const _skc
             _skcc_tg_img_ops_t io = _skcc_tg_image_ops(g, i, 2);
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
             tex = _skcc_tg_tex_smp(&c->g, i->ops[0]).tex;
-            _skcc_str_t off = io.offset ? _skcc_str_fmt(g->a, ", %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.offset))) : _SKCC_STR("");
+            _skcc_str_t off = _SKCC_STR("");
+            if (io.offset) {
+                _skcc_str_t ov = _skcc_hlsl_arg(c, io.offset);
+                off = _skcc_str_fmt(g->a, ", %.*s", _SKCC_STR_ARG(ov));
+            }
             if (io.sample) {
-                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.Load(%.*s, %.*s%.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])), _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.sample)), _SKCC_STR_ARG(off));
+                _skcc_str_t coord = _skcc_hlsl_arg(c, i->ops[1]);
+                _skcc_str_t sample = _skcc_hlsl_arg(c, io.sample);
+                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.Load(%.*s, %.*s%.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(sample), _SKCC_STR_ARG(off));
             }
             int n = _skcc_hlsl_coord_size(it) + 1;
             _skcc_str_t lod = io.lod ? _skcc_hlsl_arg(c, io.lod) : _SKCC_STR("0");
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.Load(int%d(%.*s, %.*s)%.*s)", _SKCC_STR_ARG(tex), n, _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])), _SKCC_STR_ARG(lod), _SKCC_STR_ARG(off));
+            _skcc_str_t coord = _skcc_hlsl_arg(c, i->ops[1]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.Load(int%d(%.*s, %.*s)%.*s)", _SKCC_STR_ARG(tex), n, _SKCC_STR_ARG(coord), _SKCC_STR_ARG(lod), _SKCC_STR_ARG(off));
         }
         case _SKCC_SPV_OP_IMAGE_GATHER:
         case _SKCC_SPV_OP_IMAGE_DREF_GATHER: {
@@ -21414,20 +21458,24 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_op(_skcc_hlsl_hl_t* c, const _skc
             _skcc_strbuf_t sb;
             _skcc_sb_init(&sb, g->a);
             if (i->op == _SKCC_SPV_OP_IMAGE_DREF_GATHER) {
-                _skcc_sb_printf(&sb, "%.*s.GatherCmp(%.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[2])));
+                _skcc_str_t ref = _skcc_hlsl_arg(c, i->ops[2]);
+                _skcc_sb_printf(&sb, "%.*s.GatherCmp(%.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
             } else {
                 uint32_t comp = _skcc_tg_const_u32(g, i->ops[2]).val;
                 static const char* names[] = { "Red", "Green", "Blue", "Alpha" };
                 _skcc_sb_printf(&sb, "%.*s.Gather%s(%.*s, %.*s", _SKCC_STR_ARG(tex), names[comp & 3], _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
             }
             if (io.offset) {
-                _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, io.offset)));
+                _skcc_str_t off = _skcc_hlsl_arg(c, io.offset);
+                _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
             }
             _skcc_sb_putc(&sb, ')');
             return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
         }
         case _SKCC_SPV_OP_IMAGE_READ: {
-            _skcc_str_t v = _skcc_str_fmt(g->a, "%.*s[%.*s]", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])));
+            _skcc_str_t img = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t coord = _skcc_hlsl_arg(c, i->ops[1]);
+            _skcc_str_t v = _skcc_str_fmt(g->a, "%.*s[%.*s]", _SKCC_STR_ARG(img), _SKCC_STR_ARG(coord));
             int n = _skcc_hlsl_image_comps(c, i->ops[0]);
             if (n == 4) {
                 return _skcc_tg_mk(v, _SKCC_TG_PREC_POSTFIX);
@@ -21445,7 +21493,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_op(_skcc_hlsl_hl_t* c, const _skc
             _skcc_tg_tex_smp_t ts = _skcc_tg_tex_smp(&c->g, i->ops[0]);
             tex = ts.tex;
             smp = ts.smp;
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.CalculateLevelOfDetail(%.*s, %.*s).xx", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])));
+            _skcc_str_t coord = _skcc_hlsl_arg(c, i->ops[1]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.CalculateLevelOfDetail(%.*s, %.*s).xx", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
         }
         default:
             return _skcc_hlsl_image_sample(c, i);
@@ -21493,7 +21542,9 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_ext_inst(_skcc_hlsl_hl_t* c, const _skc
     uint32_t op = i->ops[1];
     if (op == _SKCC_SPV_GLSL_F_SIGN) {
         // HLSL sign() returns int
-        return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s(sign(%.*s))", _SKCC_STR_ARG(_skcc_hlsl_base_name(c, i->type)), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[2])));
+        _skcc_str_t tn = _skcc_hlsl_base_name(c, i->type);
+        _skcc_str_t a = _skcc_hlsl_arg(c, i->ops[2]);
+        return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s(sign(%.*s))", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(a));
     }
     if (op == _SKCC_SPV_GLSL_PACK_HALF_2X16) {
         _skcc_str_t v = _skcc_tg_shared(g, i->ops[2], _SKCC_TG_PREC_POSTFIX);
@@ -21536,21 +21587,28 @@ _SKCC_PRIVATE const char* _skcc_hlsl_atomic_name(uint16_t op) {
 
 _SKCC_PRIVATE void _skcc_hlsl_atomic(_skcc_hlsl_hl_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
-    _skcc_str_t vals = (i->op == _SKCC_SPV_OP_ATOMIC_COMPARE_EXCHANGE) ? _skcc_str_fmt(g->a, "%.*s, %.*s", _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[5])), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[4])))
-                                                            : _skcc_hlsl_arg(c, i->ops[3]);
+    _skcc_str_t vals;
+    if (i->op == _SKCC_SPV_OP_ATOMIC_COMPARE_EXCHANGE) {
+        _skcc_str_t cmp = _skcc_hlsl_arg(c, i->ops[5]);
+        _skcc_str_t val = _skcc_hlsl_arg(c, i->ops[4]);
+        vals = _skcc_str_fmt(g->a, "%.*s, %.*s", _SKCC_STR_ARG(cmp), _SKCC_STR_ARG(val));
+    } else {
+        vals = _skcc_hlsl_arg(c, i->ops[3]);
+    }
     const _skcc_spv_inst_t* p = _skcc_hlsl_def(c, i->ops[0]);
     const _skcc_refl_sbuf_t* sb = _skcc_hlsl_sbuf_of(c, i->ops[0]);
     _skcc_str_t name = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
     if (sb) {
-        _skcc_hlsl_boff_t o;
-        uint32_t ms;
-        _skcc_hlsl_buf_offset(c, i->ops[0], sb->var, &o, &ms);
-        _skcc_tg_line(g, "%.*s.Interlocked%s(%.*s, %.*s, %.*s);", _SKCC_STR_ARG(sb->inst_name), _skcc_hlsl_atomic_name(i->op), _SKCC_STR_ARG(_skcc_hlsl_off_str(c, &o, 0)), _SKCC_STR_ARG(vals), _SKCC_STR_ARG(name));
+        _skcc_hlsl_buf_ptr_t bp = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var);
+        _skcc_str_t off = _skcc_hlsl_off_str(c, &bp.off, 0);
+        _skcc_tg_line(g, "%.*s.Interlocked%s(%.*s, %.*s, %.*s);", _SKCC_STR_ARG(sb->inst_name), _skcc_hlsl_atomic_name(i->op), _SKCC_STR_ARG(off), _SKCC_STR_ARG(vals), _SKCC_STR_ARG(name));
     } else if (p->op == _SKCC_SPV_OP_IMAGE_TEXEL_POINTER) {
-        _skcc_tg_line(g, "Interlocked%s(%.*s[%.*s], %.*s, %.*s);", _skcc_hlsl_atomic_name(i->op), _SKCC_STR_ARG(_skcc_tg_operand(g, p->ops[0], _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_hlsl_arg(c, p->ops[1])),
-            _SKCC_STR_ARG(vals), _SKCC_STR_ARG(name));
+        _skcc_str_t img = _skcc_tg_operand(g, p->ops[0], _SKCC_TG_PREC_POSTFIX);
+        _skcc_str_t coord = _skcc_hlsl_arg(c, p->ops[1]);
+        _skcc_tg_line(g, "Interlocked%s(%.*s[%.*s], %.*s, %.*s);", _skcc_hlsl_atomic_name(i->op), _SKCC_STR_ARG(img), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(vals), _SKCC_STR_ARG(name));
     } else {
-        _skcc_tg_line(g, "Interlocked%s(%.*s, %.*s, %.*s);", _skcc_hlsl_atomic_name(i->op), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[0])), _SKCC_STR_ARG(vals), _SKCC_STR_ARG(name));
+        _skcc_str_t ptr = _skcc_hlsl_arg(c, i->ops[0]);
+        _skcc_tg_line(g, "Interlocked%s(%.*s, %.*s, %.*s);", _skcc_hlsl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(vals), _SKCC_STR_ARG(name));
     }
 }
 
@@ -21571,10 +21629,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_expr(_skcc_tg_t* g, const _skcc_spv_ins
         case _SKCC_SPV_OP_LOAD: {
             const _skcc_refl_sbuf_t* sb = _skcc_hlsl_sbuf_of(c, i->ops[0]);
             if (sb) {
-                _skcc_hlsl_boff_t o;
-                uint32_t ms;
-                uint32_t type = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var, &o, &ms);
-                return _skcc_tg_mk(_skcc_hlsl_buf_load(c, sb->inst_name, &o, 0, type, ms), _SKCC_TG_PREC_POSTFIX);
+                _skcc_hlsl_buf_ptr_t bp = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var);
+                return _skcc_tg_mk(_skcc_hlsl_buf_load(c, sb->inst_name, &bp.off, 0, bp.type, bp.mstride), _SKCC_TG_PREC_POSTFIX);
             }
             return _skcc_tg_value(g, i->ops[0]);
         }
@@ -21607,9 +21663,12 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_expr(_skcc_tg_t* g, const _skcc_spv_ins
         }
         case _SKCC_SPV_OP_OUTER_PRODUCT:
             return _skcc_tg_outer_product(&c->g, i);
-        case _SKCC_SPV_OP_SELECT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_TERNARY, "%.*s ? %.*s : %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_LOR)),
-                _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_ASSIGN)), _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_TERNARY)));
+        case _SKCC_SPV_OP_SELECT: {
+            _skcc_str_t cond = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_LOR);
+            _skcc_str_t a = _skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_ASSIGN);
+            _skcc_str_t b = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_TERNARY);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_TERNARY, "%.*s ? %.*s : %.*s", _SKCC_STR_ARG(cond), _SKCC_STR_ARG(a), _SKCC_STR_ARG(b));
+        }
         case _SKCC_SPV_OP_SHIFT_RIGHT_LOGICAL:
             return _skcc_hlsl_shift_right(c, i, false);
         case _SKCC_SPV_OP_SHIFT_RIGHT_ARITHMETIC:
@@ -21696,20 +21755,27 @@ _SKCC_PRIVATE void _skcc_hlsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
             }
             const _skcc_refl_sbuf_t* sb = _skcc_hlsl_sbuf_of(c, i->ops[0]);
             if (sb) {
-                _skcc_hlsl_boff_t o;
-                uint32_t ms;
-                uint32_t type = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var, &o, &ms);
-                _skcc_hlsl_buf_store(c, sb->inst_name, &o, 0, type, ms, _skcc_tg_shared(g, i->ops[1], _SKCC_TG_PREC_POSTFIX));
+                _skcc_hlsl_buf_ptr_t bp = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var);
+                _skcc_hlsl_buf_store(c, sb->inst_name, &bp.off, 0, bp.type, bp.mstride, _skcc_tg_shared(g, i->ops[1], _SKCC_TG_PREC_POSTFIX));
                 return;
             }
             _skcc_str_t p = _skcc_tg_value(g, i->ops[0]).s;
-            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(p), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])));
+            _skcc_str_t v = _skcc_hlsl_arg(c, i->ops[1]);
+            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(p), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_IMAGE_WRITE: {
             int n = _skcc_hlsl_image_comps(c, i->ops[0]);
-            _skcc_str_t v = (n == 4) ? _skcc_hlsl_arg(c, i->ops[2]) : _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_POSTFIX)), n, "xyzw");
-            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])), _SKCC_STR_ARG(v));
+            _skcc_str_t v;
+            if (n == 4) {
+                v = _skcc_hlsl_arg(c, i->ops[2]);
+            } else {
+                _skcc_str_t texel = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_POSTFIX);
+                v = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(texel), n, "xyzw");
+            }
+            _skcc_str_t img = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t coord = _skcc_hlsl_arg(c, i->ops[1]);
+            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(img), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_CONTROL_BARRIER:
@@ -21730,12 +21796,15 @@ _SKCC_PRIVATE void _skcc_hlsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
         case _SKCC_SPV_OP_COMPOSITE_INSERT: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _skcc_hlsl_arg(c, i->ops[1]));
             _skcc_tg_access_t lhs = _skcc_tg_access(g, name, i->type, &i->ops[2], i->num_ops - 2, true);
-            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(lhs.s), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[0])));
+            _skcc_str_t v = _skcc_hlsl_arg(c, i->ops[0]);
+            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(lhs.s), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_VECTOR_INSERT_DYNAMIC: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _skcc_hlsl_arg(c, i->ops[0]));
-            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[2])), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[1])));
+            _skcc_str_t index = _skcc_hlsl_arg(c, i->ops[2]);
+            _skcc_str_t v = _skcc_hlsl_arg(c, i->ops[1]);
+            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(index), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_COMPOSITE_CONSTRUCT: {
@@ -21743,18 +21812,22 @@ _SKCC_PRIVATE void _skcc_hlsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
             const _skcc_spv_inst_t* t = _skcc_hlsl_def(c, i->type);
             for (int k = 0; k < i->num_ops; k++) {
-                _skcc_str_t e = (t->op == _SKCC_SPV_OP_TYPE_STRUCT) ? _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_tg_member_name(g, t->id, k)))
-                                                         : _skcc_str_fmt(g->a, "%.*s[%d]", _SKCC_STR_ARG(name), k);
-                _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(e), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[k])));
+                _skcc_str_t e;
+                if (t->op == _SKCC_SPV_OP_TYPE_STRUCT) {
+                    _skcc_str_t mn = _skcc_tg_member_name(g, t->id, k);
+                    e = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(name), _SKCC_STR_ARG(mn));
+                } else {
+                    e = _skcc_str_fmt(g->a, "%.*s[%d]", _SKCC_STR_ARG(name), k);
+                }
+                _skcc_str_t v = _skcc_hlsl_arg(c, i->ops[k]);
+                _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(e), _SKCC_STR_ARG(v));
             }
             return;
         }
         case _SKCC_SPV_OP_LOAD: {
             const _skcc_refl_sbuf_t* sb = _skcc_hlsl_sbuf_of(c, i->ops[0]);
-            _skcc_hlsl_boff_t o;
-            uint32_t ms;
-            uint32_t type = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var, &o, &ms);
-            _skcc_hlsl_buf_load_into(c, _skcc_tg_custom_decl(g, i, _SKCC_STR("")), sb->inst_name, &o, 0, type, ms);
+            _skcc_hlsl_buf_ptr_t bp = _skcc_hlsl_buf_offset(c, i->ops[0], sb->var);
+            _skcc_hlsl_buf_load_into(c, _skcc_tg_custom_decl(g, i, _SKCC_STR("")), sb->inst_name, &bp.off, 0, bp.type, bp.mstride);
             return;
         }
         case _SKCC_SPV_OP_ARRAY_LENGTH: {
@@ -21769,13 +21842,14 @@ _SKCC_PRIVATE void _skcc_hlsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
         }
         case _SKCC_SPV_OP_EXT_INST: {
             _skcc_str_t n = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
+            _skcc_str_t a = _skcc_hlsl_arg(c, i->ops[2]);
             if (i->ops[1] == _SKCC_SPV_GLSL_MODF_STRUCT) {
-                _skcc_tg_line(g, "%.*s._m0 = modf(%.*s, %.*s._m1);", _SKCC_STR_ARG(n), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[2])), _SKCC_STR_ARG(n));
+                _skcc_tg_line(g, "%.*s._m0 = modf(%.*s, %.*s._m1);", _SKCC_STR_ARG(n), _SKCC_STR_ARG(a), _SKCC_STR_ARG(n));
             } else {
                 // HLSL frexp() gives a float exponent
                 int vn = _skcc_tg_vec_size(g, i->ops[2] ? _skcc_hlsl_def(c, i->ops[2])->type : 0);
                 _skcc_str_t ft = (vn > 1) ? _skcc_str_fmt(g->a, "float%d", vn) : _SKCC_STR("float");
-                _skcc_tg_line(g, "{ %.*s _e; %.*s._m0 = frexp(%.*s, _e); %.*s._m1 = _e; }", _SKCC_STR_ARG(ft), _SKCC_STR_ARG(n), _SKCC_STR_ARG(_skcc_hlsl_arg(c, i->ops[2])), _SKCC_STR_ARG(n));
+                _skcc_tg_line(g, "{ %.*s _e; %.*s._m0 = frexp(%.*s, _e); %.*s._m1 = _e; }", _SKCC_STR_ARG(ft), _SKCC_STR_ARG(n), _SKCC_STR_ARG(a), _SKCC_STR_ARG(n));
             }
             return;
         }
@@ -21793,10 +21867,10 @@ _SKCC_PRIVATE void _skcc_hlsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
 
 _SKCC_PRIVATE void _skcc_hlsl_before_return(_skcc_tg_t* g) {
     _skcc_hlsl_hl_t* c = _SKCC_HLSL_CTX(g);
-    if (c->mask_out.len > 0) {
-        _skcc_tg_line(g, "stage_output.%.*s = uint(%.*s[0]);", _SKCC_STR_ARG(c->mask_out), _SKCC_STR_ARG(c->mask_out));
+    if (c->io.mask_out.len > 0) {
+        _skcc_tg_line(g, "stage_output.%.*s = uint(%.*s[0]);", _SKCC_STR_ARG(c->io.mask_out), _SKCC_STR_ARG(c->io.mask_out));
     }
-    if ((c->stage != _SKCC_STAGE_VS) || !c->pos_var) {
+    if ((c->stage != _SKCC_STAGE_VS) || !c->io.pos_var) {
         return;
     }
     _skcc_tg_pos_fixup(g, "stage_output.gl_Position", c->opts & _SKCC_INPUT_OPT_FIXUP_CLIPSPACE, false, c->opts & _SKCC_INPUT_OPT_FLIP_VERT_Y);
@@ -21804,17 +21878,17 @@ _SKCC_PRIVATE void _skcc_hlsl_before_return(_skcc_tg_t* g) {
 
 _SKCC_PRIVATE void _skcc_hlsl_prologue(_skcc_tg_t* g) {
     _skcc_hlsl_hl_t* c = _SKCC_HLSL_CTX(g);
-    if (c->has_out) {
+    if (c->io.has_out) {
         _skcc_tg_line(g, "skcc_output stage_output = (skcc_output)0;");
     }
-    if (c->coord_var) {
+    if (c->io.coord_var) {
         _skcc_tg_line(g, "stage_input.gl_FragCoord.w = 1.0 / stage_input.gl_FragCoord.w;");
     }
-    if (c->mask_in.len > 0) {
-        _skcc_tg_line(g, "int %.*s[1] = { int(stage_input.%.*s) };", _SKCC_STR_ARG(c->mask_in), _SKCC_STR_ARG(c->mask_in));
+    if (c->io.mask_in.len > 0) {
+        _skcc_tg_line(g, "int %.*s[1] = { int(stage_input.%.*s) };", _SKCC_STR_ARG(c->io.mask_in), _SKCC_STR_ARG(c->io.mask_in));
     }
-    if (c->mask_out.len > 0) {
-        _skcc_tg_line(g, "int %.*s[1] = { -1 };", _SKCC_STR_ARG(c->mask_out));
+    if (c->io.mask_out.len > 0) {
+        _skcc_tg_line(g, "int %.*s[1] = { -1 };", _SKCC_STR_ARG(c->io.mask_out));
     }
 }
 
@@ -21918,7 +21992,7 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
         if (b == _SKCC_SPV_BUILTIN_SAMPLE_MASK) {
             // int[1] in GLSL: a local array, copied in the prologue or before return
             _skcc_tg_fix_name(g, id, io->member);
-            *(in ? &c->mask_in : &c->mask_out) = io->member;
+            *(in ? &c->io.mask_in : &c->io.mask_out) = io->member;
             _skcc_sb_printf(&body, "    uint %.*s : SV_Coverage;\n", _SKCC_STR_ARG(io->member));
             continue;
         }
@@ -21933,11 +22007,12 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
             }
             _skcc_str_t ref = _skcc_str_fmt(g->a, "%s.%.*s", var, _SKCC_STR_ARG(io->member));
             _skcc_tg_fix_name(g, id, sv->to_int ? _skcc_str_fmt(g->a, "int(%.*s)", _SKCC_STR_ARG(ref)) : ref);
-            _skcc_sb_printf(&sb, "%s%.*s : %s;", sv->to_int ? "uint " : "", _SKCC_STR_ARG(sv->to_int ? io->member : _skcc_hlsl_decl(g, io->type, io->member)), sv->semantic);
+            _skcc_str_t d = sv->to_int ? io->member : _skcc_hlsl_decl(g, io->type, io->member);
+            _skcc_sb_printf(&sb, "%s%.*s : %s;", sv->to_int ? "uint " : "", _SKCC_STR_ARG(d), sv->semantic);
             if (b == _SKCC_SPV_BUILTIN_POSITION) {
-                c->pos_var = id;
+                c->io.pos_var = id;
             } else if (b == _SKCC_SPV_BUILTIN_FRAG_COORD) {
-                c->coord_var = id;
+                c->io.coord_var = id;
             }
         } else {
             bool target = !in && (c->stage == _SKCC_STAGE_FS);
@@ -21947,7 +22022,8 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
             } else {
                 _skcc_hlsl_interp_quals(c, &sb, id);
             }
-            _skcc_sb_printf(&sb, "%.*s : %s%u;", _SKCC_STR_ARG(_skcc_hlsl_decl(g, io->type, io->member)), target ? "SV_Target" : "TEXCOORD", io->loc + index);
+            _skcc_str_t d = _skcc_hlsl_decl(g, io->type, io->member);
+            _skcc_sb_printf(&sb, "%.*s : %s%u;", _SKCC_STR_ARG(d), target ? "SV_Target" : "TEXCOORD", io->loc + index);
         }
         _skcc_sb_printf(&body, "    %.*s\n", _SKCC_STR_ARG(_skcc_sb_str(&sb)));
     }
@@ -21978,7 +22054,8 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         _skcc_tg_line(g, "struct %.*s", _SKCC_STR_ARG(_skcc_tg_name(g, t->id)));
         _skcc_tg_line(g, "{");
         for (int k = 0; k < t->num_ops; k++) {
-            _skcc_tg_line(g, "    %.*s;", _SKCC_STR_ARG(_skcc_hlsl_decl(g, t->ops[k], _skcc_tg_member_name(g, t->id, k))));
+            _skcc_str_t d = _skcc_hlsl_decl(g, t->ops[k], _skcc_tg_member_name(g, t->id, k));
+            _skcc_tg_line(g, "    %.*s;", _SKCC_STR_ARG(d));
         }
         _skcc_tg_line(g, "};");
         _skcc_tg_line(g, "");
@@ -21987,7 +22064,9 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
     bool any = false;
     for (const _skcc_spv_inst_t* k = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; k; k = k->next) {
         if (_skcc_tg_is_const_op(k->op) && _skcc_tg_is_aggregate(&c->g, k->type)) {
-            _skcc_tg_line(g, "static const %.*s = %.*s;", _SKCC_STR_ARG(_skcc_hlsl_decl(g, k->type, _skcc_tg_name(g, k->id))), _SKCC_STR_ARG(_skcc_hlsl_init_list(c, k->id)));
+            _skcc_str_t d = _skcc_hlsl_decl(g, k->type, _skcc_tg_name(g, k->id));
+            _skcc_str_t init = _skcc_hlsl_init_list(c, k->id);
+            _skcc_tg_line(g, "static const %.*s = %.*s;", _SKCC_STR_ARG(d), _SKCC_STR_ARG(init));
             any = true;
         }
     }
@@ -22008,7 +22087,8 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
             bool mat = _skcc_tg_strip_arrays(g, st->ops[m])->op == _SKCC_SPV_OP_TYPE_MATRIX;
             static const char* comps[] = { "", ".y", ".z", ".w" };
             _skcc_str_t mn = _skcc_hlsl_ub_member(c, ub, m);
-            _skcc_tg_line(g, "    %s%.*s : packoffset(c%u%s);", mat ? "row_major " : "", _SKCC_STR_ARG(_skcc_hlsl_decl(g, st->ops[m], mn)), off / 16, comps[(off % 16) / 4]);
+            _skcc_str_t d = _skcc_hlsl_decl(g, st->ops[m], mn);
+            _skcc_tg_line(g, "    %s%.*s : packoffset(c%u%s);", mat ? "row_major " : "", _SKCC_STR_ARG(d), off / 16, comps[(off % 16) / 4]);
         }
         _skcc_tg_line(g, "};");
         _skcc_tg_line(g, "");
@@ -22038,7 +22118,8 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
-        _skcc_tg_line(g, "%.*s %.*s : register(t%d);", _SKCC_STR_ARG(_skcc_hlsl_texture_type(c, t)), _SKCC_STR_ARG(t->name), t->bind.hlsl_t);
+        _skcc_str_t type = _skcc_hlsl_texture_type(c, t);
+        _skcc_tg_line(g, "%.*s %.*s : register(t%d);", _SKCC_STR_ARG(type), _SKCC_STR_ARG(t->name), t->bind.hlsl_t);
         any = true;
     }
     for (int k = 0; k < b->samplers.len; k++) {
@@ -22059,7 +22140,8 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         _skcc_str_t d = _skcc_hlsl_decl(g, _skcc_tg_pointee(g, v->type)->id, _skcc_tg_name(g, v->id));
         const char* q = (v->ops[0] == _SKCC_SPV_SC_WORKGROUP) ? "groupshared " : "static ";
         if (v->num_ops > 1) {
-            _skcc_tg_line(g, "%s%.*s = %.*s;", q, _SKCC_STR_ARG(d), _SKCC_STR_ARG(_skcc_hlsl_init_list(c, v->ops[1])));
+            _skcc_str_t init = _skcc_hlsl_init_list(c, v->ops[1]);
+            _skcc_tg_line(g, "%s%.*s = %.*s;", q, _SKCC_STR_ARG(d), _SKCC_STR_ARG(init));
         } else {
             _skcc_tg_line(g, "%s%.*s;", q, _SKCC_STR_ARG(d));
         }
@@ -22087,14 +22169,14 @@ _SKCC_PRIVATE void _skcc_hlsl_fix_names(_skcc_hlsl_hl_t* c) {
 }
 
 // source of one stage module (one function); opts: INPUT_OPT_* bits of @hlsl_options
-_SKCC_PRIVATE bool _skcc_hlsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
-    _skcc_hlsl_hl_t c;
-    memset(&c, 0, sizeof(c));
-    c.refl = refl;
-    c.slang = slang;
-    c.opts = opts;
-    c.stage = refl->stage;
-    c.sm5 = (slang == _SKCC_SLANG_HLSL5);
+_SKCC_PRIVATE _skcc_back_res_t _skcc_hlsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
+    _skcc_hlsl_hl_t c = {
+        .refl = refl,
+        .slang = slang,
+        .opts = opts,
+        .stage = refl->stage,
+        .sm5 = (slang == _SKCC_SLANG_HLSL5),
+    };
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, a);
     _skcc_tg_init(&c.g, &(_skcc_tg_desc_t){
@@ -22119,11 +22201,11 @@ _SKCC_PRIVATE bool _skcc_hlsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     });
     _skcc_tg_t* g = &c.g;
     if (!_skcc_tg_module_info(g)) {
-        return false;
+        return (_skcc_back_res_t){ .ok = false };
     }
     if (!m->first_func || m->first_func->next) {
         _skcc_tg_error(g, "internal error: HLSL output needs one function (run the optimizer)");
-        return false;
+        return (_skcc_back_res_t){ .ok = false };
     }
     // runtime features before any code: whether the SM5 checks only warn
     // does not depend on the order of the code
@@ -22132,16 +22214,16 @@ _SKCC_PRIVATE bool _skcc_hlsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     _skcc_tg_runtime_feature(&c.g, "storage images", c.sm5 || (refl->bindings.simgs.len == 0));
     _skcc_hlsl_fix_names(&c);
     // the IO structs go to a separate buffer: they name the interface variables
-    _skcc_strbuf_t io;
-    _skcc_sb_init(&io, a);
-    g->out = &io;
-    c.has_in = _skcc_hlsl_io_struct(&c, true);
-    c.has_out = _skcc_hlsl_io_struct(&c, false);
+    _skcc_strbuf_t io_sb;
+    _skcc_sb_init(&io_sb, a);
+    g->out = &io_sb;
+    c.io.has_in = _skcc_hlsl_io_struct(&c, true);
+    c.io.has_out = _skcc_hlsl_io_struct(&c, false);
     g->out = &sb;
     _skcc_tg_assign_names(g);
     _skcc_hlsl_global_decls(&c);
-    _skcc_sb_put(&sb, _skcc_sb_str(&io));
-    if (c.has_out) {
+    _skcc_sb_put(&sb, _skcc_sb_str(&io_sb));
+    if (c.io.has_out) {
         g->opts.entry_ret = _SKCC_STR("stage_output");
     }
     if (c.stage == _SKCC_STAGE_CS) {
@@ -22152,10 +22234,9 @@ _SKCC_PRIVATE bool _skcc_hlsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
             _skcc_tg_line(g, "[earlydepthstencil]");
         }
     }
-    _skcc_tg_line(g, "%s main(%s)", c.has_out ? "skcc_output" : "void", c.has_in ? "skcc_input stage_input" : "");
+    _skcc_tg_line(g, "%s main(%s)", c.io.has_out ? "skcc_output" : "void", c.io.has_in ? "skcc_input stage_input" : "");
     _skcc_tg_function_body(g, m->first_func, true);
-    *out = _skcc_sb_str(&sb);
-    return g->ok;
+    return (_skcc_back_res_t){ .ok = g->ok, .src = _skcc_sb_str(&sb) };
 }
 #endif
 
@@ -22170,11 +22251,14 @@ typedef struct {
     _skcc_slang_t slang;
     uint32_t opts;
     _skcc_stage_t stage;
-    bool has_in, has_out;
-    uint32_t pos_var;           // gl_Position output, 0: none
-    _skcc_str_t mask_in, mask_out;    // gl_SampleMaskIn, gl_SampleMask: local arrays
+    // stage IO (msl_io_struct)
+    struct {
+        bool has_in, has_out;
+        uint32_t pos_var;               // gl_Position output, 0: none
+        _skcc_str_t mask_in, mask_out;  // gl_SampleMaskIn, gl_SampleMask: local arrays
+    } io;
     uint64_t* packed;           // by struct id: one bit per packed vector member
-    _skcc_strbuf_t params;            // entry point parameters
+    _skcc_strbuf_t params;      // entry point parameters
 } _skcc_msl_ms_t;
 
 #define _SKCC_MSL_CTX(g) ((_skcc_msl_ms_t*)(g)->user)
@@ -22245,7 +22329,9 @@ _SKCC_PRIVATE _skcc_str_t _skcc_msl_type_name(_skcc_tg_t* g, uint32_t type) {
 
 _SKCC_PRIVATE _skcc_str_t _skcc_msl_decl(_skcc_tg_t* g, uint32_t type, _skcc_str_t name) {
     _skcc_msl_ms_t* c = _SKCC_MSL_CTX(g);
-    return _skcc_str_fmt(g->a, "%.*s %.*s%.*s", _SKCC_STR_ARG(_skcc_msl_base_name(c, type)), _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_msl_array_suffix(c, type)));
+    _skcc_str_t base = _skcc_msl_base_name(c, type);
+    _skcc_str_t suffix = _skcc_msl_array_suffix(c, type);
+    return _skcc_str_fmt(g->a, "%.*s %.*s%.*s", _SKCC_STR_ARG(base), _SKCC_STR_ARG(name), _SKCC_STR_ARG(suffix));
 }
 
 _SKCC_PRIVATE bool _skcc_msl_packed(_skcc_tg_t* g, uint32_t sid, int idx) {
@@ -22285,7 +22371,12 @@ _SKCC_PRIVATE bool _skcc_msl_ptr_packed(_skcc_msl_ms_t* c, uint32_t ptr) {
 // --- constants ---
 
 // literal forms
-static const _skcc_tg_lits_t _skcc_msl_lits = { "", "", "(-2147483647 - 1)", "as_type<float>", false };
+static const _skcc_tg_lits_t _skcc_msl_lits = {
+    .float_suffix = "",
+    .int_suffix = "",
+    .int_min = "(-2147483647 - 1)",
+    .float_bits = "as_type<float>",
+};
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_scalar_const(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* t, const uint32_t* v) {
     return _skcc_tg_scalar_const(&c->g, t, v, &_skcc_msl_lits);
@@ -22305,7 +22396,8 @@ _SKCC_PRIVATE _skcc_str_t _skcc_msl_init_list(_skcc_msl_ms_t* c, uint32_t id) {
     _skcc_sb_init(&sb, g->a);
     _skcc_sb_puts(&sb, "{ ");
     for (int k = 0; k < i->num_ops; k++) {
-        _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(_skcc_msl_init_list(c, i->ops[k])));
+        _skcc_str_t e = _skcc_msl_init_list(c, i->ops[k]);
+        _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(e));
     }
     _skcc_sb_puts(&sb, " }");
     return _skcc_sb_str(&sb);
@@ -22325,7 +22417,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_constant(_skcc_tg_t* g, const _skcc_spv_
     static const uint32_t zero[2] = { 0, 0 };
     if ((t->op == _SKCC_SPV_OP_TYPE_VECTOR) || (t->op == _SKCC_SPV_OP_TYPE_MATRIX)) {
         _skcc_tg_expr_t z = _skcc_msl_scalar_const(c, _skcc_tg_scalar_type(g, t->id), zero);
-        return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s(%.*s)", _SKCC_STR_ARG(_skcc_msl_base_name(c, i->type)), _SKCC_STR_ARG(z.s));
+        _skcc_str_t tn = _skcc_msl_base_name(c, i->type);
+        return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s(%.*s)", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(z.s));
     }
     return _skcc_msl_scalar_const(c, t, zero);
 }
@@ -22353,7 +22446,9 @@ _SKCC_PRIVATE _skcc_str_t _skcc_msl_first_comps(_skcc_msl_ms_t* c, uint32_t id, 
         const char* s = _skcc_msl_scalar_name(c, i->type);
         return _skcc_tg_call(&c->g, (n == 1) ? s : _skcc_str_fmt(c->g.a, "%s%d", s, n).ptr, i->ops, n).s;
     }
-    return _skcc_str_fmt(c->g.a, "%.*s.%.*s", _SKCC_STR_ARG(_skcc_tg_operand(&c->g, id, _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_msl_swz(n)));
+    _skcc_str_t v = _skcc_tg_operand(&c->g, id, _SKCC_TG_PREC_POSTFIX);
+    _skcc_str_t swz = _skcc_msl_swz(n);
+    return _skcc_str_fmt(c->g.a, "%.*s.%.*s", _SKCC_STR_ARG(v), _SKCC_STR_ARG(swz));
 }
 
 // "uint(x)", or a literal for constants
@@ -22362,25 +22457,39 @@ _SKCC_PRIVATE _skcc_str_t _skcc_msl_as_uint(_skcc_msl_ms_t* c, uint32_t id) {
     if (v.ok) {
         return _skcc_str_fmt(c->g.a, "%uu", v.val);
     }
-    return _skcc_str_fmt(c->g.a, "uint(%.*s)", _SKCC_STR_ARG(_skcc_msl_arg(c, id)));
+    _skcc_str_t a = _skcc_msl_arg(c, id);
+    return _skcc_str_fmt(c->g.a, "uint(%.*s)", _SKCC_STR_ARG(a));
 }
 
+// texture coordinates and the divisor of a projective coordinate
+typedef struct {
+    _skcc_str_t s;
+    _skcc_str_t q;              // proj: the divisor, else ""
+} _skcc_msl_coord_t;
+
 // sample coordinates: "coord" or "coord.xy, uint(round(coord.z))" for arrays;
-// proj: divided by the last component, q gets the divisor
-_SKCC_PRIVATE _skcc_str_t _skcc_msl_sample_coord(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* it, uint32_t id, bool proj, _skcc_str_t* q) {
+// proj: divided by the last component
+_SKCC_PRIVATE _skcc_msl_coord_t _skcc_msl_sample_coord(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* it, uint32_t id, bool proj) {
     _skcc_tg_t* g = &c->g;
     int n = _skcc_msl_coord_dims(it);
     bool arrayed = it->ops[3] != 0;
+    _skcc_str_t swz = _skcc_msl_swz(n);
     if (proj) {
         _skcc_str_t cs = _skcc_tg_shared(g, id, _SKCC_TG_PREC_POSTFIX);
-        *q = _skcc_str_fmt(g->a, "%.*s.%s", _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n));
-        return _skcc_str_fmt(g->a, "%.*s.%.*s / %.*s", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(_skcc_msl_swz(n)), _SKCC_STR_ARG(*q));
+        _skcc_str_t q = _skcc_str_fmt(g->a, "%.*s.%s", _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n));
+        return (_skcc_msl_coord_t){
+            .s = _skcc_str_fmt(g->a, "%.*s.%.*s / %.*s", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(q)),
+            .q = q,
+        };
     }
     if (!arrayed) {
-        return _skcc_msl_first_comps(c, id, n);
+        return (_skcc_msl_coord_t){ .s = _skcc_msl_first_comps(c, id, n), .q = _SKCC_STR("") };
     }
     _skcc_str_t cs = _skcc_tg_shared(g, id, _SKCC_TG_PREC_POSTFIX);
-    return _skcc_str_fmt(g->a, "%.*s.%.*s, uint(round(%.*s.%s))", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(_skcc_msl_swz(n)), _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n));
+    return (_skcc_msl_coord_t){
+        .s = _skcc_str_fmt(g->a, "%.*s.%.*s, uint(round(%.*s.%s))", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n)),
+        .q = _SKCC_STR(""),
+    };
 }
 
 // integer texel coordinates: "uint2(c)" or "uint2(c.xy), uint(c.z)" for arrays
@@ -22388,12 +22497,18 @@ _SKCC_PRIVATE _skcc_str_t _skcc_msl_texel_coord(_skcc_msl_ms_t* c, const _skcc_s
     _skcc_tg_t* g = &c->g;
     int n = _skcc_msl_coord_dims(it);
     _skcc_str_t un = (n == 1) ? _SKCC_STR("uint") : _skcc_str_fmt(g->a, "uint%d", n);
-    _skcc_str_t off = offset ? _skcc_str_fmt(g->a, " + %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, offset, _SKCC_TG_PREC_ADD + 1))) : _SKCC_STR("");
+    _skcc_str_t off = _SKCC_STR("");
+    if (offset) {
+        _skcc_str_t ov = _skcc_tg_operand(g, offset, _SKCC_TG_PREC_ADD + 1);
+        off = _skcc_str_fmt(g->a, " + %.*s", _SKCC_STR_ARG(ov));
+    }
     if (it->ops[3] == 0) {
-        return _skcc_str_fmt(g->a, "%.*s(%.*s%.*s)", _SKCC_STR_ARG(un), _SKCC_STR_ARG(_skcc_tg_operand(g, id, _SKCC_TG_PREC_ADD)), _SKCC_STR_ARG(off));
+        _skcc_str_t v = _skcc_tg_operand(g, id, _SKCC_TG_PREC_ADD);
+        return _skcc_str_fmt(g->a, "%.*s(%.*s%.*s)", _SKCC_STR_ARG(un), _SKCC_STR_ARG(v), _SKCC_STR_ARG(off));
     }
     _skcc_str_t cs = _skcc_tg_shared(g, id, _SKCC_TG_PREC_POSTFIX);
-    return _skcc_str_fmt(g->a, "%.*s(%.*s.%.*s%.*s), uint(%.*s.%s)", _SKCC_STR_ARG(un), _SKCC_STR_ARG(cs), _SKCC_STR_ARG(_skcc_msl_swz(n)), _SKCC_STR_ARG(off), _SKCC_STR_ARG(cs),
+    _skcc_str_t swz = _skcc_msl_swz(n);
+    return _skcc_str_fmt(g->a, "%.*s(%.*s.%.*s%.*s), uint(%.*s.%s)", _SKCC_STR_ARG(un), _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(off), _SKCC_STR_ARG(cs),
         _skcc_tg_comp_name((uint32_t)n));
 }
 
@@ -22409,28 +22524,35 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_sample(_skcc_msl_ms_t* c, const _s
     _skcc_tg_img_ops_t io = _skcc_tg_image_ops(g, i, dref ? 3 : 2);
     const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
     _skcc_tg_tex_smp_t ts = _skcc_tg_tex_smp(&c->g, i->ops[0]);
-    _skcc_str_t tex = ts.tex, smp = ts.smp, q = _SKCC_STR("");
-    _skcc_str_t coord = _skcc_msl_sample_coord(c, it, i->ops[1], proj, &q);
+    _skcc_str_t tex = ts.tex, smp = ts.smp;
+    _skcc_msl_coord_t cr = _skcc_msl_sample_coord(c, it, i->ops[1], proj);
+    _skcc_str_t coord = cr.s;
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, g->a);
     if (dref) {
         _skcc_str_t ref = _skcc_msl_arg(c, i->ops[2]);
         if (proj) {
-            ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL)), _SKCC_STR_ARG(q));
+            _skcc_str_t r = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL);
+            ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(r), _SKCC_STR_ARG(cr.q));
         }
         _skcc_sb_printf(&sb, "%.*s.sample_compare(%.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
     } else {
         _skcc_sb_printf(&sb, "%.*s.sample(%.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
     }
     if (io.lod) {
-        _skcc_sb_printf(&sb, ", level(%.*s)", _SKCC_STR_ARG(_skcc_msl_arg(c, io.lod)));
+        _skcc_str_t lod = _skcc_msl_arg(c, io.lod);
+        _skcc_sb_printf(&sb, ", level(%.*s)", _SKCC_STR_ARG(lod));
     } else if (io.dx) {
-        _skcc_sb_printf(&sb, ", %s(%.*s, %.*s)", _skcc_msl_grad_name(it), _SKCC_STR_ARG(_skcc_msl_arg(c, io.dx)), _SKCC_STR_ARG(_skcc_msl_arg(c, io.dy)));
+        _skcc_str_t dx = _skcc_msl_arg(c, io.dx);
+        _skcc_str_t dy = _skcc_msl_arg(c, io.dy);
+        _skcc_sb_printf(&sb, ", %s(%.*s, %.*s)", _skcc_msl_grad_name(it), _SKCC_STR_ARG(dx), _SKCC_STR_ARG(dy));
     } else if (io.bias) {
-        _skcc_sb_printf(&sb, ", bias(%.*s)", _SKCC_STR_ARG(_skcc_msl_arg(c, io.bias)));
+        _skcc_str_t bias = _skcc_msl_arg(c, io.bias);
+        _skcc_sb_printf(&sb, ", bias(%.*s)", _SKCC_STR_ARG(bias));
     }
     if (io.offset) {
-        _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_msl_arg(c, io.offset)));
+        _skcc_str_t off = _skcc_msl_arg(c, io.offset);
+        _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
     }
     _skcc_sb_putc(&sb, ')');
     return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
@@ -22480,14 +22602,17 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_op(_skcc_msl_ms_t* c, const _skcc_
             tex = _skcc_tg_tex_smp(&c->g, i->ops[0]).tex;
             _skcc_str_t coord = _skcc_msl_texel_coord(c, it, i->ops[1], io.offset);
             if (io.sample) {
-                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(_skcc_msl_as_uint(c, io.sample)));
+                _skcc_str_t sample = _skcc_msl_as_uint(c, io.sample);
+                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(sample));
             }
             _skcc_str_t lod = io.lod ? _skcc_msl_as_uint(c, io.lod) : _SKCC_STR("0u");
             return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(lod));
         }
         case _SKCC_SPV_OP_IMAGE_READ: {
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s)", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_msl_texel_coord(c, it, i->ops[1], 0)));
+            _skcc_str_t img = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t coord = _skcc_msl_texel_coord(c, it, i->ops[1], 0);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s)", _SKCC_STR_ARG(img), _SKCC_STR_ARG(coord));
         }
         case _SKCC_SPV_OP_IMAGE_GATHER:
         case _SKCC_SPV_OP_IMAGE_DREF_GATHER: {
@@ -22496,21 +22621,23 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_op(_skcc_msl_ms_t* c, const _skcc_
             tex = ts.tex;
             smp = ts.smp;
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
-            _skcc_str_t q;
-            _skcc_str_t coord = _skcc_msl_sample_coord(c, it, i->ops[1], false, &q);
+            _skcc_str_t coord = _skcc_msl_sample_coord(c, it, i->ops[1], false).s;
             bool cube = it->ops[1] == _SKCC_SPV_DIM_CUBE;
             _skcc_strbuf_t sb;
             _skcc_sb_init(&sb, g->a);
             if (i->op == _SKCC_SPV_OP_IMAGE_DREF_GATHER) {
-                _skcc_sb_printf(&sb, "%.*s.gather_compare(%.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[2])));
+                _skcc_str_t ref = _skcc_msl_arg(c, i->ops[2]);
+                _skcc_sb_printf(&sb, "%.*s.gather_compare(%.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
                 if (io.offset) {
-                    _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_msl_arg(c, io.offset)));
+                    _skcc_str_t off = _skcc_msl_arg(c, io.offset);
+                    _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
                 }
             } else {
                 uint32_t comp = _skcc_tg_const_u32(g, i->ops[2]).val;
                 _skcc_sb_printf(&sb, "%.*s.gather(%.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
                 if (!cube) {
-                    _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(io.offset ? _skcc_msl_arg(c, io.offset) : _SKCC_STR("int2(0)")));
+                    _skcc_str_t off = io.offset ? _skcc_msl_arg(c, io.offset) : _SKCC_STR("int2(0)");
+                    _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
                 }
                 _skcc_sb_printf(&sb, ", component::%s", _skcc_tg_comp_name(comp & 3));
             }
@@ -22577,21 +22704,26 @@ _SKCC_PRIVATE void _skcc_msl_atomic(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* i
     }
     const _skcc_spv_inst_t* root = _skcc_msl_def(c, _skcc_tg_root_var(g, i->ops[0]));
     const char* space = (root && (root->ops[0] == _SKCC_SPV_SC_WORKGROUP)) ? "threadgroup" : "device";
-    _skcc_str_t ptr = _skcc_str_fmt(g->a, "(%s atomic_%s*)&%.*s", space, _skcc_tg_is_signed(g, i->type) ? "int" : "uint", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_UNARY)));
+    _skcc_str_t p0 = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_UNARY);
+    _skcc_str_t ptr = _skcc_str_fmt(g->a, "(%s atomic_%s*)&%.*s", space, _skcc_tg_is_signed(g, i->type) ? "int" : "uint", _SKCC_STR_ARG(p0));
     if (i->op == _SKCC_SPV_OP_ATOMIC_COMPARE_EXCHANGE) {
         // strong compare-exchange from the weak one; the result is the old value
         _skcc_str_t cmp = _skcc_tg_shared(g, i->ops[5], _SKCC_TG_PREC_EQ + 1);
         _skcc_str_t name = _skcc_tg_custom_decl(g, i, cmp);
+        _skcc_str_t val = _skcc_msl_arg(c, i->ops[4]);
         _skcc_tg_line(g, "while (!atomic_compare_exchange_weak_explicit(%.*s, &%.*s, %.*s, memory_order_relaxed, memory_order_relaxed) && %.*s == %.*s) {}",
-            _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[4])), _SKCC_STR_ARG(name), _SKCC_STR_ARG(cmp));
+            _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(name), _SKCC_STR_ARG(val), _SKCC_STR_ARG(name), _SKCC_STR_ARG(cmp));
         return;
     }
-    _skcc_str_t v = _skcc_str_fmt(g->a, "atomic_%s_explicit(%.*s, %.*s, memory_order_relaxed)", _skcc_msl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[3])));
+    _skcc_str_t val = _skcc_msl_arg(c, i->ops[3]);
+    _skcc_str_t v = _skcc_str_fmt(g->a, "atomic_%s_explicit(%.*s, %.*s, memory_order_relaxed)", _skcc_msl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(val));
     _skcc_tg_custom_decl(g, i, v);
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_bitcast(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* i) {
-    return _skcc_tg_fmt(&c->g, _SKCC_TG_PREC_POSTFIX, "as_type<%.*s>(%.*s)", _SKCC_STR_ARG(_skcc_msl_base_name(c, i->type)), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[0])));
+    _skcc_str_t tn = _skcc_msl_base_name(c, i->type);
+    _skcc_str_t a = _skcc_msl_arg(c, i->ops[0]);
+    return _skcc_tg_fmt(&c->g, _SKCC_TG_PREC_POSTFIX, "as_type<%.*s>(%.*s)", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(a));
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_shift_right(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* i, bool arith) {
@@ -22600,7 +22732,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_shift_right(_skcc_msl_ms_t* c, const _sk
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_wrap_packed(_skcc_msl_ms_t* c, _skcc_tg_expr_t e, uint32_t type) {
-    return _skcc_tg_fmt(&c->g, _SKCC_TG_PREC_POSTFIX, "%.*s(%.*s)", _SKCC_STR_ARG(_skcc_msl_base_name(c, type)), _SKCC_STR_ARG(e.s));
+    _skcc_str_t tn = _skcc_msl_base_name(c, type);
+    return _skcc_tg_fmt(&c->g, _SKCC_TG_PREC_POSTFIX, "%.*s(%.*s)", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(e.s));
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_expr(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
@@ -22634,27 +22767,40 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_expr(_skcc_tg_t* g, const _skcc_spv_inst
         }
         case _SKCC_SPV_OP_OUTER_PRODUCT:
             return _skcc_tg_outer_product(&c->g, i);
-        case _SKCC_SPV_OP_SELECT:
+        case _SKCC_SPV_OP_SELECT: {
             if (_skcc_tg_vec_size(g, _skcc_msl_def(c, i->ops[0])->type) > 1) {
                 return _skcc_tg_call3(g, "select", i->ops[2], i->ops[1], i->ops[0]);
             }
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_TERNARY, "%.*s ? %.*s : %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_LOR)),
-                _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_ASSIGN)), _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_TERNARY)));
+            _skcc_str_t cond = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_LOR);
+            _skcc_str_t a = _skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_ASSIGN);
+            _skcc_str_t b = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_TERNARY);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_TERNARY, "%.*s ? %.*s : %.*s", _SKCC_STR_ARG(cond), _SKCC_STR_ARG(a), _SKCC_STR_ARG(b));
+        }
         case _SKCC_SPV_OP_SHIFT_RIGHT_LOGICAL:
             return _skcc_msl_shift_right(c, i, false);
         case _SKCC_SPV_OP_SHIFT_RIGHT_ARITHMETIC:
             return _skcc_msl_shift_right(c, i, true);
         case _SKCC_SPV_OP_BIT_REVERSE:
             return _skcc_tg_call1(g, "reverse_bits", i->ops[0]);
-        case _SKCC_SPV_OP_BIT_COUNT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s(popcount(%.*s))", _SKCC_STR_ARG(_skcc_msl_base_name(c, i->type)), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[0])));
-        case _SKCC_SPV_OP_BIT_FIELD_INSERT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "insert_bits(%.*s, %.*s, %.*s, %.*s)", _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[1])),
-                _SKCC_STR_ARG(_skcc_msl_as_uint(c, i->ops[2])), _SKCC_STR_ARG(_skcc_msl_as_uint(c, i->ops[3])));
+        case _SKCC_SPV_OP_BIT_COUNT: {
+            _skcc_str_t tn = _skcc_msl_base_name(c, i->type);
+            _skcc_str_t a = _skcc_msl_arg(c, i->ops[0]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s(popcount(%.*s))", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(a));
+        }
+        case _SKCC_SPV_OP_BIT_FIELD_INSERT: {
+            _skcc_str_t base = _skcc_msl_arg(c, i->ops[0]);
+            _skcc_str_t ins = _skcc_msl_arg(c, i->ops[1]);
+            _skcc_str_t off = _skcc_msl_as_uint(c, i->ops[2]);
+            _skcc_str_t bits = _skcc_msl_as_uint(c, i->ops[3]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "insert_bits(%.*s, %.*s, %.*s, %.*s)", _SKCC_STR_ARG(base), _SKCC_STR_ARG(ins), _SKCC_STR_ARG(off), _SKCC_STR_ARG(bits));
+        }
         case _SKCC_SPV_OP_BIT_FIELD_S_EXTRACT:
-        case _SKCC_SPV_OP_BIT_FIELD_U_EXTRACT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "extract_bits(%.*s, %.*s, %.*s)", _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_msl_as_uint(c, i->ops[1])),
-                _SKCC_STR_ARG(_skcc_msl_as_uint(c, i->ops[2])));
+        case _SKCC_SPV_OP_BIT_FIELD_U_EXTRACT: {
+            _skcc_str_t base = _skcc_msl_arg(c, i->ops[0]);
+            _skcc_str_t off = _skcc_msl_as_uint(c, i->ops[1]);
+            _skcc_str_t bits = _skcc_msl_as_uint(c, i->ops[2]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "extract_bits(%.*s, %.*s, %.*s)", _SKCC_STR_ARG(base), _SKCC_STR_ARG(off), _SKCC_STR_ARG(bits));
+        }
         case _SKCC_SPV_OP_DPDX:
         case _SKCC_SPV_OP_DPDX_FINE:
         case _SKCC_SPV_OP_DPDX_COARSE:
@@ -22733,17 +22879,23 @@ _SKCC_PRIVATE void _skcc_msl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
             return;
         case _SKCC_SPV_OP_IMAGE_WRITE: {
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
-            _skcc_tg_line(g, "%.*s.write(%.*s, %.*s);", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[2])),
-                _SKCC_STR_ARG(_skcc_msl_texel_coord(c, it, i->ops[1], 0)));
+            _skcc_str_t img = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t v = _skcc_msl_arg(c, i->ops[2]);
+            _skcc_str_t coord = _skcc_msl_texel_coord(c, it, i->ops[1], 0);
+            _skcc_tg_line(g, "%.*s.write(%.*s, %.*s);", _SKCC_STR_ARG(img), _SKCC_STR_ARG(v), _SKCC_STR_ARG(coord));
             return;
         }
-        case _SKCC_SPV_OP_CONTROL_BARRIER:
-            _skcc_tg_line(g, "threadgroup_barrier(%.*s);", _SKCC_STR_ARG(_skcc_msl_mem_flags(c, i->ops[2])));
+        case _SKCC_SPV_OP_CONTROL_BARRIER: {
+            _skcc_str_t flags = _skcc_msl_mem_flags(c, i->ops[2]);
+            _skcc_tg_line(g, "threadgroup_barrier(%.*s);", _SKCC_STR_ARG(flags));
             return;
-        case _SKCC_SPV_OP_MEMORY_BARRIER:
+        }
+        case _SKCC_SPV_OP_MEMORY_BARRIER: {
             _skcc_msl_need(c, "memory barriers outside compute shaders", c->stage == _SKCC_STAGE_CS);
-            _skcc_tg_line(g, "threadgroup_barrier(%.*s);", _SKCC_STR_ARG(_skcc_msl_mem_flags(c, i->ops[1])));
+            _skcc_str_t flags = _skcc_msl_mem_flags(c, i->ops[1]);
+            _skcc_tg_line(g, "threadgroup_barrier(%.*s);", _SKCC_STR_ARG(flags));
             return;
+        }
         case _SKCC_SPV_OP_COMPOSITE_INSERT: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _skcc_msl_arg(c, i->ops[1]));
             _skcc_tg_access_t dst = _skcc_tg_access(g, name, i->type, &i->ops[2], i->num_ops - 2, true);
@@ -22752,7 +22904,9 @@ _SKCC_PRIVATE void _skcc_msl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
         }
         case _SKCC_SPV_OP_VECTOR_INSERT_DYNAMIC: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _skcc_msl_arg(c, i->ops[0]));
-            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[2])), _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[1])));
+            _skcc_str_t index = _skcc_msl_arg(c, i->ops[2]);
+            _skcc_str_t v = _skcc_msl_arg(c, i->ops[1]);
+            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(index), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_COMPOSITE_CONSTRUCT: {
@@ -22761,7 +22915,13 @@ _SKCC_PRIVATE void _skcc_msl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
             const _skcc_spv_inst_t* t = _skcc_msl_def(c, i->type);
             for (int k = 0; k < i->num_ops; k++) {
                 bool st = t->op == _SKCC_SPV_OP_TYPE_STRUCT;
-                _skcc_str_t e = st ? _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_tg_member_name(g, t->id, k))) : _skcc_str_fmt(g->a, "%.*s[%d]", _SKCC_STR_ARG(name), k);
+                _skcc_str_t e;
+                if (st) {
+                    _skcc_str_t mn = _skcc_tg_member_name(g, t->id, k);
+                    e = _skcc_str_fmt(g->a, "%.*s.%.*s", _SKCC_STR_ARG(name), _SKCC_STR_ARG(mn));
+                } else {
+                    e = _skcc_str_fmt(g->a, "%.*s[%d]", _SKCC_STR_ARG(name), k);
+                }
                 _skcc_tg_assign(g, e, st ? t->ops[k] : t->ops[0], _skcc_msl_arg(c, i->ops[k]));
             }
             return;
@@ -22769,7 +22929,8 @@ _SKCC_PRIVATE void _skcc_msl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
         case _SKCC_SPV_OP_EXT_INST: {
             _skcc_str_t n = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
             const char* fn = (i->ops[1] == _SKCC_SPV_GLSL_MODF_STRUCT) ? "modf" : "frexp";
-            _skcc_tg_line(g, "%.*s._m0 = %s(%.*s, %.*s._m1);", _SKCC_STR_ARG(n), fn, _SKCC_STR_ARG(_skcc_msl_arg(c, i->ops[2])), _SKCC_STR_ARG(n));
+            _skcc_str_t a = _skcc_msl_arg(c, i->ops[2]);
+            _skcc_tg_line(g, "%.*s._m0 = %s(%.*s, %.*s._m1);", _SKCC_STR_ARG(n), fn, _SKCC_STR_ARG(a), _SKCC_STR_ARG(n));
             return;
         }
         default:
@@ -22784,10 +22945,10 @@ _SKCC_PRIVATE void _skcc_msl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
 
 _SKCC_PRIVATE void _skcc_msl_before_return(_skcc_tg_t* g) {
     _skcc_msl_ms_t* c = _SKCC_MSL_CTX(g);
-    if (c->mask_out.len > 0) {
-        _skcc_tg_line(g, "out.%.*s = uint(%.*s[0]);", _SKCC_STR_ARG(c->mask_out), _SKCC_STR_ARG(c->mask_out));
+    if (c->io.mask_out.len > 0) {
+        _skcc_tg_line(g, "out.%.*s = uint(%.*s[0]);", _SKCC_STR_ARG(c->io.mask_out), _SKCC_STR_ARG(c->io.mask_out));
     }
-    if ((c->stage != _SKCC_STAGE_VS) || !c->pos_var) {
+    if ((c->stage != _SKCC_STAGE_VS) || !c->io.pos_var) {
         return;
     }
     _skcc_tg_pos_fixup(g, "out.gl_Position", c->opts & _SKCC_INPUT_OPT_FIXUP_CLIPSPACE, false, c->opts & _SKCC_INPUT_OPT_FLIP_VERT_Y);
@@ -22795,7 +22956,7 @@ _SKCC_PRIVATE void _skcc_msl_before_return(_skcc_tg_t* g) {
 
 _SKCC_PRIVATE void _skcc_msl_prologue(_skcc_tg_t* g) {
     _skcc_msl_ms_t* c = _SKCC_MSL_CTX(g);
-    if (c->has_out) {
+    if (c->io.has_out) {
         _skcc_tg_line(g, "main0_out out = {};");
     }
     // private and shared variables: no program scope variables in MSL
@@ -22805,18 +22966,20 @@ _SKCC_PRIVATE void _skcc_msl_prologue(_skcc_tg_t* g) {
         }
         uint32_t type = _skcc_tg_pointee(g, v->type)->id;
         if (v->ops[0] == _SKCC_SPV_SC_WORKGROUP) {
-            _skcc_tg_line(g, "threadgroup %.*s;", _SKCC_STR_ARG(_skcc_msl_decl(g, type, _skcc_tg_name(g, v->id))));
+            _skcc_str_t d = _skcc_msl_decl(g, type, _skcc_tg_name(g, v->id));
+            _skcc_tg_line(g, "threadgroup %.*s;", _SKCC_STR_ARG(d));
         } else if (v->num_ops > 1) {
             _skcc_tg_decl_init(g, type, _skcc_tg_name(g, v->id), _skcc_tg_value(g, v->ops[1]).s);
         } else {
-            _skcc_tg_line(g, "%.*s;", _SKCC_STR_ARG(_skcc_msl_decl(g, type, _skcc_tg_name(g, v->id))));
+            _skcc_str_t d = _skcc_msl_decl(g, type, _skcc_tg_name(g, v->id));
+            _skcc_tg_line(g, "%.*s;", _SKCC_STR_ARG(d));
         }
     }
-    if (c->mask_in.len > 0) {
-        _skcc_tg_line(g, "int %.*s[1] = { int(%.*s_param) };", _SKCC_STR_ARG(c->mask_in), _SKCC_STR_ARG(c->mask_in));
+    if (c->io.mask_in.len > 0) {
+        _skcc_tg_line(g, "int %.*s[1] = { int(%.*s_param) };", _SKCC_STR_ARG(c->io.mask_in), _SKCC_STR_ARG(c->io.mask_in));
     }
-    if (c->mask_out.len > 0) {
-        _skcc_tg_line(g, "int %.*s[1] = { -1 };", _SKCC_STR_ARG(c->mask_out));
+    if (c->io.mask_out.len > 0) {
+        _skcc_tg_line(g, "int %.*s[1] = { -1 };", _SKCC_STR_ARG(c->io.mask_out));
     }
 }
 
@@ -22927,7 +23090,7 @@ _SKCC_PRIVATE _skcc_msl_lay_t _skcc_msl_struct_layout(_skcc_msl_ms_t* c, uint32_
             _skcc_tg_u32_t next = vec3 ? _skcc_tg_member_deco(g, sid, m + 1, _SKCC_SPV_DECO_OFFSET) : (_skcc_tg_u32_t){0};
             if (vec3 && next.ok && (next.val < off + 16)) {
                 pk = true;
-                l = (_skcc_msl_lay_t){ 12, 4 };
+                l = (_skcc_msl_lay_t){ .size = 12, .align = 4 };
                 start = _skcc_msl_align_up(cur, 4);
                 if (m < 64) {
                     c->packed[sid] |= (uint64_t)1 << m;
@@ -22950,7 +23113,8 @@ _SKCC_PRIVATE _skcc_msl_lay_t _skcc_msl_struct_layout(_skcc_msl_ms_t* c, uint32_
             if (pk) {
                 _skcc_sb_printf(sb, "    packed_%s3 %.*s;\n", _skcc_msl_scalar_name(c, t->ops[m]), _SKCC_STR_ARG(name));
             } else {
-                _skcc_sb_printf(sb, "    %.*s;\n", _SKCC_STR_ARG(_skcc_msl_decl(g, t->ops[m], name)));
+                _skcc_str_t d = _skcc_msl_decl(g, t->ops[m], name);
+                _skcc_sb_printf(sb, "    %.*s;\n", _SKCC_STR_ARG(d));
             }
         }
         cur = start + l.size;
@@ -22970,24 +23134,24 @@ _SKCC_PRIVATE _skcc_msl_lay_t _skcc_msl_struct_layout(_skcc_msl_ms_t* c, uint32_
             size = (int)stride.val;
         }
     }
-    return (_skcc_msl_lay_t){ size, align };
+    return (_skcc_msl_lay_t){ .size = size, .align = align };
 }
 
 // MSL size and alignment of a type (packed members are handled by the struct)
 _SKCC_PRIVATE _skcc_msl_lay_t _skcc_msl_natural(_skcc_msl_ms_t* c, uint32_t type) {
     const _skcc_spv_inst_t* t = _skcc_msl_def(c, type);
     switch (t->op) {
-        case _SKCC_SPV_OP_TYPE_BOOL: return (_skcc_msl_lay_t){ 1, 1 };
+        case _SKCC_SPV_OP_TYPE_BOOL: return (_skcc_msl_lay_t){ .size = 1, .align = 1 };
         case _SKCC_SPV_OP_TYPE_INT:
-        case _SKCC_SPV_OP_TYPE_FLOAT: return (_skcc_msl_lay_t){ (int)t->ops[0] / 8, (int)t->ops[0] / 8 };
+        case _SKCC_SPV_OP_TYPE_FLOAT: return (_skcc_msl_lay_t){ .size = (int)t->ops[0] / 8, .align = (int)t->ops[0] / 8 };
         case _SKCC_SPV_OP_TYPE_VECTOR: {
             _skcc_msl_lay_t s = _skcc_msl_natural(c, t->ops[0]);
             int n = (t->ops[1] == 3) ? 4 : (int)t->ops[1];
-            return (_skcc_msl_lay_t){ s.size * n, s.size * n };
+            return (_skcc_msl_lay_t){ .size = s.size * n, .align = s.size * n };
         }
         case _SKCC_SPV_OP_TYPE_MATRIX: {
             _skcc_msl_lay_t col = _skcc_msl_natural(c, t->ops[0]);
-            return (_skcc_msl_lay_t){ col.size * (int)t->ops[1], col.align };
+            return (_skcc_msl_lay_t){ .size = col.size * (int)t->ops[1], .align = col.align };
         }
         case _SKCC_SPV_OP_TYPE_ARRAY:
         case _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY: {
@@ -22996,10 +23160,10 @@ _SKCC_PRIVATE _skcc_msl_lay_t _skcc_msl_natural(_skcc_msl_ms_t* c, uint32_t type
                 n = _skcc_tg_const_u32_val(&c->g, t->ops[1], n);
             }
             _skcc_msl_lay_t e = _skcc_msl_natural(c, t->ops[0]);
-            return (_skcc_msl_lay_t){ e.size * (int)n, e.align };
+            return (_skcc_msl_lay_t){ .size = e.size * (int)n, .align = e.align };
         }
         case _SKCC_SPV_OP_TYPE_STRUCT: return _skcc_msl_struct_layout(c, type, 0);
-        default: return (_skcc_msl_lay_t){ 4, 4 };
+        default: return (_skcc_msl_lay_t){ .size = 4, .align = 4 };
     }
 }
 
@@ -23062,7 +23226,7 @@ _SKCC_PRIVATE bool _skcc_msl_io_struct(_skcc_msl_ms_t* c, bool in) {
         if (b == _SKCC_SPV_BUILTIN_SAMPLE_MASK) {
             // int[1] in GLSL: a local array, copied in the prologue or before return
             _skcc_tg_fix_name(g, id, io->member);
-            *(in ? &c->mask_in : &c->mask_out) = io->member;
+            *(in ? &c->io.mask_in : &c->io.mask_out) = io->member;
             if (in) {
                 _skcc_sb_printf(_skcc_msl_param(c), "uint %.*s_param [[sample_mask]]", _SKCC_STR_ARG(io->member));
             } else {
@@ -23085,7 +23249,7 @@ _SKCC_PRIVATE bool _skcc_msl_io_struct(_skcc_msl_ms_t* c, bool in) {
                 _skcc_sb_printf(&body, "    %.*s [[%s]];\n", _SKCC_STR_ARG(d), bi->attr);
             }
             if (b == _SKCC_SPV_BUILTIN_POSITION) {
-                c->pos_var = id;
+                c->io.pos_var = id;
             }
             continue;
         }
@@ -23101,7 +23265,8 @@ _SKCC_PRIVATE bool _skcc_msl_io_struct(_skcc_msl_ms_t* c, bool in) {
         }
         char a[64];
         _skcc_snprintf(a, sizeof(a), attr, io->loc, extra);
-        _skcc_sb_printf(&body, "    %.*s [[%s]];\n", _SKCC_STR_ARG(_skcc_msl_decl(g, io->type, io->member)), a);
+        _skcc_str_t d = _skcc_msl_decl(g, io->type, io->member);
+        _skcc_sb_printf(&body, "    %.*s [[%s]];\n", _SKCC_STR_ARG(d), a);
     }
     _skcc_tg_struct_block(g, in ? "main0_in" : "main0_out", _skcc_sb_str(&body));
     return body.len > 0;
@@ -23145,7 +23310,9 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
     bool any = false;
     for (const _skcc_spv_inst_t* k = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; k; k = k->next) {
         if (_skcc_tg_is_const_op(k->op) && _skcc_tg_is_aggregate(&c->g, k->type)) {
-            _skcc_tg_line(g, "constant %.*s = %.*s;", _SKCC_STR_ARG(_skcc_msl_decl(g, k->type, _skcc_tg_name(g, k->id))), _SKCC_STR_ARG(_skcc_msl_init_list(c, k->id)));
+            _skcc_str_t d = _skcc_msl_decl(g, k->type, _skcc_tg_name(g, k->id));
+            _skcc_str_t init = _skcc_msl_init_list(c, k->id);
+            _skcc_tg_line(g, "constant %.*s = %.*s;", _SKCC_STR_ARG(d), _SKCC_STR_ARG(init));
             any = true;
         }
     }
@@ -23165,7 +23332,8 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
-        _skcc_sb_printf(_skcc_msl_param(c), "%.*s %.*s [[texture(%d)]]", _SKCC_STR_ARG(_skcc_msl_texture_type(c, t)), _SKCC_STR_ARG(t->name), t->bind.msl_texture);
+        _skcc_str_t type = _skcc_msl_texture_type(c, t);
+        _skcc_sb_printf(_skcc_msl_param(c), "%.*s %.*s [[texture(%d)]]", _SKCC_STR_ARG(type), _SKCC_STR_ARG(t->name), t->bind.msl_texture);
     }
     for (int k = 0; k < b->simgs.len; k++) {
         const _skcc_refl_simg_t* si = &b->simgs.items[k];
@@ -23189,13 +23357,13 @@ _SKCC_PRIVATE void _skcc_msl_fix_names(_skcc_msl_ms_t* c) {
 }
 
 // source of one stage module (one function); opts: INPUT_OPT_* bits of @msl_options
-_SKCC_PRIVATE bool _skcc_msl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
-    _skcc_msl_ms_t c;
-    memset(&c, 0, sizeof(c));
-    c.refl = refl;
-    c.slang = slang;
-    c.opts = opts;
-    c.stage = refl->stage;
+_SKCC_PRIVATE _skcc_back_res_t _skcc_msl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
+    _skcc_msl_ms_t c = {
+        .refl = refl,
+        .slang = slang,
+        .opts = opts,
+        .stage = refl->stage,
+    };
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, a);
     _skcc_sb_init(&c.params, a);
@@ -23225,22 +23393,21 @@ _SKCC_PRIVATE bool _skcc_msl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_
         },
     });
     _skcc_tg_t* g = &c.g;
-    c.packed = _skcc_arena_alloc(a, sizeof(uint64_t) * (g->bound + 1));
-    memset(c.packed, 0, sizeof(uint64_t) * (g->bound + 1));
+    c.packed = _SKCC_ARENA_NEW_N(a, uint64_t, g->bound + 1);     // zero
     if (!_skcc_tg_module_info(g)) {
-        return false;
+        return (_skcc_back_res_t){ .ok = false };
     }
     if (!m->first_func || m->first_func->next) {
         _skcc_tg_error(g, "internal error: MSL output needs one function (run the optimizer)");
-        return false;
+        return (_skcc_back_res_t){ .ok = false };
     }
     _skcc_msl_fix_names(&c);
     // the IO structs go to a separate buffer: they name the interface variables
-    _skcc_strbuf_t io;
-    _skcc_sb_init(&io, a);
-    g->out = &io;
-    c.has_out = _skcc_msl_io_struct(&c, false);
-    c.has_in = _skcc_msl_io_struct(&c, true);
+    _skcc_strbuf_t io_sb;
+    _skcc_sb_init(&io_sb, a);
+    g->out = &io_sb;
+    c.io.has_out = _skcc_msl_io_struct(&c, false);
+    c.io.has_in = _skcc_msl_io_struct(&c, true);
     _skcc_str_t builtins = _skcc_sb_str(&c.params);     // built-in inputs go after the resources
     _skcc_sb_init(&c.params, a);
     g->out = &sb;
@@ -23250,15 +23417,15 @@ _SKCC_PRIVATE bool _skcc_msl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_
     _skcc_tg_line(g, "");
     _skcc_tg_line(g, "using namespace metal;");
     _skcc_tg_line(g, "");
-    if (c.has_in) {
+    if (c.io.has_in) {
         _skcc_sb_puts(_skcc_msl_param(&c), "main0_in in [[stage_in]]");
     }
     _skcc_msl_global_decls(&c);
     if (builtins.len > 0) {
         _skcc_sb_put(_skcc_msl_param(&c), builtins);
     }
-    _skcc_sb_put(&sb, _skcc_sb_str(&io));
-    if (c.has_out) {
+    _skcc_sb_put(&sb, _skcc_sb_str(&io_sb));
+    if (c.io.has_out) {
         g->opts.entry_ret = _SKCC_STR("out");
     }
     const char* attr = "";
@@ -23268,10 +23435,9 @@ _SKCC_PRIVATE bool _skcc_msl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_
         }
     }
     const char* kw = (c.stage == _SKCC_STAGE_VS) ? "vertex" : (c.stage == _SKCC_STAGE_FS) ? "fragment" : "kernel";
-    _skcc_tg_line(g, "%s%s %s main0(%.*s)", attr, kw, c.has_out ? "main0_out" : "void", _SKCC_STR_ARG(_skcc_sb_str(&c.params)));
+    _skcc_tg_line(g, "%s%s %s main0(%.*s)", attr, kw, c.io.has_out ? "main0_out" : "void", _SKCC_STR_ARG(_skcc_sb_str(&c.params)));
     _skcc_tg_function_body(g, m->first_func, true);
-    *out = _skcc_sb_str(&sb);
-    return g->ok;
+    return (_skcc_back_res_t){ .ok = g->ok, .src = _skcc_sb_str(&sb) };
 }
 #endif
 
@@ -23289,7 +23455,7 @@ typedef struct {
 typedef _SKCC_ARR(_skcc_spirv_vk_vk_bind_t) _skcc_spirv_vk_vk_binds_t;
 
 _SKCC_PRIVATE void _skcc_spirv_vk_add(_skcc_arena_t* a, _skcc_spirv_vk_vk_binds_t* b, uint32_t var, int set, int binding) {
-    _skcc_spirv_vk_vk_bind_t v = { var, (uint32_t)set, (uint32_t)binding, 0 };
+    _skcc_spirv_vk_vk_bind_t v = { .var = var, .set = (uint32_t)set, .binding = (uint32_t)binding };
     _skcc_arr_push(a, b, v);
 }
 
@@ -23304,10 +23470,10 @@ _SKCC_PRIVATE _skcc_spirv_vk_vk_bind_t* _skcc_spirv_vk_find(_skcc_spirv_vk_vk_bi
 
 // binary word stream (as bytes) of one stage module, with the descriptor
 // sets and bindings of the reflection data
-_SKCC_PRIVATE bool _skcc_spirv_vk_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_spirv_vk_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl) {
     // set and binding of each resource variable (from spirv/slots)
     const _skcc_refl_bindings_t* rb = &refl->bindings;
-    _skcc_spirv_vk_vk_binds_t binds = { 0 };
+    _skcc_spirv_vk_vk_binds_t binds = {0};
     for (int i = 0; i < rb->ubs.len; i++) {
         _skcc_spirv_vk_add(a, &binds, rb->ubs.items[i].var, rb->ubs.items[i].bind.spirv_set, rb->ubs.items[i].bind.spirv_binding);
     }
@@ -23326,14 +23492,14 @@ _SKCC_PRIVATE bool _skcc_spirv_vk_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_
 
     // write the module, then patch the OpDecorate words in the stream
     // (the module is shared with the other targets and stays unchanged)
-    _skcc_spv_words_t w = { 0 };
+    _skcc_spv_words_t w = {0};
     _skcc_spv_write(m, a, &w);
     for (int i = 5; i < w.len;) {
         uint32_t n = w.items[i] >> 16;
         uint32_t op = w.items[i] & 0xFFFF;
         if ((n == 0) || (i + (int)n > w.len)) {
             _skcc_diag_error(d, loc, "internal error: bad SPIR-V word stream");
-            return false;
+            return (_skcc_back_res_t){ .ok = false };
         }
         if ((op == _SKCC_SPV_OP_DECORATE) && (n == 4)) {
             uint32_t deco = w.items[i + 2];
@@ -23351,15 +23517,13 @@ _SKCC_PRIVATE bool _skcc_spirv_vk_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_
     for (int i = 0; i < binds.len; i++) {
         if (binds.items[i].found != 3) {
             _skcc_diag_error(d, loc, "internal error: resource %%%u has no DescriptorSet or Binding decoration", binds.items[i].var);
-            return false;
+            return (_skcc_back_res_t){ .ok = false };
         }
     }
     size_t size = sizeof(uint32_t) * (size_t)w.len;
     char* bytes = _SKCC_ARENA_NEW_N(a, char, size);
     memcpy(bytes, w.items, size);
-    out->ptr = bytes;
-    out->len = (int)size;
-    return true;
+    return (_skcc_back_res_t){ .ok = true, .src = { .ptr = bytes, .len = (int)size } };
 }
 #endif
 
@@ -23372,11 +23536,17 @@ typedef struct {
     const _skcc_refl_stage_t* refl;
     _skcc_slang_t slang;
     _skcc_stage_t stage;
-    bool has_in, has_out;
-    _skcc_str_t mask_in, mask_out;    // gl_SampleMaskIn, gl_SampleMask: local arrays
-    bool dual_source;           // a fragment output with Index 1 (@blend_src)
-    uint64_t* atomic_member;    // by struct id: one bit per member that holds atomics
-    bool* atomic_var;           // by variable id: the variable holds atomics
+    // stage IO (wgsl_io_struct)
+    struct {
+        bool has_in, has_out;
+        _skcc_str_t mask_in, mask_out;  // gl_SampleMaskIn, gl_SampleMask: local arrays
+        bool dual_source;               // a fragment output with Index 1 (@blend_src)
+    } io;
+    // values that hold atomics (wgsl_mark_atomic)
+    struct {
+        uint64_t* member;       // by struct id: one bit per member that holds atomics
+        bool* var;              // by variable id: the variable holds atomics
+    } atomic;
 } _skcc_wgsl_wg_t;
 
 #define _SKCC_WGSL_CTX(g) ((_skcc_wgsl_wg_t*)(g)->user)
@@ -23415,13 +23585,19 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_splat(_skcc_wgsl_wg_t* c, uint32_t type, co
     if (_skcc_tg_vec_size(&c->g, type) == 1) {
         return _skcc_str_from_cstr(lit);
     }
-    return _skcc_str_fmt(c->g.a, "%.*s(%s)", _SKCC_STR_ARG(_skcc_wgsl_with_size(c, type, s)), lit);
+    _skcc_str_t tn = _skcc_wgsl_with_size(c, type, s);
+    return _skcc_str_fmt(c->g.a, "%.*s(%s)", _SKCC_STR_ARG(tn), lit);
 }
 
 // --- constants ---
 
 // literal forms
-static const _skcc_tg_lits_t _skcc_wgsl_lits = { "f", "i", "i32(-2147483648)", "bitcast<f32>", false };
+static const _skcc_tg_lits_t _skcc_wgsl_lits = {
+    .float_suffix = "f",
+    .int_suffix = "i",
+    .int_min = "i32(-2147483648)",
+    .float_bits = "bitcast<f32>",
+};
 
 // --- atomics ---
 
@@ -23430,7 +23606,7 @@ _SKCC_PRIVATE void _skcc_wgsl_mark_atomic(_skcc_wgsl_wg_t* c, uint32_t ptr) {
     _skcc_tg_t* g = &c->g;
     const _skcc_spv_inst_t* i = _skcc_wgsl_def(c, ptr);
     if (i->op == _SKCC_SPV_OP_VARIABLE) {
-        c->atomic_var[i->id] = true;
+        c->atomic.var[i->id] = true;
         return;
     }
     if (i->op != _SKCC_SPV_OP_ACCESS_CHAIN) {
@@ -23452,15 +23628,15 @@ _SKCC_PRIVATE void _skcc_wgsl_mark_atomic(_skcc_wgsl_wg_t* c, uint32_t ptr) {
     }
     if (member >= 0) {
         if (member < 64) {
-            c->atomic_member[sid] |= (uint64_t)1 << member;
+            c->atomic.member[sid] |= (uint64_t)1 << member;
         }
     } else {
-        c->atomic_var[_skcc_tg_root_var(g, ptr)] = true;
+        c->atomic.var[_skcc_tg_root_var(g, ptr)] = true;
     }
 }
 
 _SKCC_PRIVATE bool _skcc_wgsl_member_atomic(_skcc_wgsl_wg_t* c, uint32_t sid, int m) {
-    return (m < 64) && ((c->atomic_member[sid] >> m) & 1);
+    return (m < 64) && ((c->atomic.member[sid] >> m) & 1);
 }
 
 // true when a pointer goes to an atomic value (atomicLoad and atomicStore)
@@ -23468,12 +23644,12 @@ _SKCC_PRIVATE bool _skcc_wgsl_ptr_atomic(_skcc_wgsl_wg_t* c, uint32_t ptr) {
     _skcc_tg_t* g = &c->g;
     const _skcc_spv_inst_t* i = _skcc_wgsl_def(c, ptr);
     if (i->op == _SKCC_SPV_OP_VARIABLE) {
-        return c->atomic_var[i->id] && !_skcc_tg_is_aggregate(&c->g, _skcc_tg_pointee(g, i->type)->id);
+        return c->atomic.var[i->id] && !_skcc_tg_is_aggregate(&c->g, _skcc_tg_pointee(g, i->type)->id);
     }
     if (i->op != _SKCC_SPV_OP_ACCESS_CHAIN) {
         return false;
     }
-    bool at = c->atomic_var[_skcc_tg_root_var(g, ptr)];
+    bool at = c->atomic.var[_skcc_tg_root_var(g, ptr)];
     uint32_t type = _skcc_tg_pointee(g, _skcc_tg_type(g, i->ops[0])->id)->id;
     for (int k = 1; k < i->num_ops; k++) {
         const _skcc_spv_inst_t* t = _skcc_wgsl_def(c, type);
@@ -23513,20 +23689,23 @@ _SKCC_PRIVATE void _skcc_wgsl_atomic(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t*
         _skcc_wgsl_need(c, "image atomics", false);
         return;
     }
-    _skcc_str_t ptr = _skcc_str_fmt(g->a, "&%.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)));
+    _skcc_str_t p0 = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+    _skcc_str_t ptr = _skcc_str_fmt(g->a, "&%.*s", _SKCC_STR_ARG(p0));
     if (i->op == _SKCC_SPV_OP_ATOMIC_COMPARE_EXCHANGE) {
         // strong compare-exchange from the weak one; the result is the old value
         _skcc_str_t cmp = _skcc_tg_shared(g, i->ops[5], _SKCC_TG_PREC_EQ + 1);
         _skcc_str_t name = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
+        _skcc_str_t val = _skcc_wgsl_arg(c, i->ops[4]);
         _skcc_tg_line(g, "for (;;) { let _r = atomicCompareExchangeWeak(%.*s, %.*s, %.*s); %.*s = _r.old_value; if (_r.exchanged || (_r.old_value != %.*s)) { break; } }",
-            _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(cmp), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[4])), _SKCC_STR_ARG(name), _SKCC_STR_ARG(cmp));
+            _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(cmp), _SKCC_STR_ARG(val), _SKCC_STR_ARG(name), _SKCC_STR_ARG(cmp));
         return;
     }
-    _skcc_tg_custom_decl(g, i, _skcc_str_fmt(g->a, "%s(%.*s, %.*s)", _skcc_wgsl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[3]))));
+    _skcc_str_t val = _skcc_wgsl_arg(c, i->ops[3]);
+    _skcc_tg_custom_decl(g, i, _skcc_str_fmt(g->a, "%s(%.*s, %.*s)", _skcc_wgsl_atomic_name(i->op), _SKCC_STR_ARG(ptr), _SKCC_STR_ARG(val)));
 }
 
 // type name; atomic: integer scalars (also in arrays) become atomic<T>
-_SKCC_PRIVATE _skcc_str_t _skcc_wgsl_type_str(_skcc_wgsl_wg_t* c, uint32_t type, bool _skcc_wgsl_atomic) {
+_SKCC_PRIVATE _skcc_str_t _skcc_wgsl_type_str(_skcc_wgsl_wg_t* c, uint32_t type, bool atomic) {
     _skcc_tg_t* g = &c->g;
     const _skcc_spv_inst_t* t = _skcc_wgsl_def(c, type);
     switch (t ? t->op : 0) {
@@ -23534,7 +23713,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_type_str(_skcc_wgsl_wg_t* c, uint32_t type,
         case _SKCC_SPV_OP_TYPE_BOOL:
         case _SKCC_SPV_OP_TYPE_FLOAT: return _skcc_str_from_cstr(_skcc_wgsl_scalar_name(c, type));
         case _SKCC_SPV_OP_TYPE_INT:
-            return _skcc_wgsl_atomic ? _skcc_str_fmt(g->a, "atomic<%s>", _skcc_wgsl_scalar_name(c, type)) : _skcc_str_from_cstr(_skcc_wgsl_scalar_name(c, type));
+            return atomic ? _skcc_str_fmt(g->a, "atomic<%s>", _skcc_wgsl_scalar_name(c, type)) : _skcc_str_from_cstr(_skcc_wgsl_scalar_name(c, type));
         case _SKCC_SPV_OP_TYPE_VECTOR: {
             const char* s = _skcc_wgsl_scalar_name(c, type);
             if (s[0] == 'b') {
@@ -23547,9 +23726,13 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_type_str(_skcc_wgsl_wg_t* c, uint32_t type,
             return _skcc_str_fmt(g->a, "mat%ux%df", t->ops[1], _skcc_tg_vec_size(g, t->ops[0]));
         case _SKCC_SPV_OP_TYPE_ARRAY: {
             uint32_t n = _skcc_tg_const_u32_val(g, t->ops[1], 1);
-            return _skcc_str_fmt(g->a, "array<%.*s, %u>", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, t->ops[0], _skcc_wgsl_atomic)), n);
+            _skcc_str_t et = _skcc_wgsl_type_str(c, t->ops[0], atomic);
+            return _skcc_str_fmt(g->a, "array<%.*s, %u>", _SKCC_STR_ARG(et), n);
         }
-        case _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY: return _skcc_str_fmt(g->a, "array<%.*s>", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, t->ops[0], _skcc_wgsl_atomic)));
+        case _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY: {
+            _skcc_str_t et = _skcc_wgsl_type_str(c, t->ops[0], atomic);
+            return _skcc_str_fmt(g->a, "array<%.*s>", _SKCC_STR_ARG(et));
+        }
         case _SKCC_SPV_OP_TYPE_STRUCT: return _skcc_tg_name(g, t->id);
         default:
             _skcc_tg_error(g, "internal error: type %s in WGSL output", t ? _skcc_spv_op_name(t->op) : "?");
@@ -23562,7 +23745,8 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_type_name(_skcc_tg_t* g, uint32_t type) {
 }
 
 _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_decl(_skcc_tg_t* g, uint32_t type, _skcc_str_t name) {
-    return _skcc_str_fmt(g->a, "var %.*s : %.*s", _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_wgsl_type_str(_SKCC_WGSL_CTX(g), type, false)));
+    _skcc_str_t tn = _skcc_wgsl_type_str(_SKCC_WGSL_CTX(g), type, false);
+    return _skcc_str_fmt(g->a, "var %.*s : %.*s", _SKCC_STR_ARG(name), _SKCC_STR_ARG(tn));
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_constant(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
@@ -23575,7 +23759,8 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_constant(_skcc_tg_t* g, const _skcc_spv
         return r.expr;
     }
     // null and undef: the zero value
-    return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s()", _SKCC_STR_ARG(_skcc_wgsl_type_str(_SKCC_WGSL_CTX(g), i->type, false)));
+    _skcc_str_t tn = _skcc_wgsl_type_str(_SKCC_WGSL_CTX(g), i->type, false);
+    return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s()", _SKCC_STR_ARG(tn));
 }
 
 // initializer of a module scope constant
@@ -23583,14 +23768,19 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_const_init(_skcc_wgsl_wg_t* c, uint32_t id)
     _skcc_tg_t* g = &c->g;
     const _skcc_spv_inst_t* i = _skcc_wgsl_def(c, id);
     if (!_skcc_tg_is_aggregate(&c->g, i->type) || (i->op != _SKCC_SPV_OP_CONSTANT_COMPOSITE)) {
-        return (i->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) || !_skcc_tg_is_aggregate(&c->g, i->type) ? _skcc_tg_value(g, id).s
-                                                                                : _skcc_str_fmt(g->a, "%.*s()", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, i->type, false)));
+        if ((i->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) || !_skcc_tg_is_aggregate(&c->g, i->type)) {
+            return _skcc_tg_value(g, id).s;
+        }
+        _skcc_str_t tn = _skcc_wgsl_type_str(c, i->type, false);
+        return _skcc_str_fmt(g->a, "%.*s()", _SKCC_STR_ARG(tn));
     }
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, g->a);
-    _skcc_sb_printf(&sb, "%.*s(", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, i->type, false)));
+    _skcc_str_t tn = _skcc_wgsl_type_str(c, i->type, false);
+    _skcc_sb_printf(&sb, "%.*s(", _SKCC_STR_ARG(tn));
     for (int k = 0; k < i->num_ops; k++) {
-        _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(_skcc_wgsl_const_init(c, i->ops[k])));
+        _skcc_str_t e = _skcc_wgsl_const_init(c, i->ops[k]);
+        _skcc_sb_printf(&sb, "%s%.*s", k ? ", " : "", _SKCC_STR_ARG(e));
     }
     _skcc_sb_putc(&sb, ')');
     return _skcc_sb_str(&sb);
@@ -23605,7 +23795,9 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_as_int(_skcc_wgsl_wg_t* c, uint32_t id, uin
     if ((from == to) || (_skcc_tg_is_signed(g, from) == _skcc_tg_is_signed(g, to)) || _skcc_tg_is_float(g, from)) {
         return _skcc_tg_operand(g, id, min_prec);
     }
-    return _skcc_str_fmt(g->a, "bitcast<%.*s>(%.*s)", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, to, false)), _SKCC_STR_ARG(_skcc_wgsl_arg(c, id)));
+    _skcc_str_t tn = _skcc_wgsl_type_str(c, to, false);
+    _skcc_str_t a = _skcc_wgsl_arg(c, id);
+    return _skcc_str_fmt(g->a, "bitcast<%.*s>(%.*s)", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(a));
 }
 
 // integer type with the size of type and the given signedness
@@ -23636,10 +23828,12 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_to_result(_skcc_wgsl_wg_t* c, _skcc_tg_
     if ((op_type == result) || (_skcc_tg_is_signed(&c->g, op_type) == _skcc_tg_is_signed(&c->g, result))) {
         return e;
     }
-    return _skcc_tg_fmt(&c->g, _SKCC_TG_PREC_POSTFIX, "bitcast<%.*s>(%.*s)", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, result, false)), _SKCC_STR_ARG(e.s));
+    _skcc_str_t tn = _skcc_wgsl_type_str(c, result, false);
+    return _skcc_tg_fmt(&c->g, _SKCC_TG_PREC_POSTFIX, "bitcast<%.*s>(%.*s)", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(e.s));
 }
 
-_SKCC_PRIVATE bool _skcc_wgsl_binop_expr(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i, _skcc_tg_expr_t* out) {
+// binary operators from a table; not ok for other instructions
+_SKCC_PRIVATE _skcc_tg_expr_res_t _skcc_wgsl_binop_expr(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i) {
     static const struct {
         uint16_t op;
         const char* text;
@@ -23672,27 +23866,28 @@ _SKCC_PRIVATE bool _skcc_wgsl_binop_expr(_skcc_wgsl_wg_t* c, const _skcc_spv_ins
         }
         int p = ops[k].prec;
         uint32_t t0 = _skcc_wgsl_def(c, i->ops[0])->type;
+        _skcc_tg_expr_t e;
         switch (ops[k].kind) {
-            case 'a': *out = _skcc_wgsl_binop(c, i, ops[k].text, p, p, p + 1, 0, 0); break;
-            case 'i': *out = _skcc_wgsl_binop(c, i, ops[k].text, p, p, p + 1, i->type, i->type); break;
+            case 'a': e = _skcc_wgsl_binop(c, i, ops[k].text, p, p, p + 1, 0, 0); break;
+            case 'i': e = _skcc_wgsl_binop(c, i, ops[k].text, p, p, p + 1, i->type, i->type); break;
             case 's':
             case 'u': {
                 uint32_t ot = _skcc_wgsl_int_type(c, i->type, ops[k].kind == 's');
-                *out = _skcc_wgsl_to_result(c, _skcc_wgsl_binop(c, i, ops[k].text, p, p, p + 1, ot, ot), ot, i->type);
+                e = _skcc_wgsl_to_result(c, _skcc_wgsl_binop(c, i, ops[k].text, p, p, p + 1, ot, ot), ot, i->type);
                 break;
             }
-            case 'b': *out = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_UNARY, _SKCC_TG_PREC_UNARY, i->type, i->type); break;
-            case 'r': *out = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_SHIFT, _SKCC_TG_PREC_SHIFT, 0, 0); break;
-            case 'e': *out = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_SHIFT, _SKCC_TG_PREC_SHIFT, t0, t0); break;
+            case 'b': e = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_UNARY, _SKCC_TG_PREC_UNARY, i->type, i->type); break;
+            case 'r': e = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_SHIFT, _SKCC_TG_PREC_SHIFT, 0, 0); break;
+            case 'e': e = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_SHIFT, _SKCC_TG_PREC_SHIFT, t0, t0); break;
             default: {
                 uint32_t ot = _skcc_wgsl_int_type(c, t0, ops[k].kind == 'S');
-                *out = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_SHIFT, _SKCC_TG_PREC_SHIFT, ot, ot);
+                e = _skcc_wgsl_binop(c, i, ops[k].text, p, _SKCC_TG_PREC_SHIFT, _SKCC_TG_PREC_SHIFT, ot, ot);
                 break;
             }
         }
-        return true;
+        return (_skcc_tg_expr_res_t){ .ok = true, .expr = e };
     }
-    return false;
+    return (_skcc_tg_expr_res_t){ .ok = false };
 }
 
 // shift: the shift amount is u32; logical and arithmetic shifts by the operand type
@@ -23704,9 +23899,16 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_shift(_skcc_wgsl_wg_t* c, const _skcc_s
     _skcc_str_t a = _skcc_wgsl_as_int(c, i->ops[0], ot, _SKCC_TG_PREC_UNARY);
     uint32_t bt = _skcc_wgsl_def(c, i->ops[1])->type;
     _skcc_tg_u32_t k = _skcc_tg_const_u32(g, i->ops[1]);
-    _skcc_str_t b = (_skcc_tg_is_signed(g, bt) && (_skcc_tg_vec_size(g, bt) == 1) && k.ok) ? _skcc_str_fmt(g->a, "%uu", k.val)
-              : _skcc_tg_is_signed(g, bt) ? _skcc_str_fmt(g->a, "%.*s(%.*s)", _SKCC_STR_ARG(_skcc_wgsl_with_size(c, bt, "u32")), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])))
-                                    : _skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_UNARY);
+    _skcc_str_t b;
+    if (_skcc_tg_is_signed(g, bt) && (_skcc_tg_vec_size(g, bt) == 1) && k.ok) {
+        b = _skcc_str_fmt(g->a, "%uu", k.val);
+    } else if (_skcc_tg_is_signed(g, bt)) {
+        _skcc_str_t ut = _skcc_wgsl_with_size(c, bt, "u32");
+        _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[1]);
+        b = _skcc_str_fmt(g->a, "%.*s(%.*s)", _SKCC_STR_ARG(ut), _SKCC_STR_ARG(v));
+    } else {
+        b = _skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_UNARY);
+    }
     const char* op = (i->op == _SKCC_SPV_OP_SHIFT_LEFT_LOGICAL) ? "<<" : ">>";
     _skcc_tg_expr_t e = _skcc_tg_fmt(g, _SKCC_TG_PREC_SHIFT, "%.*s %s %.*s", _SKCC_STR_ARG(a), op, _SKCC_STR_ARG(b));
     return _skcc_wgsl_to_result(c, e, ot, t);
@@ -23746,27 +23948,40 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_first_comps(_skcc_wgsl_wg_t* c, uint32_t id
         const char* s = _skcc_wgsl_scalar_name(c, i->type);
         return _skcc_tg_call(&c->g, (n == 1) ? s : _skcc_str_fmt(c->g.a, "vec%d%c", n, s[0] == 'f' ? 'f' : s[0]).ptr, i->ops, n).s;
     }
-    return _skcc_str_fmt(c->g.a, "%.*s.%.*s", _SKCC_STR_ARG(_skcc_tg_operand(&c->g, id, _SKCC_TG_PREC_POSTFIX)), _SKCC_STR_ARG(_skcc_wgsl_swz(n)));
+    _skcc_str_t v = _skcc_tg_operand(&c->g, id, _SKCC_TG_PREC_POSTFIX);
+    _skcc_str_t swz = _skcc_wgsl_swz(n);
+    return _skcc_str_fmt(c->g.a, "%.*s.%.*s", _SKCC_STR_ARG(v), _SKCC_STR_ARG(swz));
 }
 
+// texture coordinates and the divisor of a projective coordinate
+typedef struct {
+    _skcc_str_t s;
+    _skcc_str_t q;              // proj: the divisor, else ""
+} _skcc_wgsl_coord_t;
+
 // coordinates: "c" or "c.xy, i32(round(c.z))" for arrays (float), "c.xy, c.z" (integer);
-// proj: divided by the last component, q gets the divisor
-_SKCC_PRIVATE _skcc_str_t _skcc_wgsl_coords(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* it, uint32_t id, bool proj, bool integer, _skcc_str_t* q) {
+// proj: divided by the last component
+_SKCC_PRIVATE _skcc_wgsl_coord_t _skcc_wgsl_coords(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* it, uint32_t id, bool proj, bool integer) {
     _skcc_tg_t* g = &c->g;
     int n = _skcc_wgsl_coord_dims(it);
+    _skcc_str_t swz = _skcc_wgsl_swz(n);
+    const char* last = _skcc_tg_comp_name((uint32_t)n);
     if (proj) {
         _skcc_str_t cs = _skcc_tg_shared(g, id, _SKCC_TG_PREC_POSTFIX);
-        *q = _skcc_str_fmt(g->a, "%.*s.%s", _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n));
-        return _skcc_str_fmt(g->a, "%.*s.%.*s / %.*s", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(_skcc_wgsl_swz(n)), _SKCC_STR_ARG(*q));
+        _skcc_str_t q = _skcc_str_fmt(g->a, "%.*s.%s", _SKCC_STR_ARG(cs), last);
+        return (_skcc_wgsl_coord_t){
+            .s = _skcc_str_fmt(g->a, "%.*s.%.*s / %.*s", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(q)),
+            .q = q,
+        };
     }
     if (it->ops[3] == 0) {
-        return _skcc_wgsl_first_comps(c, id, n);
+        return (_skcc_wgsl_coord_t){ .s = _skcc_wgsl_first_comps(c, id, n), .q = _SKCC_STR("") };
     }
     _skcc_str_t cs = _skcc_tg_shared(g, id, _SKCC_TG_PREC_POSTFIX);
     if (integer) {
-        return _skcc_str_fmt(g->a, "%.*s.%.*s, %.*s.%s", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(_skcc_wgsl_swz(n)), _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n));
+        return (_skcc_wgsl_coord_t){ .s = _skcc_str_fmt(g->a, "%.*s.%.*s, %.*s.%s", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(cs), last), .q = _SKCC_STR("") };
     }
-    return _skcc_str_fmt(g->a, "%.*s.%.*s, i32(round(%.*s.%s))", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(_skcc_wgsl_swz(n)), _SKCC_STR_ARG(cs), _skcc_tg_comp_name((uint32_t)n));
+    return (_skcc_wgsl_coord_t){ .s = _skcc_str_fmt(g->a, "%.*s.%.*s, i32(round(%.*s.%s))", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(cs), last), .q = _SKCC_STR("") };
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i) {
@@ -23782,14 +23997,16 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const 
         _skcc_wgsl_need(c, "sampling integer textures", false);
     }
     _skcc_tg_tex_smp_t ts = _skcc_tg_tex_smp(&c->g, i->ops[0]);
-    _skcc_str_t tex = ts.tex, smp = ts.smp, q = _SKCC_STR("");
-    _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], proj, false, &q);
+    _skcc_str_t tex = ts.tex, smp = ts.smp;
+    _skcc_wgsl_coord_t cr = _skcc_wgsl_coords(c, it, i->ops[1], proj, false);
+    _skcc_str_t coord = cr.s;
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, g->a);
     if (dref) {
         _skcc_str_t ref = _skcc_wgsl_arg(c, i->ops[2]);
         if (proj) {
-            ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL)), _SKCC_STR_ARG(q));
+            _skcc_str_t r = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL);
+            ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(r), _SKCC_STR_ARG(cr.q));
         }
         const char* fn = (explicit_lod || io.lod) ? "textureSampleCompareLevel" : "textureSampleCompare";
         _skcc_sb_printf(&sb, "%s(%.*s, %.*s, %.*s, %.*s", fn, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
@@ -23797,15 +24014,20 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const 
         const char* fn = io.lod ? "textureSampleLevel" : io.dx ? "textureSampleGrad" : io.bias ? "textureSampleBias" : "textureSample";
         _skcc_sb_printf(&sb, "%s(%.*s, %.*s, %.*s", fn, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
         if (io.lod) {
-            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_wgsl_arg(c, io.lod)));
+            _skcc_str_t lod = _skcc_wgsl_arg(c, io.lod);
+            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(lod));
         } else if (io.dx) {
-            _skcc_sb_printf(&sb, ", %.*s, %.*s", _SKCC_STR_ARG(_skcc_wgsl_arg(c, io.dx)), _SKCC_STR_ARG(_skcc_wgsl_arg(c, io.dy)));
+            _skcc_str_t dx = _skcc_wgsl_arg(c, io.dx);
+            _skcc_str_t dy = _skcc_wgsl_arg(c, io.dy);
+            _skcc_sb_printf(&sb, ", %.*s, %.*s", _SKCC_STR_ARG(dx), _SKCC_STR_ARG(dy));
         } else if (io.bias) {
-            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_wgsl_arg(c, io.bias)));
+            _skcc_str_t bias = _skcc_wgsl_arg(c, io.bias);
+            _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(bias));
         }
     }
     if (io.offset) {
-        _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_wgsl_arg(c, io.offset)));
+        _skcc_str_t off = _skcc_wgsl_arg(c, io.offset);
+        _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
     }
     _skcc_sb_putc(&sb, ')');
     return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
@@ -23821,7 +24043,11 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_query(_skcc_wgsl_wg_t* c, const _
     if (i->op == _SKCC_SPV_OP_IMAGE_QUERY_SAMPLES) {
         return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "i32(textureNumSamples(%.*s))", _SKCC_STR_ARG(tex));
     }
-    _skcc_str_t lod = (i->op == _SKCC_SPV_OP_IMAGE_QUERY_SIZE_LOD) ? _skcc_str_fmt(g->a, ", %.*s", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1]))) : _SKCC_STR("");
+    _skcc_str_t lod = _SKCC_STR("");
+    if (i->op == _SKCC_SPV_OP_IMAGE_QUERY_SIZE_LOD) {
+        _skcc_str_t lv = _skcc_wgsl_arg(c, i->ops[1]);
+        lod = _skcc_str_fmt(g->a, ", %.*s", _SKCC_STR_ARG(lv));
+    }
     int n = (it->ops[1] == _SKCC_SPV_DIM_CUBE) ? 2 : _skcc_wgsl_coord_dims(it);
     _skcc_str_t dims = _skcc_str_fmt(g->a, "textureDimensions(%.*s%.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(lod));
     _skcc_str_t dt = (n == 1) ? _SKCC_STR("i32") : _skcc_str_fmt(g->a, "vec%di", n);
@@ -23833,25 +24059,29 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_query(_skcc_wgsl_wg_t* c, const _
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_op(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
-    _skcc_str_t tex, smp, q;
+    _skcc_str_t tex, smp;
     switch (i->op) {
         case _SKCC_SPV_OP_IMAGE_FETCH: {
             _skcc_tg_img_ops_t io = _skcc_tg_image_ops(g, i, 2);
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
             tex = _skcc_tg_tex_smp(&c->g, i->ops[0]).tex;
-            _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], false, true, &q);
+            _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], false, true).s;
             if (io.offset) {
                 if (it->ops[3] != 0) {
                     _skcc_wgsl_need(c, "texelFetchOffset on array textures", false);
                 }
-                coord = _skcc_str_fmt(g->a, "%.*s + %.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_ADD)), _SKCC_STR_ARG(_skcc_tg_operand(g, io.offset, _SKCC_TG_PREC_ADD + 1)));
+                _skcc_str_t base = _skcc_tg_operand(g, i->ops[1], _SKCC_TG_PREC_ADD);
+                _skcc_str_t off = _skcc_tg_operand(g, io.offset, _SKCC_TG_PREC_ADD + 1);
+                coord = _skcc_str_fmt(g->a, "%.*s + %.*s", _SKCC_STR_ARG(base), _SKCC_STR_ARG(off));
             }
             _skcc_str_t last = io.sample ? _skcc_wgsl_arg(c, io.sample) : io.lod ? _skcc_wgsl_arg(c, io.lod) : _SKCC_STR("0i");
             return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "textureLoad(%.*s, %.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(last));
         }
         case _SKCC_SPV_OP_IMAGE_READ: {
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "textureLoad(%.*s, %.*s)", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_wgsl_coords(c, it, i->ops[1], false, true, &q)));
+            _skcc_str_t img = _skcc_wgsl_arg(c, i->ops[0]);
+            _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], false, true).s;
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "textureLoad(%.*s, %.*s)", _SKCC_STR_ARG(img), _SKCC_STR_ARG(coord));
         }
         case _SKCC_SPV_OP_IMAGE_GATHER:
         case _SKCC_SPV_OP_IMAGE_DREF_GATHER: {
@@ -23860,17 +24090,19 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_op(_skcc_wgsl_wg_t* c, const _skc
             tex = ts.tex;
             smp = ts.smp;
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
-            _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], false, false, &q);
+            _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], false, false).s;
             _skcc_strbuf_t sb;
             _skcc_sb_init(&sb, g->a);
             if (i->op == _SKCC_SPV_OP_IMAGE_DREF_GATHER) {
-                _skcc_sb_printf(&sb, "textureGatherCompare(%.*s, %.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])));
+                _skcc_str_t ref = _skcc_wgsl_arg(c, i->ops[2]);
+                _skcc_sb_printf(&sb, "textureGatherCompare(%.*s, %.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
             } else {
                 uint32_t comp = _skcc_tg_const_u32(g, i->ops[2]).val;
                 _skcc_sb_printf(&sb, "textureGather(%ui, %.*s, %.*s, %.*s", comp & 3, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
             }
             if (io.offset) {
-                _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(_skcc_wgsl_arg(c, io.offset)));
+                _skcc_str_t off = _skcc_wgsl_arg(c, io.offset);
+                _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
             }
             _skcc_sb_putc(&sb, ')');
             return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
@@ -23909,29 +24141,36 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_float_class(_skcc_wgsl_wg_t* c, const _
     _skcc_tg_t* g = &c->g;
     uint32_t t = _skcc_wgsl_def(c, i->ops[0])->type;
     _skcc_str_t ut = _skcc_wgsl_with_size(c, t, "u32");
-    _skcc_str_t bits = _skcc_str_fmt(g->a, "(bitcast<%.*s>(%.*s) & %.*s)", _SKCC_STR_ARG(ut), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_wgsl_splat(c, t, "u32", "0x7fffffffu")));
+    _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[0]);
+    _skcc_str_t mask = _skcc_wgsl_splat(c, t, "u32", "0x7fffffffu");
+    _skcc_str_t bits = _skcc_str_fmt(g->a, "(bitcast<%.*s>(%.*s) & %.*s)", _SKCC_STR_ARG(ut), _SKCC_STR_ARG(v), _SKCC_STR_ARG(mask));
     const char* op = (i->op == _SKCC_SPV_OP_IS_NAN) ? ">" : "==";
-    return _skcc_tg_fmt(g, _SKCC_TG_PREC_EQ, "%.*s %s %.*s", _SKCC_STR_ARG(bits), op, _SKCC_STR_ARG(_skcc_wgsl_splat(c, t, "u32", "0x7f800000u")));
+    _skcc_str_t inf = _skcc_wgsl_splat(c, t, "u32", "0x7f800000u");
+    return _skcc_tg_fmt(g, _SKCC_TG_PREC_EQ, "%.*s %s %.*s", _SKCC_STR_ARG(bits), op, _SKCC_STR_ARG(inf));
 }
 
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_expr(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
     _skcc_wgsl_wg_t* c = _SKCC_WGSL_CTX(g);
-    _skcc_tg_expr_t e;
-    if (_skcc_wgsl_binop_expr(c, i, &e)) {
-        return e;
+    _skcc_tg_expr_res_t bin = _skcc_wgsl_binop_expr(c, i);
+    if (bin.ok) {
+        return bin.expr;
     }
     switch (i->op) {
         case _SKCC_SPV_OP_LOAD:
             if (_skcc_wgsl_ptr_atomic(c, i->ops[0])) {
-                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "atomicLoad(&%.*s)", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)));
+                _skcc_str_t p = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "atomicLoad(&%.*s)", _SKCC_STR_ARG(p));
             }
             _skcc_wgsl_need(c, "copying values with atomic members", !_skcc_wgsl_has_atomics(c, i->type));
             return _skcc_tg_value(g, i->ops[0]);
         case _SKCC_SPV_OP_SAMPLED_IMAGE:
         case _SKCC_SPV_OP_IMAGE:
             return _skcc_tg_value(g, i->ops[0]);
-        case _SKCC_SPV_OP_BITCAST:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "bitcast<%.*s>(%.*s)", _SKCC_STR_ARG(_skcc_wgsl_type_str(c, i->type, false)), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])));
+        case _SKCC_SPV_OP_BITCAST: {
+            _skcc_str_t tn = _skcc_wgsl_type_str(c, i->type, false);
+            _skcc_str_t a = _skcc_wgsl_arg(c, i->ops[0]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "bitcast<%.*s>(%.*s)", _SKCC_STR_ARG(tn), _SKCC_STR_ARG(a));
+        }
         case _SKCC_SPV_OP_LOGICAL_AND:
         case _SKCC_SPV_OP_LOGICAL_OR:
             return _skcc_wgsl_logical(c, i);
@@ -23940,15 +24179,23 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_expr(_skcc_tg_t* g, const _skcc_spv_ins
         case _SKCC_SPV_OP_SHIFT_RIGHT_ARITHMETIC:
             return _skcc_wgsl_shift(c, i);
         case _SKCC_SPV_OP_F_NEGATE:
-        case _SKCC_SPV_OP_S_NEGATE:
+        case _SKCC_SPV_OP_S_NEGATE: {
             if ((i->op == _SKCC_SPV_OP_S_NEGATE) && !_skcc_tg_is_signed(g, i->type)) {
-                return _skcc_tg_fmt(g, _SKCC_TG_PREC_ADD, "%.*s - %.*s", _SKCC_STR_ARG(_skcc_wgsl_splat(c, i->type, "u32", "0u")), _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_MUL)));
+                _skcc_str_t zero = _skcc_wgsl_splat(c, i->type, "u32", "0u");
+                _skcc_str_t a = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_MUL);
+                return _skcc_tg_fmt(g, _SKCC_TG_PREC_ADD, "%.*s - %.*s", _SKCC_STR_ARG(zero), _SKCC_STR_ARG(a));
             }
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "-%.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)));
-        case _SKCC_SPV_OP_NOT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "~%.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)));
-        case _SKCC_SPV_OP_LOGICAL_NOT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "!%.*s", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)));
+            _skcc_str_t a = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "-%.*s", _SKCC_STR_ARG(a));
+        }
+        case _SKCC_SPV_OP_NOT: {
+            _skcc_str_t a = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "~%.*s", _SKCC_STR_ARG(a));
+        }
+        case _SKCC_SPV_OP_LOGICAL_NOT: {
+            _skcc_str_t a = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_UNARY, "!%.*s", _SKCC_STR_ARG(a));
+        }
         case _SKCC_SPV_OP_IS_NAN:
         case _SKCC_SPV_OP_IS_INF:
             return _skcc_wgsl_float_class(c, i);
@@ -23968,13 +24215,20 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_expr(_skcc_tg_t* g, const _skcc_spv_ins
             _skcc_tg_expr_t r = _skcc_tg_call1(g, "countOneBits", i->ops[0]);
             return _skcc_wgsl_to_result(c, r, _skcc_wgsl_def(c, i->ops[0])->type, i->type);
         }
-        case _SKCC_SPV_OP_BIT_FIELD_INSERT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "insertBits(%.*s, %.*s, u32(%.*s), u32(%.*s))", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])),
-                _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[3])));
+        case _SKCC_SPV_OP_BIT_FIELD_INSERT: {
+            _skcc_str_t base = _skcc_wgsl_arg(c, i->ops[0]);
+            _skcc_str_t ins = _skcc_wgsl_arg(c, i->ops[1]);
+            _skcc_str_t off = _skcc_wgsl_arg(c, i->ops[2]);
+            _skcc_str_t bits = _skcc_wgsl_arg(c, i->ops[3]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "insertBits(%.*s, %.*s, u32(%.*s), u32(%.*s))", _SKCC_STR_ARG(base), _SKCC_STR_ARG(ins), _SKCC_STR_ARG(off), _SKCC_STR_ARG(bits));
+        }
         case _SKCC_SPV_OP_BIT_FIELD_S_EXTRACT:
-        case _SKCC_SPV_OP_BIT_FIELD_U_EXTRACT:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "extractBits(%.*s, u32(%.*s), u32(%.*s))", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])),
-                _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])));
+        case _SKCC_SPV_OP_BIT_FIELD_U_EXTRACT: {
+            _skcc_str_t base = _skcc_wgsl_arg(c, i->ops[0]);
+            _skcc_str_t off = _skcc_wgsl_arg(c, i->ops[1]);
+            _skcc_str_t bits = _skcc_wgsl_arg(c, i->ops[2]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "extractBits(%.*s, u32(%.*s), u32(%.*s))", _SKCC_STR_ARG(base), _SKCC_STR_ARG(off), _SKCC_STR_ARG(bits));
+        }
         case _SKCC_SPV_OP_DPDX: return _skcc_tg_call1(g, "dpdx", i->ops[0]);
         case _SKCC_SPV_OP_DPDY: return _skcc_tg_call1(g, "dpdy", i->ops[0]);
         case _SKCC_SPV_OP_DPDX_FINE: return _skcc_tg_call1(g, "dpdxFine", i->ops[0]);
@@ -23988,9 +24242,12 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_expr(_skcc_tg_t* g, const _skcc_spv_ins
             return _skcc_wgsl_ext_inst(c, i);
         case _SKCC_SPV_OP_IMAGE_TEXEL_POINTER:
             return _skcc_tg_mk(_SKCC_STR("INVALID"), _SKCC_TG_PREC_PRIMARY);
-        case _SKCC_SPV_OP_ARRAY_LENGTH:
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "arrayLength(&%.*s.%.*s)", _SKCC_STR_ARG(_skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX)),
-                _SKCC_STR_ARG(_skcc_tg_member_name(g, _skcc_tg_pointee(g, _skcc_tg_type(g, i->ops[0])->id)->id, (int)i->ops[1])));
+        case _SKCC_SPV_OP_ARRAY_LENGTH: {
+            _skcc_str_t buf = _skcc_tg_operand(g, i->ops[0], _SKCC_TG_PREC_POSTFIX);
+            uint32_t st = _skcc_tg_pointee(g, _skcc_tg_type(g, i->ops[0])->id)->id;
+            _skcc_str_t mn = _skcc_tg_member_name(g, st, (int)i->ops[1]);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "arrayLength(&%.*s.%.*s)", _SKCC_STR_ARG(buf), _SKCC_STR_ARG(mn));
+        }
         default:
             break;
     }
@@ -24048,17 +24305,21 @@ _SKCC_PRIVATE void _skcc_wgsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
             }
             _skcc_str_t p = _skcc_tg_value(g, i->ops[0]).s;
             if (_skcc_wgsl_ptr_atomic(c, i->ops[0])) {
-                _skcc_tg_line(g, "atomicStore(&%.*s, %.*s);", _SKCC_STR_ARG(p), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])));
+                _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[1]);
+                _skcc_tg_line(g, "atomicStore(&%.*s, %.*s);", _SKCC_STR_ARG(p), _SKCC_STR_ARG(v));
                 return;
             }
             _skcc_wgsl_need(c, "copying values with atomic members", !_skcc_wgsl_has_atomics(c, _skcc_wgsl_def(c, i->ops[1])->type));
-            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(p), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])));
+            _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[1]);
+            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(p), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_IMAGE_WRITE: {
-            _skcc_str_t q;
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
-            _skcc_tg_line(g, "textureStore(%.*s, %.*s, %.*s);", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])), _SKCC_STR_ARG(_skcc_wgsl_coords(c, it, i->ops[1], false, true, &q)), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])));
+            _skcc_str_t img = _skcc_wgsl_arg(c, i->ops[0]);
+            _skcc_str_t coord = _skcc_wgsl_coords(c, it, i->ops[1], false, true).s;
+            _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[2]);
+            _skcc_tg_line(g, "textureStore(%.*s, %.*s, %.*s);", _SKCC_STR_ARG(img), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_CONTROL_BARRIER:
@@ -24070,25 +24331,30 @@ _SKCC_PRIVATE void _skcc_wgsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
         case _SKCC_SPV_OP_COMPOSITE_INSERT: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _skcc_wgsl_arg(c, i->ops[1]));
             _skcc_tg_access_t lhs = _skcc_tg_access(g, name, i->type, &i->ops[2], i->num_ops - 2, true);
-            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(lhs.s), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])));
+            _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[0]);
+            _skcc_tg_line(g, "%.*s = %.*s;", _SKCC_STR_ARG(lhs.s), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_VECTOR_INSERT_DYNAMIC: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _skcc_wgsl_arg(c, i->ops[0]));
-            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])));
+            _skcc_str_t index = _skcc_wgsl_arg(c, i->ops[2]);
+            _skcc_str_t v = _skcc_wgsl_arg(c, i->ops[1]);
+            _skcc_tg_line(g, "%.*s[%.*s] = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(index), _SKCC_STR_ARG(v));
             return;
         }
         case _SKCC_SPV_OP_SELECT: {
             _skcc_str_t name = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
-            _skcc_tg_line(g, "if (%.*s) { %.*s = %.*s; } else { %.*s = %.*s; }", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[0])), _SKCC_STR_ARG(name), _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[1])), _SKCC_STR_ARG(name),
-                _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])));
+            _skcc_str_t cond = _skcc_wgsl_arg(c, i->ops[0]);
+            _skcc_str_t a = _skcc_wgsl_arg(c, i->ops[1]);
+            _skcc_str_t b = _skcc_wgsl_arg(c, i->ops[2]);
+            _skcc_tg_line(g, "if (%.*s) { %.*s = %.*s; } else { %.*s = %.*s; }", _SKCC_STR_ARG(cond), _SKCC_STR_ARG(name), _SKCC_STR_ARG(a), _SKCC_STR_ARG(name), _SKCC_STR_ARG(b));
             return;
         }
         case _SKCC_SPV_OP_EXT_INST: {
             _skcc_str_t n = _skcc_tg_custom_decl(g, i, _SKCC_STR(""));
             bool modf = i->ops[1] == _SKCC_SPV_GLSL_MODF_STRUCT;
-            _skcc_tg_line(g, "{ let _r = %s(%.*s); %.*s._m0 = _r.fract; %.*s._m1 = _r.%s; }", modf ? "modf" : "frexp", _SKCC_STR_ARG(_skcc_wgsl_arg(c, i->ops[2])), _SKCC_STR_ARG(n), _SKCC_STR_ARG(n),
-                modf ? "whole" : "exp");
+            _skcc_str_t a = _skcc_wgsl_arg(c, i->ops[2]);
+            _skcc_tg_line(g, "{ let _r = %s(%.*s); %.*s._m0 = _r.fract; %.*s._m1 = _r.%s; }", modf ? "modf" : "frexp", _SKCC_STR_ARG(a), _SKCC_STR_ARG(n), _SKCC_STR_ARG(n), modf ? "whole" : "exp");
             return;
         }
         default:
@@ -24103,21 +24369,21 @@ _SKCC_PRIVATE void _skcc_wgsl_stmt(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
 
 _SKCC_PRIVATE void _skcc_wgsl_before_return(_skcc_tg_t* g) {
     _skcc_wgsl_wg_t* c = _SKCC_WGSL_CTX(g);
-    if (c->mask_out.len > 0) {
-        _skcc_tg_line(g, "stage_out.%.*s = u32(%.*s[0]);", _SKCC_STR_ARG(c->mask_out), _SKCC_STR_ARG(c->mask_out));
+    if (c->io.mask_out.len > 0) {
+        _skcc_tg_line(g, "stage_out.%.*s = u32(%.*s[0]);", _SKCC_STR_ARG(c->io.mask_out), _SKCC_STR_ARG(c->io.mask_out));
     }
 }
 
 _SKCC_PRIVATE void _skcc_wgsl_prologue(_skcc_tg_t* g) {
     _skcc_wgsl_wg_t* c = _SKCC_WGSL_CTX(g);
-    if (c->has_out) {
+    if (c->io.has_out) {
         _skcc_tg_line(g, "var stage_out : skcc_out;");
     }
-    if (c->mask_in.len > 0) {
-        _skcc_tg_line(g, "var %.*s = array<i32, 1>(bitcast<i32>(stage_in.%.*s));", _SKCC_STR_ARG(c->mask_in), _SKCC_STR_ARG(c->mask_in));
+    if (c->io.mask_in.len > 0) {
+        _skcc_tg_line(g, "var %.*s = array<i32, 1>(bitcast<i32>(stage_in.%.*s));", _SKCC_STR_ARG(c->io.mask_in), _SKCC_STR_ARG(c->io.mask_in));
     }
-    if (c->mask_out.len > 0) {
-        _skcc_tg_line(g, "var %.*s = array<i32, 1>(-1i);", _SKCC_STR_ARG(c->mask_out));
+    if (c->io.mask_out.len > 0) {
+        _skcc_tg_line(g, "var %.*s = array<i32, 1>(-1i);", _SKCC_STR_ARG(c->io.mask_out));
     }
 }
 
@@ -24218,8 +24484,8 @@ _SKCC_PRIVATE _skcc_wgsl_lay_t _skcc_wgsl_struct_layout(_skcc_wgsl_wg_t* c, uint
     const _skcc_spv_inst_t* t = _skcc_wgsl_def(c, sid);
     bool layout = (t->num_ops > 0) && _skcc_tg_member_deco(g, sid, 0, _SKCC_SPV_DECO_OFFSET).ok;
     int n = t->num_ops;
-    int* offs = _skcc_arena_alloc(g->a, sizeof(int) * (size_t)(n + 1));
-    int* sizes = _skcc_arena_alloc(g->a, sizeof(int) * (size_t)(n + 1));
+    int* offs = _SKCC_ARENA_NEW_N(g->a, int, n + 1);
+    int* sizes = _SKCC_ARENA_NEW_N(g->a, int, n + 1);
     int cur = 0, align = 1;
     for (int m = 0; m < n; m++) {
         _skcc_wgsl_lay_t l = _skcc_wgsl_natural(c, t->ops[m]);
@@ -24258,10 +24524,12 @@ _SKCC_PRIVATE _skcc_wgsl_lay_t _skcc_wgsl_struct_layout(_skcc_wgsl_wg_t* c, uint
             _skcc_str_t attr = (layout && ((room > sizes[m] && (m + 1 < n) && (offs[m + 1] > _skcc_wgsl_align_up(offs[m] + sizes[m], _skcc_wgsl_natural(c, t->ops[m + 1]).align))) || last_pad))
                              ? _skcc_str_fmt(g->a, "@size(%d) ", room)
                              : _SKCC_STR("");
-            _skcc_sb_printf(sb, "    %.*s%.*s : %.*s,\n", _SKCC_STR_ARG(attr), _SKCC_STR_ARG(_skcc_tg_member_name(g, sid, m)), _SKCC_STR_ARG(_skcc_wgsl_type_str(c, t->ops[m], _skcc_wgsl_member_atomic(c, sid, m))));
+            _skcc_str_t mn = _skcc_tg_member_name(g, sid, m);
+            _skcc_str_t mt = _skcc_wgsl_type_str(c, t->ops[m], _skcc_wgsl_member_atomic(c, sid, m));
+            _skcc_sb_printf(sb, "    %.*s%.*s : %.*s,\n", _SKCC_STR_ARG(attr), _SKCC_STR_ARG(mn), _SKCC_STR_ARG(mt));
         }
     }
-    return (_skcc_wgsl_lay_t){ size, align };
+    return (_skcc_wgsl_lay_t){ .size = size, .align = align };
 }
 
 // WGSL size and alignment of a type
@@ -24270,11 +24538,11 @@ _SKCC_PRIVATE _skcc_wgsl_lay_t _skcc_wgsl_natural(_skcc_wgsl_wg_t* c, uint32_t t
     switch (t->op) {
         case _SKCC_SPV_OP_TYPE_VECTOR: {
             int n = (int)t->ops[1];
-            return (_skcc_wgsl_lay_t){ 4 * n, (n == 2) ? 8 : 16 };
+            return (_skcc_wgsl_lay_t){ .size = 4 * n, .align = (n == 2) ? 8 : 16 };
         }
         case _SKCC_SPV_OP_TYPE_MATRIX: {
             _skcc_wgsl_lay_t col = _skcc_wgsl_natural(c, t->ops[0]);
-            return (_skcc_wgsl_lay_t){ _skcc_wgsl_align_up(col.size, col.align) * (int)t->ops[1], col.align };
+            return (_skcc_wgsl_lay_t){ .size = _skcc_wgsl_align_up(col.size, col.align) * (int)t->ops[1], .align = col.align };
         }
         case _SKCC_SPV_OP_TYPE_ARRAY:
         case _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY: {
@@ -24283,10 +24551,10 @@ _SKCC_PRIVATE _skcc_wgsl_lay_t _skcc_wgsl_natural(_skcc_wgsl_wg_t* c, uint32_t t
                 n = _skcc_tg_const_u32_val(&c->g, t->ops[1], n);
             }
             _skcc_wgsl_lay_t e = _skcc_wgsl_natural(c, t->ops[0]);
-            return (_skcc_wgsl_lay_t){ _skcc_wgsl_align_up(e.size, e.align) * (int)n, e.align };
+            return (_skcc_wgsl_lay_t){ .size = _skcc_wgsl_align_up(e.size, e.align) * (int)n, .align = e.align };
         }
         case _SKCC_SPV_OP_TYPE_STRUCT: return _skcc_wgsl_struct_layout(c, type, 0);
-        default: return (_skcc_wgsl_lay_t){ 4, 4 };
+        default: return (_skcc_wgsl_lay_t){ .size = 4, .align = 4 };
     }
 }
 
@@ -24344,7 +24612,7 @@ _SKCC_PRIVATE bool _skcc_wgsl_io_struct(_skcc_wgsl_wg_t* c, bool in) {
     if (!in && (c->stage == _SKCC_STAGE_FS)) {
         for (int k = 0; k < g->mod.num_iface; k++) {
             if ((_skcc_wgsl_def(c, g->mod.iface[k])->ops[0] == _SKCC_SPV_SC_OUTPUT) && (_skcc_tg_deco(g, g->mod.iface[k], _SKCC_SPV_DECO_INDEX).val == 1)) {
-                c->dual_source = true;
+                c->io.dual_source = true;
             }
         }
     }
@@ -24360,7 +24628,7 @@ _SKCC_PRIVATE bool _skcc_wgsl_io_struct(_skcc_wgsl_wg_t* c, bool in) {
         if (b == _SKCC_SPV_BUILTIN_SAMPLE_MASK) {
             // i32[1] in GLSL: a local array, copied in the prologue or before return
             _skcc_tg_fix_name(g, id, io->member);
-            *(in ? &c->mask_in : &c->mask_out) = io->member;
+            *(in ? &c->io.mask_in : &c->io.mask_out) = io->member;
             _skcc_sb_printf(&body, "    @builtin(sample_mask) %.*s : u32,\n", _SKCC_STR_ARG(io->member));
             continue;
         }
@@ -24373,17 +24641,19 @@ _SKCC_PRIVATE bool _skcc_wgsl_io_struct(_skcc_wgsl_wg_t* c, bool in) {
             _skcc_str_t ref = _skcc_str_fmt(g->a, "%s.%.*s", var, _SKCC_STR_ARG(io->member));
             _skcc_tg_fix_name(g, id, bi->to_int ? _skcc_str_fmt(g->a, "i32(%.*s)", _SKCC_STR_ARG(ref)) : ref);
             has_pos |= (b == _SKCC_SPV_BUILTIN_POSITION);
-            _skcc_sb_printf(&body, "    @builtin(%s) %.*s : %.*s,\n", bi->name, _SKCC_STR_ARG(io->member), _SKCC_STR_ARG(bi->to_int ? _SKCC_STR("u32") : _skcc_wgsl_type_str(c, io->type, false)));
+            _skcc_str_t tn = bi->to_int ? _SKCC_STR("u32") : _skcc_wgsl_type_str(c, io->type, false);
+            _skcc_sb_printf(&body, "    @builtin(%s) %.*s : %.*s,\n", bi->name, _SKCC_STR_ARG(io->member), _SKCC_STR_ARG(tn));
             continue;
         }
         bool varying = (in && (c->stage == _SKCC_STAGE_FS)) || (!in && (c->stage == _SKCC_STAGE_VS));
         const char* interp = varying ? _skcc_wgsl_interp_attr(c, id, io->type) : "";
         char blend[32] = "";
-        if (!in && c->dual_source && (io->loc == 0)) {
+        if (!in && c->io.dual_source && (io->loc == 0)) {
             uint32_t index = _skcc_tg_deco(g, id, _SKCC_SPV_DECO_INDEX).val;
             _skcc_snprintf(blend, sizeof(blend), " @blend_src(%u)", index);
         }
-        _skcc_sb_printf(&body, "    @location(%u)%s%s %.*s : %.*s,\n", io->loc, blend, interp, _SKCC_STR_ARG(io->member), _SKCC_STR_ARG(_skcc_wgsl_type_str(c, io->type, false)));
+        _skcc_str_t tn = _skcc_wgsl_type_str(c, io->type, false);
+        _skcc_sb_printf(&body, "    @location(%u)%s%s %.*s : %.*s,\n", io->loc, blend, interp, _SKCC_STR_ARG(io->member), _SKCC_STR_ARG(tn));
     }
     if (!in && (c->stage == _SKCC_STAGE_VS) && !has_pos) {
         // WGSL vertex shaders must return a position
@@ -24456,7 +24726,10 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
     bool any = false;
     for (const _skcc_spv_inst_t* k = g->m->sections[_SKCC_SPV_SEC_GLOBALS].first; k; k = k->next) {
         if ((k->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE) && _skcc_tg_is_aggregate(&c->g, k->type)) {
-            _skcc_tg_line(g, "const %.*s : %.*s = %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, k->id)), _SKCC_STR_ARG(_skcc_wgsl_type_str(c, k->type, false)), _SKCC_STR_ARG(_skcc_wgsl_const_init(c, k->id)));
+            _skcc_str_t name = _skcc_tg_name(g, k->id);
+            _skcc_str_t tn = _skcc_wgsl_type_str(c, k->type, false);
+            _skcc_str_t init = _skcc_wgsl_const_init(c, k->id);
+            _skcc_tg_line(g, "const %.*s : %.*s = %.*s;", _SKCC_STR_ARG(name), _SKCC_STR_ARG(tn), _SKCC_STR_ARG(init));
             any = true;
         }
     }
@@ -24480,7 +24753,8 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %.*s;", t->bind.wgsl_group, t->bind.wgsl_binding, _SKCC_STR_ARG(t->name), _SKCC_STR_ARG(_skcc_wgsl_texture_type(c, t)));
+        _skcc_str_t type = _skcc_wgsl_texture_type(c, t);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %.*s;", t->bind.wgsl_group, t->bind.wgsl_binding, _SKCC_STR_ARG(t->name), _SKCC_STR_ARG(type));
         any = true;
     }
     for (int k = 0; k < b->simgs.len; k++) {
@@ -24511,11 +24785,12 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
             continue;
         }
         uint32_t type = _skcc_tg_pointee(g, v->type)->id;
-        _skcc_str_t t = _skcc_wgsl_type_str(c, type, c->atomic_var[v->id]);
+        _skcc_str_t t = _skcc_wgsl_type_str(c, type, c->atomic.var[v->id]);
         if (v->ops[0] == _SKCC_SPV_SC_WORKGROUP) {
             _skcc_tg_line(g, "var<workgroup> %.*s : %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t));
         } else if (v->num_ops > 1) {
-            _skcc_tg_line(g, "var<private> %.*s : %.*s = %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t), _SKCC_STR_ARG(_skcc_wgsl_const_init(c, v->ops[1])));
+            _skcc_str_t init = _skcc_wgsl_const_init(c, v->ops[1]);
+            _skcc_tg_line(g, "var<private> %.*s : %.*s = %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t), _SKCC_STR_ARG(init));
         } else {
             _skcc_tg_line(g, "var<private> %.*s : %.*s;", _SKCC_STR_ARG(_skcc_tg_name(g, v->id)), _SKCC_STR_ARG(t));
         }
@@ -24534,12 +24809,12 @@ _SKCC_PRIVATE void _skcc_wgsl_fix_names(_skcc_wgsl_wg_t* c) {
 }
 
 // source of one stage module (one function)
-_SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang) {
-    _skcc_wgsl_wg_t c;
-    memset(&c, 0, sizeof(c));
-    c.refl = refl;
-    c.slang = slang;
-    c.stage = refl->stage;
+_SKCC_PRIVATE _skcc_back_res_t _skcc_wgsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang) {
+    _skcc_wgsl_wg_t c = {
+        .refl = refl,
+        .slang = slang,
+        .stage = refl->stage,
+    };
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, a);
     _skcc_tg_init(&c.g, &(_skcc_tg_desc_t){
@@ -24566,16 +24841,15 @@ _SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
         },
     });
     _skcc_tg_t* g = &c.g;
-    c.atomic_member = _skcc_arena_alloc(a, sizeof(uint64_t) * (g->bound + 1));
-    memset(c.atomic_member, 0, sizeof(uint64_t) * (g->bound + 1));
-    c.atomic_var = _skcc_arena_alloc(a, sizeof(bool) * (g->bound + 1));
-    memset(c.atomic_var, 0, sizeof(bool) * (g->bound + 1));
+    // arena memory is zero
+    c.atomic.member = _SKCC_ARENA_NEW_N(a, uint64_t, g->bound + 1);
+    c.atomic.var = _SKCC_ARENA_NEW_N(a, bool, g->bound + 1);
     if (!_skcc_tg_module_info(g)) {
-        return false;
+        return (_skcc_back_res_t){ .ok = false };
     }
     if (!m->first_func || m->first_func->next) {
         _skcc_tg_error(g, "internal error: WGSL output needs one function (run the optimizer)");
-        return false;
+        return (_skcc_back_res_t){ .ok = false };
     }
     for (const _skcc_spv_block_t* b = m->first_func->first; b; b = b->next) {
         for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
@@ -24586,21 +24860,21 @@ _SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     }
     _skcc_wgsl_fix_names(&c);
     // the IO structs go to a separate buffer: they name the interface variables
-    _skcc_strbuf_t io;
-    _skcc_sb_init(&io, a);
-    g->out = &io;
-    c.has_in = _skcc_wgsl_io_struct(&c, true);
-    c.has_out = _skcc_wgsl_io_struct(&c, false);
+    _skcc_strbuf_t io_sb;
+    _skcc_sb_init(&io_sb, a);
+    g->out = &io_sb;
+    c.io.has_in = _skcc_wgsl_io_struct(&c, true);
+    c.io.has_out = _skcc_wgsl_io_struct(&c, false);
     g->out = &sb;
     _skcc_tg_assign_names(g);
-    if (c.dual_source) {
+    if (c.io.dual_source) {
         _skcc_tg_line(g, "enable dual_source_blending;");
     }
     _skcc_tg_line(g, "diagnostic(off, derivative_uniformity);");
     _skcc_tg_line(g, "");
     _skcc_wgsl_global_decls(&c);
-    _skcc_sb_put(&sb, _skcc_sb_str(&io));
-    if (c.has_out) {
+    _skcc_sb_put(&sb, _skcc_sb_str(&io_sb));
+    if (c.io.has_out) {
         g->opts.entry_ret = _SKCC_STR("stage_out");
     }
     switch (c.stage) {
@@ -24608,10 +24882,9 @@ _SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
         case _SKCC_STAGE_FS: _skcc_tg_line(g, "@fragment"); break;
         default: _skcc_tg_line(g, "@compute @workgroup_size(%d, %d, %d)", refl->wg_size[0], refl->wg_size[1], refl->wg_size[2]); break;
     }
-    _skcc_tg_line(g, "fn main(%s)%s", c.has_in ? "stage_in : skcc_in" : "", c.has_out ? " -> skcc_out" : "");
+    _skcc_tg_line(g, "fn main(%s)%s", c.io.has_in ? "stage_in : skcc_in" : "", c.io.has_out ? " -> skcc_out" : "");
     _skcc_tg_function_body(g, m->first_func, true);
-    *out = _skcc_sb_str(&sb);
-    return g->ok;
+    return (_skcc_back_res_t){ .ok = g->ok, .src = _skcc_sb_str(&sb) };
 }
 #endif
 
@@ -24620,30 +24893,26 @@ _SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
 
 // source of one stage module (SPIR-V: the binary as bytes); opts: the INPUT_OPT_* bits of
 // each option tag (OPTS_GLSL, OPTS_HLSL, OPTS_MSL)
-_SKCC_PRIVATE bool _skcc_back_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, const uint32_t* opts) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_back_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, const uint32_t* opts) {
     switch (_skcc_slang_family(slang)) {
 #if defined(SKCC_ENABLE_GLSL)
-        case _SKCC_FAMILY_GLSL: {
-            _skcc_glsl_gen_res_t r = _skcc_glsl_gen(a, d, loc, m, refl, slang, opts[_SKCC_OPTS_GLSL]);
-            *out = r.src;
-            return r.ok;
-        }
+        case _SKCC_FAMILY_GLSL: return _skcc_glsl_gen(a, d, loc, m, refl, slang, opts[_SKCC_OPTS_GLSL]);
 #endif
 #if defined(SKCC_ENABLE_HLSL)
-        case _SKCC_FAMILY_HLSL: return _skcc_hlsl_gen(out, a, d, loc, m, refl, slang, opts[_SKCC_OPTS_HLSL]);
+        case _SKCC_FAMILY_HLSL: return _skcc_hlsl_gen(a, d, loc, m, refl, slang, opts[_SKCC_OPTS_HLSL]);
 #endif
 #if defined(SKCC_ENABLE_MSL)
-        case _SKCC_FAMILY_MSL: return _skcc_msl_gen(out, a, d, loc, m, refl, slang, opts[_SKCC_OPTS_MSL]);
+        case _SKCC_FAMILY_MSL: return _skcc_msl_gen(a, d, loc, m, refl, slang, opts[_SKCC_OPTS_MSL]);
 #endif
 #if defined(SKCC_ENABLE_WGSL)
-        case _SKCC_FAMILY_WGSL: return _skcc_wgsl_gen(out, a, d, loc, m, refl, slang);
+        case _SKCC_FAMILY_WGSL: return _skcc_wgsl_gen(a, d, loc, m, refl, slang);
 #endif
 #if defined(SKCC_ENABLE_SPIRV_VK)
-        case _SKCC_FAMILY_SPIRV: return _skcc_spirv_vk_gen(out, a, d, loc, m, refl);
+        case _SKCC_FAMILY_SPIRV: return _skcc_spirv_vk_gen(a, d, loc, m, refl);
 #endif
         default:
             _skcc_diag_error(d, loc, "%s output is not implemented", _skcc_slang_name(slang));
-            return false;
+            return (_skcc_back_res_t){ .ok = false };
     }
 }
 
@@ -24880,7 +25149,9 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             }
             const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
             job->res.stages[sl * n + i] = &so->refl;
-            ok &= _skcc_back_gen(&job->res.sources[sl * n + i], &job->arena, &job->diag, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
+            _skcc_back_res_t r = _skcc_back_gen(&job->arena, &job->diag, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
+            job->res.sources[sl * n + i] = r.src;
+            ok &= r.ok;
         }
     }
     return ok;

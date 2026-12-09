@@ -10,6 +10,12 @@ semantics) must match, because sokol_gfx.h depends on it. Backends take
 all bind numbers (registers, buffer indices, groups, sets, bindings) from
 the reflection data (`spirv/slots`); they don't compute them.
 
+Module `back/back`, entry `back_gen()`: runs the backend of one slang for
+one stage module. `back_gen()` and each backend entry (`glsl_gen()`,
+`hlsl_gen()`, `msl_gen()`, `wgsl_gen()`, `spirv_vk_gen()`) return a
+`back_res_t`: the source text (SPIR-V: the binary as bytes) and `ok`
+(false: errors are reported).
+
 ## Shared rules (`back/textgen`)
 
 `back/textgen` holds the parts that all text backends share: lookups in
@@ -72,8 +78,7 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
 
 ## GLSL (glsl410, glsl430, glsl300es, glsl310es)
 
-Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang). It
-returns the source text and `ok` (false: errors are reported).
+Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
 
 - `#version 410`, `#version 430`, `#version 300 es`, `#version 310 es`.
 - ES: `#extension` lines first (for example `GL_OES_sample_variables` when

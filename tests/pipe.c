@@ -132,7 +132,9 @@ _skcc_str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t st
             }
             const _skcc_input_snippet_t* s = &p->input.snippets.items[i];
             p->src_stages[sl * n + i] = &p->stages[i];
-            ok &= _skcc_back_gen(&p->sources[sl * n + i], a, &p->diag, s->loc, &p->mods[i], &p->stages[i], (_skcc_slang_t)sl, s->opts);
+            _skcc_back_res_t r = _skcc_back_gen(a, &p->diag, s->loc, &p->mods[i], &p->stages[i], (_skcc_slang_t)sl, s->opts);
+            p->sources[sl * n + i] = r.src;
+            ok &= r.ok;
         }
     }
     return first_error(p);
