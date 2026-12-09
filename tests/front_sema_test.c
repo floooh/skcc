@@ -374,7 +374,7 @@ TEST(sema_functions) {
     // functions called by global initializers count as calls from main
     T_EQ_CSTR(fs("float h(); float g = h(); void main() {}"), "function 'h' is called but not defined");
     T_EQ_CSTR(fs("float h() { return 1.0; } float g = h(); void main() {}"), "");
-    T_ASSERT((sema_sema.main->calls.len == 1) && _skcc_str_eq_cstr(sema_sema.main->calls.items[0]->name, "h"));
+    T_ASSERT((sema_sema.main->fn.calls.len == 1) && _skcc_str_eq_cstr(sema_sema.main->fn.calls.items[0]->name, "h"));
     T_EQ_CSTR(fs("float h(); float g = h(); void main() {} float h() { return g; }"), "");
     T_EQ_CSTR(fs("int f(int x) { return g(x); } void main() {}"), "no function 'g'");
     T_EQ_CSTR(fs("int g(int x); int f(int x) { return g(x); } int g(int x) { return f(x); } void main() { f(1); }"),
@@ -443,7 +443,7 @@ TEST(sema_stage_io) {
     T_EQ_CSTR(global_type("gl_ClipDistance"), "float[4]");
     T_EQ_CSTR(vs("out gl_PerVertex { vec4 gl_Position; }; void main() { gl_Position = vec4(1); }"), "");
     T_EQ_CSTR(fs("layout(depth_greater) out float gl_FragDepth; void main() {}"), "");
-    T_ASSERT(sema_sema.depth_layout == _SKCC_DEPTH_LAYOUT_GREATER);
+    T_ASSERT(sema_sema.modes.depth_layout == _SKCC_DEPTH_LAYOUT_GREATER);
     T_EQ_CSTR(vs("out vec4 gl_Foo; void main() {}"), "identifiers starting with 'gl_' are reserved ('gl_Foo')");
     T_EQ_CSTR(vs("in int gl_VertexIndex; void main() {}"), "invalid redeclaration of built-in 'gl_VertexIndex'");
     // io blocks
@@ -498,9 +498,9 @@ TEST(sema_layouts) {
     T_EQ_CSTR(vs("int n = 1; layout(location=n) in vec4 a; void main() {}"), "value of layout qualifier 'location' must be a constant integer");
     T_EQ_CSTR(vs("layout(location=-1) in vec4 a; void main() {}"), "value of layout qualifier 'location' can't be negative");
     T_EQ_CSTR(vs("const int L = 3; layout(LOCATION=L+1) in vec4 a; void main() {}"), "");
-    T_EQ_INT(global_sym("a")->location, 4);
+    T_EQ_INT(global_sym("a")->layout.location, 4);
     T_EQ_CSTR(fs("layout(binding=3, set=1) uniform sampler2D t; void main() {}"), "");
-    T_ASSERT((global_sym("t")->binding == 3) && (global_sym("t")->set == 1));
+    T_ASSERT((global_sym("t")->layout.binding == 3) && (global_sym("t")->layout.set == 1));
     T_EQ_CSTR(fs("layout(location=0, index=1) out vec4 c; void main() {}"), "");
     T_EQ_CSTR(vs("layout(location=0, index=1) out vec4 c; void main() {}"), "layout qualifier 'index' can't be used on vertex shader outputs");
     // images
@@ -514,24 +514,24 @@ TEST(sema_layouts) {
     T_EQ_CSTR(fs("layout(input_attachment_index=0, binding=0) uniform sampler2D s; void main() {}"), "input_attachment_index can only be used on subpass inputs");
     // layout defaults
     T_EQ_CSTR(fs("layout(early_fragment_tests) in; void main() {}"), "");
-    T_ASSERT(sema_sema.early_fragment_tests);
+    T_ASSERT(sema_sema.modes.early_fragment_tests);
     T_EQ_CSTR(vs("layout(early_fragment_tests) in; void main() {}"), "invalid layout default declaration for vertex shaders");
     T_EQ_CSTR(fs("layout(local_size_x=1) in; void main() {}"), "layout qualifier 'local_size_x' can't be used on fragment shader 'in' defaults");
 }
 
 TEST(sema_compute) {
     T_EQ_CSTR(cs("layout(local_size_x=8, local_size_y=4) in; shared float s[gl_WorkGroupSize.x]; void main() { uvec3 n = gl_WorkGroupSize; }"), "");
-    T_EQ_INT(sema_sema.local_size[0], 8);
-    T_EQ_INT(sema_sema.local_size[1], 4);
-    T_EQ_INT(sema_sema.local_size[2], 1);
+    T_EQ_INT(sema_sema.modes.local_size[0], 8);
+    T_EQ_INT(sema_sema.modes.local_size[1], 4);
+    T_EQ_INT(sema_sema.modes.local_size[2], 1);
     T_EQ_CSTR(global_type("s"), "float[8]");
     T_EQ_CSTR(cs("void main() { uvec3 n = gl_WorkGroupSize; }"), "gl_WorkGroupSize can't be used before the work group size is declared");
     T_EQ_CSTR(cs("layout(local_size_x=0) in; void main() {}"), "local_size_x must be in the range 1..1024");
     T_EQ_CSTR(cs("layout(local_size_z=65) in; void main() {}"), "local_size_z must be in the range 1..64");
     T_EQ_CSTR(cs("layout(local_size_x=2) in; layout(local_size_x=4) in; void main() {}"), "local_size_x differs from an earlier declaration");
     T_EQ_CSTR(cs("layout(local_size_x_id=3) in; layout(local_size_x=16) in; void main() {}"), "");
-    T_EQ_INT(sema_sema.local_size_id[0], 3);
-    T_EQ_INT(sema_sema.local_size[0], 16);
+    T_EQ_INT(sema_sema.modes.local_size_id[0], 3);
+    T_EQ_INT(sema_sema.modes.local_size[0], 16);
     T_EQ_CSTR(cs("layout(local_size_x=4) in; void main() { gl_GlobalInvocationID.x; gl_LocalInvocationIndex; barrier(); memoryBarrierShared(); }"), "");
     T_EQ_CSTR(fs("void main() { barrier(); }"), "'barrier()' is not available in fragment shaders");
     T_EQ_CSTR(sema_expr("", "gl_MaxDrawBuffers"), "int = 32");

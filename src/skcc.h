@@ -1227,6 +1227,23 @@ typedef enum {
 typedef struct _skcc_sym_t _skcc_sym_t;
 typedef _SKCC_ARR(_skcc_sym_t*) _skcc_sym_list_t;
 
+// layout values of a variable, -1 when not set
+typedef struct {
+    int location;
+    int binding;
+    int set;
+} _skcc_sym_layout_t;
+
+// properties of a function symbol
+typedef struct {
+    _skcc_ast_node_t* def;            // AST_FUNC with the body
+    int num_params;
+    const _skcc_type_t** params;
+    uint32_t* param_quals;      // QUAL_IN, QUAL_OUT, QUAL_INOUT, QUAL_CONST, memory qualifiers
+    _skcc_sym_list_t calls;           // user functions called by this function
+    _skcc_src_loc_t call_loc;         // first call
+} _skcc_sym_func_t;
+
 struct _skcc_sym_t {
     _skcc_sym_kind_t kind;
     _skcc_str_t name;
@@ -1241,20 +1258,12 @@ struct _skcc_sym_t {
     bool used;
     int id;                     // creation order
     // variables
-    int location;               // layout(location), -1 when not set
-    int binding;                // layout(binding), -1 when not set
-    int set;                    // layout(set), -1 when not set
+    _skcc_sym_layout_t layout;
     int max_index;              // highest constant index of an implicitly sized array, -1
     // members of a block without instance name
     _skcc_sym_t* block;               // the block variable
     int member;
-    // functions
-    _skcc_ast_node_t* def;            // AST_FUNC with the body
-    int num_params;
-    const _skcc_type_t** params;
-    uint32_t* param_quals;      // QUAL_IN, QUAL_OUT, QUAL_INOUT, QUAL_CONST, memory qualifiers
-    _skcc_sym_list_t calls;           // user functions called by this function
-    _skcc_src_loc_t call_loc;         // first call
+    _skcc_sym_func_t fn;              // functions
 };
 
 typedef enum {
@@ -1265,6 +1274,15 @@ typedef enum {
     _SKCC_DEPTH_LAYOUT_UNCHANGED,
 } _skcc_depth_layout_t;
 
+// execution modes of the stage
+typedef struct {
+    int local_size[3];          // compute: work group size (default 1)
+    int local_size_id[3];       // compute: spec constant ids, -1 when not set
+    bool early_fragment_tests;
+    _skcc_depth_layout_t depth_layout;
+} _skcc_sema_modes_t;
+
+// result of sema; types and builtins point into it: do not copy
 typedef struct {
     _skcc_stage_t stage;
     _skcc_types_t types;
@@ -1273,11 +1291,7 @@ typedef struct {
     _skcc_sym_list_t globals;         // global variables, blocks and used built-ins, in order
     _skcc_sym_list_t funcs;           // user functions in declaration order
     _skcc_sym_t* main;
-    // execution modes
-    int local_size[3];          // compute: work group size (default 1)
-    int local_size_id[3];       // compute: spec constant ids, -1 when not set
-    bool early_fragment_tests;
-    _skcc_depth_layout_t depth_layout;
+    _skcc_sema_modes_t modes;
 } _skcc_sema_t;
 
 // >>> spirv/spv.h
@@ -7704,12 +7718,15 @@ typedef struct {
     int loop_depth;
     int break_depth;            // loops and switches
     int next_id;
-    _skcc_sema_block_defaults_t uniform_defaults;
-    _skcc_sema_block_defaults_t buffer_defaults;
-    _SKCC_ARR(_skcc_ast_node_t*) blocks;    // declared interface blocks (duplicate block names)
+    // interface blocks
+    struct {
+        _skcc_sema_block_defaults_t uniform_defaults;
+        _skcc_sema_block_defaults_t buffer_defaults;
+        _SKCC_ARR(_skcc_ast_node_t*) declared;  // declared blocks (duplicate block names)
+        bool has_push_constant;
+    } blocks;
     _skcc_sym_list_t implicit;        // implicitly sized arrays
     _skcc_sym_list_t global_calls;    // functions called by global initializers (run in main)
-    bool has_push_constant;
     bool local_size_set[3];
     bool local_size_declared;   // a local_size_* layout was seen
 } _skcc_sema_ctx_t;
@@ -7764,15 +7781,15 @@ _SKCC_PRIVATE bool _skcc_sema_is_global_scope(const _skcc_sema_ctx_t* c) {
 
 _SKCC_PRIVATE _skcc_sym_t* _skcc_sema_new_sym(_skcc_sema_ctx_t* c, _skcc_sym_kind_t kind, _skcc_str_t name, _skcc_src_loc_t loc) {
     _skcc_sym_t* s = _SKCC_ARENA_NEW(c->a, _skcc_sym_t);
-    s->kind = kind;
-    s->name = name;
-    s->loc = loc;
-    s->id = c->next_id++;
-    s->location = -1;
-    s->binding = -1;
-    s->set = -1;
-    s->max_index = -1;
-    s->member = -1;
+    *s = (_skcc_sym_t){
+        .kind = kind,
+        .name = name,
+        .loc = loc,
+        .id = c->next_id++,
+        .layout = { .location = -1, .binding = -1, .set = -1 },
+        .max_index = -1,
+        .member = -1,
+    };
     return s;
 }
 
@@ -7813,7 +7830,7 @@ _SKCC_PRIVATE void _skcc_sema_declare(_skcc_sema_ctx_t* c, _skcc_sym_t* sym) {
         _skcc_sema_error(c, sym->loc, "redefinition of '%s'", _skcc_sema_cname(c, sym->name));
         return;
     }
-    _skcc_sema_scope_entry_t e = { sym->name, sym };
+    _skcc_sema_scope_entry_t e = { .name = sym->name, .sym = sym };
     _skcc_arr_push(c->a, &c->names, e);
 }
 
@@ -7836,10 +7853,11 @@ _SKCC_PRIVATE _skcc_sym_t* _skcc_sema_builtin_sym(_skcc_sema_ctx_t* c, _skcc_str
     if (v.kind == _SKCC_BVAR_CONST) {
         if (_skcc_str_eq_cstr(name, "gl_WorkGroupSize")) {
             _skcc_const_val_t* cv = _skcc_types_new_const(c->a, v.type);
+            const _skcc_sema_modes_t* m = &c->s->modes;
             for (int i = 0; i < 3; i++) {
-                cv->v[i].u = (uint32_t)c->s->local_size[i];
+                cv->v[i].u = (uint32_t)m->local_size[i];
             }
-            bool spec = (c->s->local_size_id[0] >= 0) || (c->s->local_size_id[1] >= 0) || (c->s->local_size_id[2] >= 0);
+            bool spec = (m->local_size_id[0] >= 0) || (m->local_size_id[1] >= 0) || (m->local_size_id[2] >= 0);
             s->constness = spec ? _SKCC_AST_CONST_SPEC : _SKCC_AST_CONST_FULL;
             s->cval = cv;
         } else {
@@ -7856,7 +7874,13 @@ _SKCC_PRIVATE _skcc_sym_t* _skcc_sema_builtin_sym(_skcc_sema_ctx_t* c, _skcc_str
 
 // --- literals ---
 
-_SKCC_PRIVATE bool _skcc_sema_parse_int_lit(_skcc_sema_ctx_t* c, const _skcc_ast_node_t* n, uint32_t* out) {
+// result of _skcc_sema_parse_int_lit()
+typedef struct {
+    bool ok;
+    uint32_t value;
+} _skcc_sema_int_lit_t;
+
+_SKCC_PRIVATE _skcc_sema_int_lit_t _skcc_sema_parse_int_lit(_skcc_sema_ctx_t* c, const _skcc_ast_node_t* n) {
     _skcc_str_t t = n->text;
     if ((t.len > 0) && ((t.ptr[t.len - 1] == 'u') || (t.ptr[t.len - 1] == 'U'))) {
         t.len--;
@@ -7876,16 +7900,15 @@ _SKCC_PRIVATE bool _skcc_sema_parse_int_lit(_skcc_sema_ctx_t* c, const _skcc_ast
         int dgt = ((ch >= '0') && (ch <= '9')) ? (ch - '0') : ((ch | 32) >= 'a' && (ch | 32) <= 'f') ? ((ch | 32) - 'a' + 10) : 99;
         if (dgt >= base) {
             _skcc_sema_error(c, n->loc, "invalid digit in integer literal '%s'", _skcc_sema_cname(c, n->text));
-            return false;
+            return (_skcc_sema_int_lit_t){0};
         }
         v = v * (uint64_t)base + (uint64_t)dgt;
         if (v > 0xFFFFFFFFull) {
             _skcc_sema_error(c, n->loc, "integer literal '%s' does not fit in 32 bits", _skcc_sema_cname(c, n->text));
-            return false;
+            return (_skcc_sema_int_lit_t){0};
         }
     }
-    *out = (uint32_t)v;
-    return true;
+    return (_skcc_sema_int_lit_t){ .ok = true, .value = (uint32_t)v };
 }
 
 // --- constant helpers ---
@@ -7908,13 +7931,18 @@ _SKCC_PRIVATE uint8_t _skcc_sema_min_constness(uint8_t a, uint8_t b) {
     return (a < b) ? a : b;
 }
 
+// result of _skcc_sema_const_int()
+typedef struct {
+    bool ok;
+    int64_t value;
+} _skcc_sema_const_int_t;
+
 // integer value of a folded scalar int/uint constant expression
-_SKCC_PRIVATE bool _skcc_sema_const_int(const _skcc_ast_node_t* n, int64_t* out) {
+_SKCC_PRIVATE _skcc_sema_const_int_t _skcc_sema_const_int(const _skcc_ast_node_t* n) {
     if (!n->ty || !n->cval || !_skcc_types_is_scalar(n->ty) || ((n->ty->kind != _SKCC_TYPE_INT) && (n->ty->kind != _SKCC_TYPE_UINT))) {
-        return false;
+        return (_skcc_sema_const_int_t){0};
     }
-    *out = _skcc_types_val_as_int(n->ty->kind, n->cval->v[0]);
-    return true;
+    return (_skcc_sema_const_int_t){ .ok = true, .value = _skcc_types_val_as_int(n->ty->kind, n->cval->v[0]) };
 }
 
 _SKCC_PRIVATE bool _skcc_sema_is_float_kind(_skcc_type_kind_t k) {
@@ -7922,6 +7950,7 @@ _SKCC_PRIVATE bool _skcc_sema_is_float_kind(_skcc_type_kind_t k) {
 }
 
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_sema_from_double(_skcc_type_kind_t k, double d) {
+    // memset: also the bytes that the float member does not cover are zero
     _skcc_scalar_val_t v;
     memset(&v, 0, sizeof(v));
     if (k == _SKCC_TYPE_FLOAT) {
@@ -7932,93 +7961,106 @@ _SKCC_PRIVATE _skcc_scalar_val_t _skcc_sema_from_double(_skcc_type_kind_t k, dou
     return v;
 }
 
+// result of _skcc_sema_fold_scalar_op()
+typedef struct {
+    bool ok;
+    _skcc_scalar_val_t val;
+} _skcc_sema_folded_t;
+
 // one scalar operation of a binary operator; result kind is k or bool
-_SKCC_PRIVATE bool _skcc_sema_fold_scalar_op(int op, _skcc_type_kind_t k, _skcc_scalar_val_t x, _skcc_scalar_val_t y, _skcc_scalar_val_t* r) {
-    memset(r, 0, sizeof(*r));
+_SKCC_PRIVATE _skcc_sema_folded_t _skcc_sema_fold_scalar_op(int op, _skcc_type_kind_t k, _skcc_scalar_val_t x, _skcc_scalar_val_t y) {
+    // memset: also the bytes that the result member does not cover are zero
+    _skcc_scalar_val_t r;
+    memset(&r, 0, sizeof(r));
+    bool ok = true;
     if (_skcc_sema_is_float_kind(k)) {
         double a = _skcc_types_val_as_double(k, x);
         double b = _skcc_types_val_as_double(k, y);
-        double v = 0.0;
         switch (op) {
-            case _SKCC_TOK_PLUS: v = a + b; break;
-            case _SKCC_TOK_MINUS: v = a - b; break;
-            case _SKCC_TOK_STAR: v = a * b; break;
-            case _SKCC_TOK_SLASH: v = a / b; break;
-            case _SKCC_TOK_LT: r->b = a < b; return true;
-            case _SKCC_TOK_GT: r->b = a > b; return true;
-            case _SKCC_TOK_LE: r->b = a <= b; return true;
-            case _SKCC_TOK_GE: r->b = a >= b; return true;
-            case _SKCC_TOK_EQ: r->b = a == b; return true;
-            case _SKCC_TOK_NE: r->b = a != b; return true;
-            default: return false;
+            case _SKCC_TOK_PLUS:
+            case _SKCC_TOK_MINUS:
+            case _SKCC_TOK_STAR:
+            case _SKCC_TOK_SLASH:
+                if (k == _SKCC_TYPE_FLOAT) {
+                    // float arithmetic in float precision
+                    float fa = x.f, fb = y.f;
+                    switch (op) {
+                        case _SKCC_TOK_PLUS: r.f = fa + fb; break;
+                        case _SKCC_TOK_MINUS: r.f = fa - fb; break;
+                        case _SKCC_TOK_STAR: r.f = fa * fb; break;
+                        default: r.f = fa / fb; break;
+                    }
+                } else {
+                    switch (op) {
+                        case _SKCC_TOK_PLUS: r.d = a + b; break;
+                        case _SKCC_TOK_MINUS: r.d = a - b; break;
+                        case _SKCC_TOK_STAR: r.d = a * b; break;
+                        default: r.d = a / b; break;
+                    }
+                }
+                break;
+            case _SKCC_TOK_LT: r.b = a < b; break;
+            case _SKCC_TOK_GT: r.b = a > b; break;
+            case _SKCC_TOK_LE: r.b = a <= b; break;
+            case _SKCC_TOK_GE: r.b = a >= b; break;
+            case _SKCC_TOK_EQ: r.b = a == b; break;
+            case _SKCC_TOK_NE: r.b = a != b; break;
+            default: ok = false; break;
         }
-        if (k == _SKCC_TYPE_FLOAT) {
-            // float arithmetic in float precision
-            float fa = x.f, fb = y.f;
-            switch (op) {
-                case _SKCC_TOK_PLUS: r->f = fa + fb; break;
-                case _SKCC_TOK_MINUS: r->f = fa - fb; break;
-                case _SKCC_TOK_STAR: r->f = fa * fb; break;
-                default: r->f = fa / fb; break;
-            }
-        } else {
-            r->d = v;
-        }
-        return true;
-    }
-    if (k == _SKCC_TYPE_BOOL) {
+    } else if (k == _SKCC_TYPE_BOOL) {
         switch (op) {
-            case _SKCC_TOK_AND: r->b = x.b && y.b; return true;
-            case _SKCC_TOK_OR: r->b = x.b || y.b; return true;
-            case _SKCC_TOK_XOR: r->b = x.b != y.b; return true;
-            case _SKCC_TOK_EQ: r->b = x.b == y.b; return true;
-            case _SKCC_TOK_NE: r->b = x.b != y.b; return true;
-            default: return false;
+            case _SKCC_TOK_AND: r.b = x.b && y.b; break;
+            case _SKCC_TOK_OR: r.b = x.b || y.b; break;
+            case _SKCC_TOK_XOR: r.b = x.b != y.b; break;
+            case _SKCC_TOK_EQ: r.b = x.b == y.b; break;
+            case _SKCC_TOK_NE: r.b = x.b != y.b; break;
+            default: ok = false; break;
+        }
+    } else {
+        // int and uint: 32-bit wrap-around arithmetic
+        bool sgn = (k == _SKCC_TYPE_INT);
+        uint32_t a = x.u, b = y.u;
+        switch (op) {
+            case _SKCC_TOK_PLUS: r.u = a + b; break;
+            case _SKCC_TOK_MINUS: r.u = a - b; break;
+            case _SKCC_TOK_STAR: r.u = a * b; break;
+            case _SKCC_TOK_SLASH:
+            case _SKCC_TOK_PERCENT:
+                if (b == 0) {
+                    // as glslang: x / 0 gives the largest value, x % 0 gives x
+                    if (op == _SKCC_TOK_PERCENT) {
+                        r.u = a;
+                    } else {
+                        r.u = sgn ? 0x7FFFFFFFu : 0xFFFFFFFFu;
+                    }
+                } else if (sgn) {
+                    if ((x.i == INT32_MIN) && (y.i == -1)) {
+                        r.i = (op == _SKCC_TOK_SLASH) ? INT32_MIN : 0;
+                    } else {
+                        r.i = (op == _SKCC_TOK_SLASH) ? (x.i / y.i) : (x.i % y.i);
+                    }
+                } else {
+                    r.u = (op == _SKCC_TOK_SLASH) ? (a / b) : (a % b);
+                }
+                break;
+            case _SKCC_TOK_AMP: r.u = a & b; break;
+            case _SKCC_TOK_PIPE: r.u = a | b; break;
+            case _SKCC_TOK_CARET: r.u = a ^ b; break;
+            case _SKCC_TOK_LT: r.b = sgn ? (x.i < y.i) : (a < b); break;
+            case _SKCC_TOK_GT: r.b = sgn ? (x.i > y.i) : (a > b); break;
+            case _SKCC_TOK_LE: r.b = sgn ? (x.i <= y.i) : (a <= b); break;
+            case _SKCC_TOK_GE: r.b = sgn ? (x.i >= y.i) : (a >= b); break;
+            case _SKCC_TOK_EQ: r.b = a == b; break;
+            case _SKCC_TOK_NE: r.b = a != b; break;
+            default: ok = false; break;
         }
     }
-    // int and uint: 32-bit wrap-around arithmetic
-    bool sgn = (k == _SKCC_TYPE_INT);
-    uint32_t a = x.u, b = y.u;
-    switch (op) {
-        case _SKCC_TOK_PLUS: r->u = a + b; return true;
-        case _SKCC_TOK_MINUS: r->u = a - b; return true;
-        case _SKCC_TOK_STAR: r->u = a * b; return true;
-        case _SKCC_TOK_SLASH:
-        case _SKCC_TOK_PERCENT:
-            if (b == 0) {
-                // as glslang: x / 0 gives the largest value, x % 0 gives x
-                if (op == _SKCC_TOK_PERCENT) {
-                    r->u = a;
-                } else {
-                    r->u = sgn ? 0x7FFFFFFFu : 0xFFFFFFFFu;
-                }
-                return true;
-            }
-            if (sgn) {
-                if ((x.i == INT32_MIN) && (y.i == -1)) {
-                    r->i = (op == _SKCC_TOK_SLASH) ? INT32_MIN : 0;
-                } else {
-                    r->i = (op == _SKCC_TOK_SLASH) ? (x.i / y.i) : (x.i % y.i);
-                }
-            } else {
-                r->u = (op == _SKCC_TOK_SLASH) ? (a / b) : (a % b);
-            }
-            return true;
-        case _SKCC_TOK_AMP: r->u = a & b; return true;
-        case _SKCC_TOK_PIPE: r->u = a | b; return true;
-        case _SKCC_TOK_CARET: r->u = a ^ b; return true;
-        case _SKCC_TOK_LT: r->b = sgn ? (x.i < y.i) : (a < b); return true;
-        case _SKCC_TOK_GT: r->b = sgn ? (x.i > y.i) : (a > b); return true;
-        case _SKCC_TOK_LE: r->b = sgn ? (x.i <= y.i) : (a <= b); return true;
-        case _SKCC_TOK_GE: r->b = sgn ? (x.i >= y.i) : (a >= b); return true;
-        case _SKCC_TOK_EQ: r->b = a == b; return true;
-        case _SKCC_TOK_NE: r->b = a != b; return true;
-        default: return false;
-    }
+    return (_skcc_sema_folded_t){ .ok = ok, .val = r };
 }
 
 // shift: the right operand can have another integer kind
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_sema_fold_shift(int op, _skcc_type_kind_t k, _skcc_scalar_val_t x, uint32_t amount) {
+    // memset: as _skcc_sema_fold_scalar_op()
     _skcc_scalar_val_t r;
     memset(&r, 0, sizeof(r));
     amount &= 31;
@@ -8104,20 +8146,20 @@ _SKCC_PRIVATE int _skcc_sema_array_size(_skcc_sema_ctx_t* c, _skcc_ast_node_t** 
     }
     _skcc_ast_node_t* n = *pn;
     // a specialization constant gives its default value (sokol_gfx has no specialization)
-    int64_t v = 0;
     if ((n->constness == _SKCC_AST_CONST_NONE) || !_skcc_types_is_scalar(t) || !_skcc_types_is_integer(t)) {
         _skcc_sema_error(c, n->loc, "array size must be a constant integer expression");
         return -1;
     }
-    if (!_skcc_sema_const_int(n, &v)) {
+    _skcc_sema_const_int_t v = _skcc_sema_const_int(n);
+    if (!v.ok) {
         _skcc_sema_error(c, n->loc, "can't evaluate the array size");
         return -1;
     }
-    if ((v <= 0) || ((t->kind == _SKCC_TYPE_INT) && (n->cval->v[0].i <= 0))) {
+    if ((v.value <= 0) || ((t->kind == _SKCC_TYPE_INT) && (n->cval->v[0].i <= 0))) {
         _skcc_sema_error(c, n->loc, "array size must be greater than zero");
         return -1;
     }
-    return (int)v;
+    return (int)v.value;
 }
 
 // apply array dimensions (outer first) to a type, NULL on error
@@ -8207,10 +8249,7 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_declare_struct(_skcc_sema_ctx_t* c,
             }
         }
         m->ty = mt;
-        t->members[i].name = m->name;
-        t->members[i].type = mt;
-        t->members[i].decl = m;
-        t->members[i].loc = m->loc;
+        t->members[i] = (_skcc_type_member_t){ .name = m->name, .type = mt, .decl = m, .loc = m->loc };
     }
     if (!ok) {
         n->member = -2;
@@ -8462,9 +8501,7 @@ _SKCC_PRIVATE void _skcc_sema_fold_binary(_skcc_sema_ctx_t* c, _skcc_ast_node_t*
     const _skcc_type_t* tb = b->ty;
     if ((op == _SKCC_TOK_EQ) || (op == _SKCC_TOK_NE)) {
         bool eq = _skcc_sema_const_equal(x, y);
-        _skcc_scalar_val_t v;
-        v.b = (op == _SKCC_TOK_EQ) ? eq : !eq;
-        _skcc_sema_set_const(n, _skcc_sema_scalar_const(c, _SKCC_TYPE_BOOL, v));
+        _skcc_sema_set_const(n, _skcc_sema_scalar_const(c, _SKCC_TYPE_BOOL, (_skcc_scalar_val_t){ .b = (op == _SKCC_TOK_EQ) ? eq : !eq }));
         return;
     }
     _skcc_const_val_t* cv = _skcc_types_new_const(c->a, r);
@@ -8504,8 +8541,12 @@ _SKCC_PRIVATE void _skcc_sema_fold_binary(_skcc_sema_ctx_t* c, _skcc_ast_node_t*
         _skcc_scalar_val_t yv = y->v[(y->count == 1) ? 0 : i];
         if ((op == _SKCC_TOK_SHL) || (op == _SKCC_TOK_SHR)) {
             cv->v[i] = _skcc_sema_fold_shift(op, k, xv, yv.u);
-        } else if (!_skcc_sema_fold_scalar_op(op, k, xv, yv, &cv->v[i])) {
-            return;
+        } else {
+            _skcc_sema_folded_t f = _skcc_sema_fold_scalar_op(op, k, xv, yv);
+            if (!f.ok) {
+                return;
+            }
+            cv->v[i] = f.val;
         }
     }
     _skcc_sema_set_const(n, cv);
@@ -8687,8 +8728,9 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_index(_skcc_sema_ctx_t* c, _s
         return 0;
     }
     int size = (ta->kind == _SKCC_TYPE_ARRAY) ? ta->count : ta->count;
-    int64_t idx = -1;
-    bool const_idx = (n->b->constness != _SKCC_AST_CONST_NONE) && _skcc_sema_const_int(n->b, &idx);
+    _skcc_sema_const_int_t ci = _skcc_sema_const_int(n->b);
+    bool const_idx = (n->b->constness != _SKCC_AST_CONST_NONE) && ci.ok;
+    int64_t idx = const_idx ? ci.value : -1;
     if (const_idx) {
         if ((idx < 0) || ((ti->kind == _SKCC_TYPE_INT) && (n->b->cval->v[0].i < 0))) {
             _skcc_sema_error(c, n->b->loc, "index %d is negative", (int)idx);
@@ -8723,17 +8765,22 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_index(_skcc_sema_ctx_t* c, _s
     return n->ty;
 }
 
-_SKCC_PRIVATE int _skcc_sema_swizzle_index(char ch, int* set) {
+// result of _skcc_sema_swizzle_comp()
+typedef struct {
+    int index;      // component index, -1 when invalid
+    int set;        // 0: xyzw, 1: rgba, 2: stpq
+} _skcc_sema_swizzle_comp_t;
+
+_SKCC_PRIVATE _skcc_sema_swizzle_comp_t _skcc_sema_swizzle_comp(char ch) {
     static const char* sets[3] = { "xyzw", "rgba", "stpq" };
     for (int s = 0; s < 3; s++) {
         for (int i = 0; i < 4; i++) {
             if (sets[s][i] == ch) {
-                *set = s;
-                return i;
+                return (_skcc_sema_swizzle_comp_t){ .index = i, .set = s };
             }
         }
     }
-    return -1;
+    return (_skcc_sema_swizzle_comp_t){ .index = -1, .set = -1 };
 }
 
 _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_field(_skcc_sema_ctx_t* c, _skcc_ast_node_t* n) {
@@ -8772,8 +8819,9 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_field(_skcc_sema_ctx_t* c, _s
     int first_set = -1;
     n->member = -1;
     for (int i = 0; i < n->name.len; i++) {
-        int set = -1;
-        int idx = _skcc_sema_swizzle_index(n->name.ptr[i], &set);
+        _skcc_sema_swizzle_comp_t comp = _skcc_sema_swizzle_comp(n->name.ptr[i]);
+        int idx = comp.index;
+        int set = comp.set;
         if (idx < 0) {
             _skcc_sema_error(c, n->loc, "invalid swizzle '%s'", _skcc_sema_cname(c, n->name));
             return 0;
@@ -8833,9 +8881,7 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_method(_skcc_sema_ctx_t* c, _
         _skcc_sema_error(c, n->loc, "length() needs an array, vector or matrix, not '%s'", _skcc_sema_tname(c, ta));
         return 0;
     }
-    _skcc_scalar_val_t v;
-    v.i = len;
-    _skcc_sema_set_const(n, _skcc_sema_scalar_const(c, _SKCC_TYPE_INT, v));
+    _skcc_sema_set_const(n, _skcc_sema_scalar_const(c, _SKCC_TYPE_INT, (_skcc_scalar_val_t){ .i = len }));
     return n->ty;
 }
 
@@ -8851,13 +8897,19 @@ typedef struct {
 
 #define _SKCC_SEMA_MAX_CALL_ARGS (16)
 
-_SKCC_PRIVATE bool _skcc_sema_cand_param_out(const _skcc_sema_cand_t* cd, int i, bool* inout) {
+// direction of a candidate parameter
+typedef struct {
+    bool out;       // out or inout
+    bool inout;
+} _skcc_sema_param_dir_t;
+
+_SKCC_PRIVATE _skcc_sema_param_dir_t _skcc_sema_cand_param_dir(const _skcc_sema_cand_t* cd, int i) {
     if (cd->func) {
-        *inout = (cd->func->param_quals[i] & _SKCC_QUAL_INOUT) != 0;
-        return (cd->func->param_quals[i] & (_SKCC_QUAL_OUT | _SKCC_QUAL_INOUT)) != 0;
+        uint32_t q = cd->func->fn.param_quals[i];
+        return (_skcc_sema_param_dir_t){ .out = (q & (_SKCC_QUAL_OUT | _SKCC_QUAL_INOUT)) != 0, .inout = (q & _SKCC_QUAL_INOUT) != 0 };
     }
-    *inout = (cd->sig->flags[i] & _SKCC_BPARAM_INOUT) != 0;
-    return (cd->sig->flags[i] & (_SKCC_BPARAM_OUT | _SKCC_BPARAM_INOUT)) != 0;
+    uint8_t f = cd->sig->flags[i];
+    return (_skcc_sema_param_dir_t){ .out = (f & (_SKCC_BPARAM_OUT | _SKCC_BPARAM_INOUT)) != 0, .inout = (f & _SKCC_BPARAM_INOUT) != 0 };
 }
 
 // fills cd->ranks, false when the arguments don't match
@@ -8868,9 +8920,8 @@ _SKCC_PRIVATE bool _skcc_sema_match_cand(_skcc_sema_cand_t* cd, _skcc_ast_node_t
     for (int i = 0; i < num_args; i++) {
         const _skcc_type_t* at = args[i]->ty;
         const _skcc_type_t* pt = cd->params[i];
-        bool inout = false;
-        bool out = _skcc_sema_cand_param_out(cd, i, &inout);
-        int r = inout ? ((at == pt) ? 0 : -1) : out ? _skcc_types_conversion_rank(pt, at) : _skcc_types_conversion_rank(at, pt);
+        _skcc_sema_param_dir_t dir = _skcc_sema_cand_param_dir(cd, i);
+        int r = dir.inout ? ((at == pt) ? 0 : -1) : dir.out ? _skcc_types_conversion_rank(pt, at) : _skcc_types_conversion_rank(at, pt);
         if (r < 0) {
             return false;
         }
@@ -8950,41 +9001,46 @@ _SKCC_PRIVATE bool _skcc_sema_builtin_is_pure(_skcc_builtin_fn_t fn) {
         (fn != _SKCC_BI_USUBBORROW) && (fn != _SKCC_BI_UMULEXTENDED) && (fn != _SKCC_BI_IMULEXTENDED);
 }
 
-_SKCC_PRIVATE double _skcc_sema_fold_math1(_skcc_builtin_fn_t fn, double x, bool* ok) {
+// result of _skcc_sema_fold_math1()
+typedef struct {
+    bool ok;
+    double value;
+} _skcc_sema_math1_t;
+
+_SKCC_PRIVATE _skcc_sema_math1_t _skcc_sema_fold_math1(_skcc_builtin_fn_t fn, double x) {
+    double r = 0.0;
     switch (fn) {
-        case _SKCC_BI_RADIANS: return x * (3.14159265358979323846 / 180.0);
-        case _SKCC_BI_DEGREES: return x * (180.0 / 3.14159265358979323846);
-        case _SKCC_BI_SIN: return sin(x);
-        case _SKCC_BI_COS: return cos(x);
-        case _SKCC_BI_TAN: return tan(x);
-        case _SKCC_BI_ASIN: return asin(x);
-        case _SKCC_BI_ACOS: return acos(x);
-        case _SKCC_BI_ATAN: return atan(x);
-        case _SKCC_BI_SINH: return sinh(x);
-        case _SKCC_BI_COSH: return cosh(x);
-        case _SKCC_BI_TANH: return tanh(x);
-        case _SKCC_BI_ASINH: return asinh(x);
-        case _SKCC_BI_ACOSH: return acosh(x);
-        case _SKCC_BI_ATANH: return atanh(x);
-        case _SKCC_BI_EXP: return exp(x);
-        case _SKCC_BI_LOG: return log(x);
-        case _SKCC_BI_EXP2: return exp2(x);
-        case _SKCC_BI_LOG2: return log2(x);
-        case _SKCC_BI_SQRT: return sqrt(x);
-        case _SKCC_BI_INVERSESQRT: return 1.0 / sqrt(x);
-        case _SKCC_BI_ABS: return fabs(x);
-        case _SKCC_BI_SIGN: return (x > 0.0) ? 1.0 : (x < 0.0) ? -1.0 : 0.0;
-        case _SKCC_BI_FLOOR: return floor(x);
-        case _SKCC_BI_TRUNC: return trunc(x);
-        case _SKCC_BI_ROUND: return round(x);
-        case _SKCC_BI_ROUNDEVEN: {
-            double r = rint(x);     // default rounding mode: to nearest even
-            return r;
-        }
-        case _SKCC_BI_CEIL: return ceil(x);
-        case _SKCC_BI_FRACT: return x - floor(x);
-        default: *ok = false; return 0.0;
+        case _SKCC_BI_RADIANS: r = x * (3.14159265358979323846 / 180.0); break;
+        case _SKCC_BI_DEGREES: r = x * (180.0 / 3.14159265358979323846); break;
+        case _SKCC_BI_SIN: r = sin(x); break;
+        case _SKCC_BI_COS: r = cos(x); break;
+        case _SKCC_BI_TAN: r = tan(x); break;
+        case _SKCC_BI_ASIN: r = asin(x); break;
+        case _SKCC_BI_ACOS: r = acos(x); break;
+        case _SKCC_BI_ATAN: r = atan(x); break;
+        case _SKCC_BI_SINH: r = sinh(x); break;
+        case _SKCC_BI_COSH: r = cosh(x); break;
+        case _SKCC_BI_TANH: r = tanh(x); break;
+        case _SKCC_BI_ASINH: r = asinh(x); break;
+        case _SKCC_BI_ACOSH: r = acosh(x); break;
+        case _SKCC_BI_ATANH: r = atanh(x); break;
+        case _SKCC_BI_EXP: r = exp(x); break;
+        case _SKCC_BI_LOG: r = log(x); break;
+        case _SKCC_BI_EXP2: r = exp2(x); break;
+        case _SKCC_BI_LOG2: r = log2(x); break;
+        case _SKCC_BI_SQRT: r = sqrt(x); break;
+        case _SKCC_BI_INVERSESQRT: r = 1.0 / sqrt(x); break;
+        case _SKCC_BI_ABS: r = fabs(x); break;
+        case _SKCC_BI_SIGN: r = (x > 0.0) ? 1.0 : (x < 0.0) ? -1.0 : 0.0; break;
+        case _SKCC_BI_FLOOR: r = floor(x); break;
+        case _SKCC_BI_TRUNC: r = trunc(x); break;
+        case _SKCC_BI_ROUND: r = round(x); break;
+        case _SKCC_BI_ROUNDEVEN: r = rint(x); break;    // default rounding mode: to nearest even
+        case _SKCC_BI_CEIL: r = ceil(x); break;
+        case _SKCC_BI_FRACT: r = x - floor(x); break;
+        default: return (_skcc_sema_math1_t){0};
     }
+    return (_skcc_sema_math1_t){ .ok = true, .value = r };
 }
 
 // fold component-wise math built-ins, NULL when not folded
@@ -9042,7 +9098,6 @@ _SKCC_PRIVATE _skcc_const_val_t* _skcc_sema_fold_builtin(_skcc_sema_ctx_t* c, _s
             const _skcc_const_val_t* x = args[a]->cval;
             v[a] = _skcc_types_val_as_double(_skcc_types_base(args[a]->ty), x->v[(x->count == 1) ? 0 : i]);
         }
-        bool ok = true;
         double r = 0.0;
         switch (fn) {
             case _SKCC_BI_ATAN: r = (n == 2) ? atan2(v[0], v[1]) : atan(v[0]); break;
@@ -9059,15 +9114,17 @@ _SKCC_PRIVATE _skcc_const_val_t* _skcc_sema_fold_builtin(_skcc_sema_ctx_t* c, _s
                 r = t * t * (3.0 - 2.0 * t);
                 break;
             }
-            default:
+            default: {
                 if (n != 1) {
                     return 0;
                 }
-                r = _skcc_sema_fold_math1(fn, v[0], &ok);
+                _skcc_sema_math1_t m = _skcc_sema_fold_math1(fn, v[0]);
+                if (!m.ok) {
+                    return 0;
+                }
+                r = m.value;
                 break;
-        }
-        if (!ok) {
-            return 0;
+            }
         }
         if (_skcc_sema_is_float_kind(k)) {
             cv->v[i] = _skcc_sema_from_double(k, r);
@@ -9106,10 +9163,10 @@ _SKCC_PRIVATE void _skcc_sema_add_unique(_skcc_arena_t* a, _skcc_sym_list_t* l, 
 
 _SKCC_PRIVATE void _skcc_sema_add_call(_skcc_sema_ctx_t* c, _skcc_sym_t* callee, _skcc_src_loc_t loc) {
     if (!callee->used) {
-        callee->call_loc = loc;
+        callee->fn.call_loc = loc;
     }
     callee->used = true;
-    _skcc_sema_add_unique(c->a, c->func ? &c->func->calls : &c->global_calls, callee);
+    _skcc_sema_add_unique(c->a, c->func ? &c->func->fn.calls : &c->global_calls, callee);
 }
 
 _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_builtin_args(_skcc_sema_ctx_t* c, _skcc_ast_node_t* n, const _skcc_builtin_sig_t* sig) {
@@ -9139,8 +9196,8 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_builtin_args(_skcc_sema_ctx_t
         }
         bool gather = (fn >= _SKCC_BI_TEXTUREGATHER) && (fn <= _SKCC_BI_TEXTUREGATHEROFFSETS);
         if (gather && (sig->flags[i] & _SKCC_BPARAM_CONST) && (sig->params[i] == _skcc_types_scalar(c->ts, _SKCC_TYPE_INT))) {
-            int64_t comp = 0;
-            if (_skcc_sema_const_int(arg, &comp) && ((comp < 0) || (comp > 3))) {
+            _skcc_sema_const_int_t comp = _skcc_sema_const_int(arg);
+            if (comp.ok && ((comp.value < 0) || (comp.value > 3))) {
                 _skcc_sema_error(c, arg->loc, "component argument of '%s' must be 0, 1, 2 or 3", _skcc_builtins_fn_name(fn));
                 return 0;
             }
@@ -9388,17 +9445,21 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_init_list(_skcc_sema_ctx_t* c, _skc
 // --- expressions ---
 
 _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_literal(_skcc_sema_ctx_t* c, _skcc_ast_node_t* n) {
+    // memset: also the bytes that the literal's member does not cover are zero
     _skcc_scalar_val_t v;
     memset(&v, 0, sizeof(v));
     _skcc_type_kind_t k = _SKCC_TYPE_INT;
     switch (n->kind) {
         case _SKCC_AST_INT_LIT:
-        case _SKCC_AST_UINT_LIT:
-            if (!_skcc_sema_parse_int_lit(c, n, &v.u)) {
+        case _SKCC_AST_UINT_LIT: {
+            _skcc_sema_int_lit_t lit = _skcc_sema_parse_int_lit(c, n);
+            if (!lit.ok) {
                 return 0;
             }
+            v.u = lit.value;
             k = (n->kind == _SKCC_AST_UINT_LIT) ? _SKCC_TYPE_UINT : _SKCC_TYPE_INT;
             break;
+        }
         case _SKCC_AST_FLOAT_LIT: {
             _skcc_str_t t = n->text;
             k = _SKCC_TYPE_FLOAT;
@@ -9624,22 +9685,14 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_call(_skcc_sema_ctx_t* c, _sk
     for (int pass = 0; pass < 2; pass++) {
         int num = 0;
         for (int i = 0; i < num_funcs; i++) {
-            _skcc_sema_cand_t* cd = &cands[num++];
-            memset(cd, 0, sizeof(*cd));
-            cd->func = funcs[i];
-            cd->num_params = funcs[i]->num_params;
-            cd->params = funcs[i]->params;
+            cands[num++] = (_skcc_sema_cand_t){ .func = funcs[i], .num_params = funcs[i]->fn.num_params, .params = funcs[i]->fn.params };
         }
         for (int i = 0; sigs && (i < sigs->len); i++) {
             const _skcc_builtin_sig_t* sg = &sigs->items[i];
             if ((pass == 0) && !(sg->stages & _SKCC_STAGE_BIT(c->s->stage))) {
                 continue;
             }
-            _skcc_sema_cand_t* cd = &cands[num++];
-            memset(cd, 0, sizeof(*cd));
-            cd->sig = sg;
-            cd->num_params = sg->num_params;
-            cd->params = sg->params;
+            cands[num++] = (_skcc_sema_cand_t){ .sig = sg, .num_params = sg->num_params, .params = sg->params };
         }
         sel = _skcc_sema_select_cand(cands, num, args, num_args);
         if (sel >= 0) {
@@ -9660,9 +9713,9 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_call(_skcc_sema_ctx_t* c, _sk
     }
     _skcc_sema_cand_t* cd = &cands[sel];
     for (int i = 0; i < num_args; i++) {
-        bool inout = false;
-        if (_skcc_sema_cand_param_out(cd, i, &inout)) {
-            if (!_skcc_sema_check_lvalue(c, args[i], inout ? "inout argument" : "out argument")) {
+        _skcc_sema_param_dir_t dir = _skcc_sema_cand_param_dir(cd, i);
+        if (dir.out) {
+            if (!_skcc_sema_check_lvalue(c, args[i], dir.inout ? "inout argument" : "out argument")) {
                 return 0;
             }
         } else {
@@ -9804,13 +9857,13 @@ _SKCC_PRIVATE bool _skcc_sema_check_layout(_skcc_sema_ctx_t* c, _skcc_ast_quals_
         }
         if (l->value) {
             const _skcc_type_t* t = l->value->ty ? l->value->ty : _skcc_sema_check_expr(c, &l->value);
-            int64_t v = 0;
+            _skcc_sema_const_int_t v = (t && (l->value->constness == _SKCC_AST_CONST_FULL)) ? _skcc_sema_const_int(l->value) : (_skcc_sema_const_int_t){0};
             if (!t) {
                 ok = false;
-            } else if ((l->value->constness != _SKCC_AST_CONST_FULL) || !_skcc_sema_const_int(l->value, &v)) {
+            } else if (!v.ok) {
                 _skcc_sema_error(c, l->value->loc, "value of layout qualifier '%s' must be a constant integer", name);
                 ok = false;
-            } else if ((v < 0) || ((t->kind == _SKCC_TYPE_INT) && (l->value->cval->v[0].i < 0))) {
+            } else if ((v.value < 0) || ((t->kind == _SKCC_TYPE_INT) && (l->value->cval->v[0].i < 0))) {
                 _skcc_sema_error(c, l->value->loc, "value of layout qualifier '%s' can't be negative", name);
                 ok = false;
             }
@@ -9824,9 +9877,11 @@ _SKCC_PRIVATE int _skcc_sema_layout_int(const _skcc_ast_quals_t* q, const char* 
     int v = def;
     for (int i = 0; i < q->layout.len; i++) {
         const _skcc_ast_layout_t* l = &q->layout.items[i];
-        int64_t x = 0;
-        if (_skcc_sema_ieq(l->name, name) && l->value && _skcc_sema_const_int(l->value, &x)) {
-            v = (int)x;
+        if (_skcc_sema_ieq(l->name, name) && l->value) {
+            _skcc_sema_const_int_t x = _skcc_sema_const_int(l->value);
+            if (x.ok) {
+                v = (int)x.value;
+            }
         }
     }
     return v;
@@ -9841,10 +9896,13 @@ _SKCC_PRIVATE bool _skcc_sema_layout_has(const _skcc_ast_quals_t* q, const char*
     return false;
 }
 
-_SKCC_PRIVATE void _skcc_sema_record_layout(_skcc_sym_t* s, const _skcc_ast_quals_t* q) {
-    s->location = _skcc_sema_layout_int(q, "location", -1);
-    s->binding = _skcc_sema_layout_int(q, "binding", -1);
-    s->set = _skcc_sema_layout_int(q, "set", -1);
+// layout values of a variable or block
+_SKCC_PRIVATE _skcc_sym_layout_t _skcc_sema_sym_layout(const _skcc_ast_quals_t* q) {
+    return (_skcc_sym_layout_t){
+        .location = _skcc_sema_layout_int(q, "location", -1),
+        .binding = _skcc_sema_layout_int(q, "binding", -1),
+        .set = _skcc_sema_layout_int(q, "set", -1),
+    };
 }
 
 // --- qualifier checks ---
@@ -9987,7 +10045,7 @@ _SKCC_PRIVATE void _skcc_sema_redeclare_builtin(_skcc_sema_ctx_t* c, _skcc_ast_n
         static const char* modes[] = { "depth_any", "depth_greater", "depth_less", "depth_unchanged" };
         for (int i = 0; ok && (i < 4); i++) {
             if (_skcc_sema_layout_has(&n->quals, modes[i])) {
-                c->s->depth_layout = (_skcc_depth_layout_t)(_SKCC_DEPTH_LAYOUT_ANY + i);
+                c->s->modes.depth_layout = (_skcc_depth_layout_t)(_SKCC_DEPTH_LAYOUT_ANY + i);
             }
         }
     } else if (_skcc_str_eq_cstr(n->name, "gl_FragCoord")) {
@@ -10181,7 +10239,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_var(_skcc_sema_ctx_t* c, _skcc_ast_node_t*
     }
     s->type = ok ? t : 0;
     n->ty = s->type;
-    _skcc_sema_record_layout(s, &n->quals);
+    s->layout = _skcc_sema_sym_layout(&n->quals);
     _skcc_sema_declare(c, s);
     if (global && ok) {
         _skcc_arr_push(c->a, &c->s->globals, s);
@@ -10224,14 +10282,14 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
         return;
     }
     _skcc_sema_check_name(c, n->name, n->loc);
-    for (int i = 0; i < c->blocks.len; i++) {
-        _skcc_ast_node_t* o = c->blocks.items[i];
+    for (int i = 0; i < c->blocks.declared.len; i++) {
+        _skcc_ast_node_t* o = c->blocks.declared.items[i];
         if (_skcc_str_eq(o->name, n->name) && (_skcc_sema_storage_of(o->quals.flags) == st)) {
             _skcc_sema_error(c, n->loc, "redefinition of block '%s'", _skcc_sema_cname(c, n->name));
             return;
         }
     }
-    _skcc_arr_push(c->a, &c->blocks, n);
+    _skcc_arr_push(c->a, &c->blocks.declared, n);
     bool push = (st == _SKCC_STORAGE_UNIFORM) && _skcc_sema_layout_has(&n->quals, "push_constant");
     _skcc_sema_layout_ctx_t lc = io ? _SKCC_SEMA_LC_IO_BLOCK : (st == _SKCC_STORAGE_UNIFORM) ? _SKCC_SEMA_LC_UNIFORM_BLOCK : _SKCC_SEMA_LC_BUFFER_BLOCK;
     bool ok = _skcc_sema_check_layout(c, &n->quals, lc, 0);
@@ -10245,7 +10303,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
     if (!ok) {
         return;
     }
-    _skcc_sema_block_defaults_t* def = (st == _SKCC_STORAGE_BUFFER) ? &c->buffer_defaults : &c->uniform_defaults;
+    const _skcc_sema_block_defaults_t* def = (st == _SKCC_STORAGE_BUFFER) ? &c->blocks.buffer_defaults : &c->blocks.uniform_defaults;
     bool std430 = push || ((st == _SKCC_STORAGE_BUFFER) && def->std430);
     if (_skcc_sema_layout_has(&n->quals, "std430")) {
         std430 = true;
@@ -10257,7 +10315,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
         return;
     }
     if (push) {
-        if (c->has_push_constant) {
+        if (c->blocks.has_push_constant) {
             _skcc_sema_error(c, n->loc, "only one push_constant block is allowed");
             return;
         }
@@ -10265,7 +10323,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
             _skcc_sema_error(c, n->loc, "push_constant blocks can't have a binding or set");
             return;
         }
-        c->has_push_constant = true;
+        c->blocks.has_push_constant = true;
     }
     bool block_row_major = def->row_major;
     if (_skcc_sema_layout_has(&n->quals, "row_major")) {
@@ -10307,10 +10365,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
             _skcc_sema_error(c, m->loc, "only the last member of a buffer block can be an unsized array");
             return;
         }
-        bt->members[i].name = m->name;
-        bt->members[i].type = mt;
-        bt->members[i].decl = m;
-        bt->members[i].loc = m->loc;
+        bt->members[i] = (_skcc_type_member_t){ .name = m->name, .type = mt, .decl = m, .loc = m->loc };
         if (io) {
             if (!_skcc_sema_reject_quals(c, m->loc, mq, _SKCC_SEMA_MEMORY_QUALS | _SKCC_QUAL_SHARED, "in/out block members") ||
                 !_skcc_sema_check_io_type(c, m->loc, mt, mq | q, st, true) || !_skcc_sema_check_layout(c, &m->quals, _SKCC_SEMA_LC_IO_MEMBER, 0)) {
@@ -10383,7 +10438,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
     bs->storage = push ? _SKCC_STORAGE_PUSH_CONSTANT : st;
     bs->quals = q;
     bs->decl = n;
-    _skcc_sema_record_layout(bs, &n->quals);
+    bs->layout = _skcc_sema_sym_layout(&n->quals);
     n->sym = bs;
     n->ty = vt;
     _skcc_arr_push(c->a, &c->s->globals, bs);
@@ -10410,11 +10465,11 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
 // --- functions ---
 
 _SKCC_PRIVATE bool _skcc_sema_same_params(const _skcc_sym_t* f, const _skcc_type_t** params, int n) {
-    if (f->num_params != n) {
+    if (f->fn.num_params != n) {
         return false;
     }
     for (int i = 0; i < n; i++) {
-        if (f->params[i] != params[i]) {
+        if (f->fn.params[i] != params[i]) {
             return false;
         }
     }
@@ -10538,12 +10593,12 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         }
         for (int i = 0; i < np; i++) {
             uint32_t mask = _SKCC_QUAL_IN | _SKCC_QUAL_OUT | _SKCC_QUAL_INOUT | _SKCC_QUAL_CONST;
-            if ((f->param_quals[i] & mask) != (pquals[i] & mask)) {
+            if ((f->fn.param_quals[i] & mask) != (pquals[i] & mask)) {
                 _skcc_sema_error(c, n->list.items[i]->loc, "parameter qualifiers of '%s' differ from an earlier declaration", _skcc_sema_cname(c, n->name));
                 return;
             }
         }
-        if (f->def && n->b) {
+        if (f->fn.def && n->b) {
             _skcc_sema_error(c, n->loc, "redefinition of function '%s'", _skcc_sema_cname(c, n->name));
             return;
         }
@@ -10567,9 +10622,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         f = _skcc_sema_new_sym(c, _SKCC_SYM_FUNC, n->name, n->loc);
         f->type = ret;
         f->decl = n;
-        f->num_params = np;
-        f->params = params;
-        f->param_quals = pquals;
+        f->fn = (_skcc_sym_func_t){ .num_params = np, .params = params, .param_quals = pquals };
         _skcc_sema_declare(c, f);
         _skcc_arr_push(c->a, &c->s->funcs, f);
         if (_skcc_str_eq_cstr(n->name, "main")) {
@@ -10584,7 +10637,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
     if (!n->b) {
         return;
     }
-    f->def = n;
+    f->fn.def = n;
     c->func = f;
     _skcc_sema_push_scope(c);
     for (int i = 0; i < np; i++) {
@@ -10630,7 +10683,7 @@ _SKCC_PRIVATE void _skcc_sema_check_switch(_skcc_sema_ctx_t* c, _skcc_ast_node_t
     }
     _skcc_sema_push_scope(c);
     c->break_depth++;
-    _SKCC_ARR(uint32_t) values = { 0 };
+    _SKCC_ARR(uint32_t) values = {0};
     bool has_default = false;
     for (int i = 0; i < n->list.len; i++) {
         _skcc_ast_node_t* s = n->list.items[i];
@@ -10795,6 +10848,7 @@ _SKCC_PRIVATE void _skcc_sema_check_layout_default(_skcc_sema_ctx_t* c, _skcc_as
     uint32_t q = n->quals.flags;
     _skcc_storage_t st = _skcc_sema_storage_of(q);
     _skcc_stage_t stage = c->s->stage;
+    _skcc_sema_modes_t* modes = &c->s->modes;
     if ((_skcc_sema_count_bits(q & _skcc_sema_storage_quals) != 1) || (q & ~_skcc_sema_storage_quals)) {
         _skcc_sema_error(c, n->loc, "a layout default declaration needs exactly one of in, out, uniform, buffer");
         return;
@@ -10814,24 +10868,24 @@ _SKCC_PRIVATE void _skcc_sema_check_layout_default(_skcc_sema_ctx_t* c, _skcc_as
                     _skcc_sema_error(c, n->loc, "%s must be in the range 1..%d", names[i], max[i]);
                     return;
                 }
-                if (c->local_size_set[i] && (c->s->local_size[i] != v)) {
+                if (c->local_size_set[i] && (modes->local_size[i] != v)) {
                     _skcc_sema_error(c, n->loc, "%s differs from an earlier declaration", names[i]);
                     return;
                 }
-                c->s->local_size[i] = v;
+                modes->local_size[i] = v;
                 c->local_size_set[i] = true;
             }
             if (_skcc_sema_layout_has(&n->quals, id_names[i])) {
-                c->s->local_size_id[i] = _skcc_sema_layout_int(&n->quals, id_names[i], -1);
+                modes->local_size_id[i] = _skcc_sema_layout_int(&n->quals, id_names[i], -1);
             }
         }
         _skcc_sym_t* wgs = _skcc_sema_builtin_sym(c, _SKCC_STR("gl_WorkGroupSize"));
         if (wgs) {
-            bool spec = (c->s->local_size_id[0] >= 0) || (c->s->local_size_id[1] >= 0) || (c->s->local_size_id[2] >= 0);
+            bool spec = (modes->local_size_id[0] >= 0) || (modes->local_size_id[1] >= 0) || (modes->local_size_id[2] >= 0);
             wgs->constness = spec ? _SKCC_AST_CONST_SPEC : _SKCC_AST_CONST_FULL;
             _skcc_const_val_t* cv = _skcc_types_new_const(c->a, wgs->type);
             for (int i = 0; i < 3; i++) {
-                cv->v[i].u = (uint32_t)c->s->local_size[i];
+                cv->v[i].u = (uint32_t)modes->local_size[i];
             }
             wgs->cval = cv;
         }
@@ -10839,7 +10893,7 @@ _SKCC_PRIVATE void _skcc_sema_check_layout_default(_skcc_sema_ctx_t* c, _skcc_as
     }
     if ((st == _SKCC_STORAGE_IN) && (stage == _SKCC_STAGE_FS)) {
         if (_skcc_sema_check_layout(c, &n->quals, _SKCC_SEMA_LC_DEFAULT_FS_IN, 0)) {
-            c->s->early_fragment_tests |= _skcc_sema_layout_has(&n->quals, "early_fragment_tests");
+            modes->early_fragment_tests |= _skcc_sema_layout_has(&n->quals, "early_fragment_tests");
         }
         return;
     }
@@ -10847,7 +10901,7 @@ _SKCC_PRIVATE void _skcc_sema_check_layout_default(_skcc_sema_ctx_t* c, _skcc_as
         if (!_skcc_sema_check_layout(c, &n->quals, _SKCC_SEMA_LC_DEFAULT_BLOCK, 0)) {
             return;
         }
-        _skcc_sema_block_defaults_t* d = (st == _SKCC_STORAGE_UNIFORM) ? &c->uniform_defaults : &c->buffer_defaults;
+        _skcc_sema_block_defaults_t* d = (st == _SKCC_STORAGE_UNIFORM) ? &c->blocks.uniform_defaults : &c->blocks.buffer_defaults;
         if (_skcc_sema_layout_has(&n->quals, "row_major")) {
             d->row_major = true;
         } else if (_skcc_sema_layout_has(&n->quals, "column_major")) {
@@ -10943,8 +10997,8 @@ _SKCC_PRIVATE bool _skcc_sema_find_recursion(_skcc_sema_ctx_t* c, _skcc_sym_t* f
         return false;
     }
     color[i] = 1;
-    for (int k = 0; k < f->calls.len; k++) {
-        if (_skcc_sema_find_recursion(c, f->calls.items[k], color)) {
+    for (int k = 0; k < f->fn.calls.len; k++) {
+        if (_skcc_sema_find_recursion(c, f->fn.calls.items[k], color)) {
             return true;
         }
     }
@@ -10970,14 +11024,14 @@ _SKCC_PRIVATE void _skcc_sema_final_checks(_skcc_sema_ctx_t* c) {
     }
     for (int i = 0; i < s->funcs.len; i++) {
         _skcc_sym_t* f = s->funcs.items[i];
-        if (f->used && !f->def) {
-            _skcc_sema_error(c, f->call_loc, "function '%s' is called but not defined", _skcc_sema_cname(c, f->name));
+        if (f->used && !f->fn.def) {
+            _skcc_sema_error(c, f->fn.call_loc, "function '%s' is called but not defined", _skcc_sema_cname(c, f->name));
         }
     }
     // global initializers run at the start of main
     if (s->main) {
         for (int i = 0; i < c->global_calls.len; i++) {
-            _skcc_sema_add_unique(c->a, &s->main->calls, c->global_calls.items[i]);
+            _skcc_sema_add_unique(c->a, &s->main->fn.calls, c->global_calls.items[i]);
         }
     }
     uint8_t* color = _SKCC_ARENA_NEW_N(c->a, uint8_t, s->funcs.len + 1);
@@ -10986,29 +11040,28 @@ _SKCC_PRIVATE void _skcc_sema_final_checks(_skcc_sema_ctx_t* c) {
             break;
         }
     }
-    if (!s->main || !s->main->def) {
+    if (!s->main || !s->main->fn.def) {
         _skcc_sema_error(c, s->root->loc, "missing 'void main()' function");
     }
 }
 
+// fills s (s holds pointers to itself: not a return value),
 // returns false when there are errors (see the diag)
 _SKCC_PRIVATE bool _skcc_sema_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_ast_node_t* root, _skcc_stage_t stage) {
-    memset(s, 0, sizeof(*s));
-    s->stage = stage;
-    s->root = root;
-    for (int i = 0; i < 3; i++) {
-        s->local_size[i] = 1;
-        s->local_size_id[i] = -1;
-    }
+    *s = (_skcc_sema_t){
+        .stage = stage,
+        .root = root,
+        .modes = { .local_size = { 1, 1, 1 }, .local_size_id = { -1, -1, -1 } },
+    };
     _skcc_types_init(&s->types, a);
     _skcc_builtins_init(&s->builtins, a, &s->types);
-    _skcc_sema_ctx_t c;
-    memset(&c, 0, sizeof(c));
-    c.s = s;
-    c.a = a;
-    c.d = d;
-    c.ts = &s->types;
-    c.buffer_defaults.std430 = true;     // buffer blocks: std430 unless a default says std140
+    _skcc_sema_ctx_t c = {
+        .s = s,
+        .a = a,
+        .d = d,
+        .ts = &s->types,
+        .blocks = { .buffer_defaults = { .std430 = true } },   // buffer blocks: std430 unless a default says std140
+    };
     int num_errors = d->num_errors;
     _skcc_sema_push_scope(&c);
     for (int i = 0; i < root->list.len; i++) {
@@ -11024,9 +11077,9 @@ _SKCC_PRIVATE bool _skcc_sema_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag_
 // text dump for tests and --x-stop-after sema: globals, then the typed AST
 _SKCC_PRIVATE void _skcc_sema_dump(const _skcc_sema_t* s, _skcc_strbuf_t* sb) {
     if (s->stage == _SKCC_STAGE_CS) {
-        _skcc_sb_printf(sb, "local_size %d %d %d\n", s->local_size[0], s->local_size[1], s->local_size[2]);
+        _skcc_sb_printf(sb, "local_size %d %d %d\n", s->modes.local_size[0], s->modes.local_size[1], s->modes.local_size[2]);
     }
-    if (s->early_fragment_tests) {
+    if (s->modes.early_fragment_tests) {
         _skcc_sb_puts(sb, "early_fragment_tests\n");
     }
     for (int i = 0; i < s->globals.len; i++) {
@@ -11037,14 +11090,15 @@ _SKCC_PRIVATE void _skcc_sema_dump(const _skcc_sema_t* s, _skcc_strbuf_t* sb) {
         if (g->builtin) {
             _skcc_sb_puts(sb, " builtin");
         }
-        if (g->location >= 0) {
-            _skcc_sb_printf(sb, " location=%d", g->location);
+        const _skcc_sym_layout_t* l = &g->layout;
+        if (l->location >= 0) {
+            _skcc_sb_printf(sb, " location=%d", l->location);
         }
-        if (g->binding >= 0) {
-            _skcc_sb_printf(sb, " binding=%d", g->binding);
+        if (l->binding >= 0) {
+            _skcc_sb_printf(sb, " binding=%d", l->binding);
         }
-        if (g->set >= 0) {
-            _skcc_sb_printf(sb, " set=%d", g->set);
+        if (l->set >= 0) {
+            _skcc_sb_printf(sb, " set=%d", l->set);
         }
         if (g->cval) {
             _skcc_sb_puts(sb, " = ");
@@ -13108,8 +13162,8 @@ _SKCC_PRIVATE uint32_t _skcc_lower_user_call(_skcc_lower_lw_t* l, _skcc_ast_node
     uint32_t tmps[_SKCC_LOWER_MAX_ARGS];
     for (int i = 0; i < na; i++) {
         _skcc_ast_node_t* arg = n->list.items[i];
-        const _skcc_type_t* pt = f->params[i];
-        uint32_t q = f->param_quals[i];
+        const _skcc_type_t* pt = f->fn.params[i];
+        uint32_t q = f->fn.param_quals[i];
         tmps[i] = 0;
         if (_skcc_types_contains_opaque(pt)) {
             if (!_skcc_lower_lval(l, arg, &lvs[i]) || lvs[i].is_value || (lvs[i].swz_len > 0)) {
@@ -13134,8 +13188,8 @@ _SKCC_PRIVATE uint32_t _skcc_lower_user_call(_skcc_lower_lw_t* l, _skcc_ast_node
     }
     uint32_t r = _skcc_lower_emit(l, _SKCC_SPV_OP_FUNCTION_CALL, _skcc_lower_ty(l, f->type), ops, 1 + na);
     for (int i = 0; i < na; i++) {
-        if (tmps[i] && (f->param_quals[i] & (_SKCC_QUAL_OUT | _SKCC_QUAL_INOUT))) {
-            const _skcc_type_t* pt = f->params[i];
+        if (tmps[i] && (f->fn.param_quals[i] & (_SKCC_QUAL_OUT | _SKCC_QUAL_INOUT))) {
+            const _skcc_type_t* pt = f->fn.params[i];
             uint32_t v = _skcc_lower_load(l, _skcc_lower_ty(l, pt), tmps[i]);
             _skcc_lower_lval_store(l, &lvs[i], _skcc_lower_convert(l, v, pt, n->list.items[i]->ty), n->loc);
         }
@@ -14163,8 +14217,8 @@ _SKCC_PRIVATE void _skcc_lower_collect_locations(_skcc_lower_lw_t* l) {
         }
         bool* used = l->used_loc[(s->storage == _SKCC_STORAGE_IN) ? 0 : 1];
         const _skcc_type_t* bt = _skcc_lower_array_base(s->type);
-        if (s->location >= 0) {
-            _skcc_lower_mark_locs(used, s->location, _skcc_lower_loc_slots(s->type));
+        if (s->layout.location >= 0) {
+            _skcc_lower_mark_locs(used, s->layout.location, _skcc_lower_loc_slots(s->type));
         } else if (_skcc_lower_member_locations(bt)) {
             for (int m = 0; m < bt->num_members; m++) {
                 _skcc_lower_mark_locs(used, _skcc_lower_layout_val(bt->members[m].decl, "location", -1), _skcc_lower_loc_slots(bt->members[m].type));
@@ -14244,7 +14298,7 @@ _SKCC_PRIVATE void _skcc_lower_io_var(_skcc_lower_lw_t* l, _skcc_sym_t* s) {
     _skcc_spv_name(l->m, v->ptr, _skcc_lower_shdc_name(l, s->name));
     const _skcc_type_t* bt = _skcc_lower_array_base(s->type);
     if (!_skcc_lower_member_locations(bt)) {
-        int loc = s->location;
+        int loc = s->layout.location;
         if (loc < 0) {
             // the first free range of locations (explicit locations are used)
             int n = _skcc_lower_loc_slots(s->type);
@@ -14313,8 +14367,8 @@ _SKCC_PRIVATE void _skcc_lower_resource_var(_skcc_lower_lw_t* l, _skcc_sym_t* s)
         v->ptr = _skcc_spv_global_var(m, _skcc_lower_ptr_type(l, v->sc, t), v->sc, 0);
         _skcc_spv_name(m, v->ptr, s->name);
         if (!push) {
-            _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_DESCRIPTOR_SET, (uint32_t)((s->set >= 0) ? s->set : (buffer ? 1 : 0)));
-            _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_BINDING, (uint32_t)((s->binding >= 0) ? s->binding : 0));
+            _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_DESCRIPTOR_SET, (uint32_t)((s->layout.set >= 0) ? s->layout.set : (buffer ? 1 : 0)));
+            _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_BINDING, (uint32_t)((s->layout.binding >= 0) ? s->layout.binding : 0));
         }
         return;
     }
@@ -14323,8 +14377,8 @@ _SKCC_PRIVATE void _skcc_lower_resource_var(_skcc_lower_lw_t* l, _skcc_sym_t* s)
     uint32_t t = _skcc_lower_ty_full(l, s->type, _SKCC_LOWER_RULE_NONE, false, v->format);
     v->ptr = _skcc_spv_global_var(m, _skcc_lower_ptr_type(l, v->sc, t), v->sc, 0);
     _skcc_spv_name(m, v->ptr, s->name);
-    _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_DESCRIPTOR_SET, (uint32_t)((s->set >= 0) ? s->set : 1));
-    _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_BINDING, (uint32_t)((s->binding >= 0) ? s->binding : 0));
+    _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_DESCRIPTOR_SET, (uint32_t)((s->layout.set >= 0) ? s->layout.set : 1));
+    _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_BINDING, (uint32_t)((s->layout.binding >= 0) ? s->layout.binding : 0));
     if (bt->kind == _SKCC_TYPE_SUBPASS) {
         _skcc_spv_decorate1(m, v->ptr, _SKCC_SPV_DECO_INPUT_ATTACHMENT_INDEX, (uint32_t)_skcc_lower_layout_val(s->decl, "input_attachment_index", 0));
     }
@@ -14412,11 +14466,11 @@ _SKCC_PRIVATE void _skcc_lower_globals(_skcc_lower_lw_t* l) {
 // --- functions ---
 
 _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
-    _skcc_ast_node_t* def = f->def;
+    _skcc_ast_node_t* def = f->fn.def;
     _skcc_spv_module_t* m = l->m;
     uint32_t ptypes[_SKCC_LOWER_MAX_ARGS];
-    for (int i = 0; i < f->num_params; i++) {
-        const _skcc_type_t* pt = f->params[i];
+    for (int i = 0; i < f->fn.num_params; i++) {
+        const _skcc_type_t* pt = f->fn.params[i];
         _skcc_ast_node_t* pd = def->list.items[i];
         if (_skcc_types_contains_opaque(pt)) {
             uint32_t fmt = (_skcc_lower_array_base(pt)->kind == _SKCC_TYPE_IMAGE) ? _skcc_lower_image_format(l, pd) : 0;
@@ -14426,21 +14480,21 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
         }
     }
     uint32_t ops[1 + _SKCC_LOWER_MAX_ARGS] = { _skcc_lower_ty(l, f->type) };
-    for (int i = 0; i < f->num_params; i++) {
+    for (int i = 0; i < f->fn.num_params; i++) {
         ops[1 + i] = ptypes[i];
     }
-    uint32_t ft = _skcc_spv_type(m, _SKCC_SPV_OP_TYPE_FUNCTION, ops, 1 + f->num_params);
+    uint32_t ft = _skcc_spv_type(m, _SKCC_SPV_OP_TYPE_FUNCTION, ops, 1 + f->fn.num_params);
     uint32_t fid = _skcc_lower_var(l, f)->value;
     l->fn = _skcc_spv_func_new(m, _skcc_lower_ty(l, f->type), ft, fid);
     _skcc_spv_name(m, fid, f->name);
-    for (int i = 0; i < f->num_params; i++) {
+    for (int i = 0; i < f->fn.num_params; i++) {
         uint32_t pid = _skcc_spv_func_param(m, l->fn, ptypes[i]);
         _skcc_ast_node_t* pd = def->list.items[i];
         if (pd->sym) {
             _skcc_lower_var_t* v = _skcc_lower_var(l, pd->sym);
             v->ptr = pid;
-            v->sc = _skcc_types_contains_opaque(f->params[i]) ? _SKCC_SPV_SC_UNIFORM_CONSTANT : _SKCC_SPV_SC_FUNCTION;
-            if (_skcc_lower_array_base(f->params[i])->kind == _SKCC_TYPE_IMAGE) {
+            v->sc = _skcc_types_contains_opaque(f->fn.params[i]) ? _SKCC_SPV_SC_UNIFORM_CONSTANT : _SKCC_SPV_SC_FUNCTION;
+            if (_skcc_lower_array_base(f->fn.params[i])->kind == _SKCC_TYPE_IMAGE) {
                 v->format = _skcc_lower_image_format(l, pd);
             }
             _skcc_spv_name(m, pid, pd->sym->name);
@@ -14482,25 +14536,25 @@ _SKCC_PRIVATE void _skcc_lower_collect_funcs(_skcc_lower_lw_t* l, _skcc_sym_t* f
         }
     }
     _skcc_arr_push(l->a, out, f);
-    for (int i = 0; i < f->calls.len; i++) {
-        _skcc_lower_collect_funcs(l, f->calls.items[i], out);
+    for (int i = 0; i < f->fn.calls.len; i++) {
+        _skcc_lower_collect_funcs(l, f->fn.calls.items[i], out);
     }
 }
 
 _SKCC_PRIVATE void _skcc_lower_workgroup_size(_skcc_lower_lw_t* l) {
     _skcc_sema_t* s = l->s;
-    if ((s->local_size_id[0] < 0) && (s->local_size_id[1] < 0) && (s->local_size_id[2] < 0)) {
+    if ((s->modes.local_size_id[0] < 0) && (s->modes.local_size_id[1] < 0) && (s->modes.local_size_id[2] < 0)) {
         return;
     }
     uint32_t ut = _skcc_spv_type_int(l->m, false);
     uint32_t comps[3];
     for (int i = 0; i < 3; i++) {
-        if (s->local_size_id[i] >= 0) {
+        if (s->modes.local_size_id[i] >= 0) {
             comps[i] = _skcc_spv_new_id(l->m);
-            _skcc_spv_add(l->m, _SKCC_SPV_SEC_GLOBALS, _SKCC_SPV_OP_SPEC_CONSTANT, ut, comps[i], _SKCC_LOWER_OPS((uint32_t)s->local_size[i]));
-            _skcc_spv_decorate1(l->m, comps[i], _SKCC_SPV_DECO_SPEC_ID, (uint32_t)s->local_size_id[i]);
+            _skcc_spv_add(l->m, _SKCC_SPV_SEC_GLOBALS, _SKCC_SPV_OP_SPEC_CONSTANT, ut, comps[i], _SKCC_LOWER_OPS((uint32_t)s->modes.local_size[i]));
+            _skcc_spv_decorate1(l->m, comps[i], _SKCC_SPV_DECO_SPEC_ID, (uint32_t)s->modes.local_size_id[i]);
         } else {
-            comps[i] = _skcc_spv_const_uint(l->m, (uint32_t)s->local_size[i]);
+            comps[i] = _skcc_spv_const_uint(l->m, (uint32_t)s->modes.local_size[i]);
         }
     }
     l->wg_size = _skcc_spv_new_id(l->m);
@@ -14549,7 +14603,7 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
     _skcc_spv_add(m, _SKCC_SPV_SEC_ENTRY_POINT, _SKCC_SPV_OP_ENTRY_POINT, 0, 0, ep.items, ep.len);
     if (s->stage == _SKCC_STAGE_FS) {
         _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0, _SKCC_LOWER_OPS(main_id, _SKCC_SPV_MODE_ORIGIN_UPPER_LEFT));
-        if (s->early_fragment_tests) {
+        if (s->modes.early_fragment_tests) {
             _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0, _SKCC_LOWER_OPS(main_id, _SKCC_SPV_MODE_EARLY_FRAGMENT_TESTS));
         }
         bool frag_depth = false;
@@ -14560,12 +14614,12 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
             _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0, _SKCC_LOWER_OPS(main_id, _SKCC_SPV_MODE_DEPTH_REPLACING));
         }
         static const uint32_t depth_modes[] = { 0, 0, _SKCC_SPV_MODE_DEPTH_GREATER, _SKCC_SPV_MODE_DEPTH_LESS, _SKCC_SPV_MODE_DEPTH_UNCHANGED };
-        if (depth_modes[s->depth_layout]) {
-            _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0, _SKCC_LOWER_OPS(main_id, depth_modes[s->depth_layout]));
+        if (depth_modes[s->modes.depth_layout]) {
+            _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0, _SKCC_LOWER_OPS(main_id, depth_modes[s->modes.depth_layout]));
         }
     } else if (s->stage == _SKCC_STAGE_CS) {
         _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0,
-            _SKCC_LOWER_OPS(main_id, _SKCC_SPV_MODE_LOCAL_SIZE, (uint32_t)s->local_size[0], (uint32_t)s->local_size[1], (uint32_t)s->local_size[2]));
+            _SKCC_LOWER_OPS(main_id, _SKCC_SPV_MODE_LOCAL_SIZE, (uint32_t)s->modes.local_size[0], (uint32_t)s->modes.local_size[1], (uint32_t)s->modes.local_size[2]));
     }
     return l.ok;
 }
@@ -14973,7 +15027,7 @@ _SKCC_PRIVATE int _skcc_reflect_declared_binding(const _skcc_reflect_rc_t* c, _s
         }
         bool block = t && t->is_block;
         if ((block == is_block) && _skcc_str_eq(block ? t->name : s->name, name)) {
-            if (s->binding < 0) {
+            if (s->layout.binding < 0) {
                 // same message and place as glslang in sokol-shdc
                 _skcc_reflect_rc_t* mc = (_skcc_reflect_rc_t*)c;
                 _skcc_src_loc_t loc = s->loc;
@@ -14981,7 +15035,7 @@ _SKCC_PRIVATE int _skcc_reflect_declared_binding(const _skcc_reflect_rc_t* c, _s
                 _skcc_diag_error(mc->d, loc, "'binding' : %s", block ? "uniform/buffer blocks require layout(binding=X)" : "sampler/texture/image requires layout(binding=X)");
                 mc->ok = false;
             }
-            return s->binding;
+            return s->layout.binding;
         }
     }
     return -1;

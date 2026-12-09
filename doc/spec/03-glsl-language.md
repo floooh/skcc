@@ -159,10 +159,12 @@ All GLSL 4.50 types with the Vulkan changes:
   constant).
 
 The symbol table (`sema.globals`) holds all global variables, blocks and
-used built-in variables with their storage, layout values (`location`,
-`binding`, `set`) and, for blocks, the member offsets. The context also holds
-the stage settings: `local_size` and `local_size_*_id`,
-`early_fragment_tests` and the `gl_FragDepth` depth layout.
+used built-in variables with their storage, layout values (`layout`:
+`location`, `binding`, `set`) and, for blocks, the member offsets. Function
+symbols keep their parameters, definition and calls in `fn`. The context
+also holds the stage settings (execution modes, `sema.modes`): `local_size`
+and `local_size_*_id`, `early_fragment_tests` and the `gl_FragDepth` depth
+layout.
 `--x-stop-after sema` prints the symbol table and the typed AST.
 
 Rules:

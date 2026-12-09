@@ -1,6 +1,6 @@
 <!-- LLM maintained. -->
 > [!WARNING]
-> **!vibe slop alert!**
+> **!!! vibe alert !!!**
 
 # skcc
 
