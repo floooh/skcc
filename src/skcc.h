@@ -2088,6 +2088,7 @@ typedef struct {
     bool switch_no_fallthrough;     // each case gets a 'default', cases do not fall through (WGSL)
     bool array_copy;                // arrays are not assignable: copy them one element at a time (MSL)
     bool keep_member_names;         // member names are never renamed (GLSL: sokol_gfx GL finds uniforms by name)
+    bool clang_parens;              // parentheses where clang -Wparentheses warns (MSL)
 } _skcc_tg_opts_t;
 
 // inputs of _skcc_tg_init()
@@ -16846,9 +16847,16 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 break;
             }
         }
+        // interface errors point at the declaration
+        const _skcc_src_loc_t snippet_loc = c.loc;
         for (; k < ep->num_ops; k++) {
+            const _skcc_spv_inst_t* v = _skcc_reflect_def(&c, ep->ops[k]);
+            const _skcc_spv_inst_t* t = v ? _skcc_reflect_var_type(&c, v) : 0;
+            _skcc_str_t bname = (t && (t->op == _SKCC_SPV_OP_TYPE_STRUCT)) ? _skcc_reflect_name_of(m, t->id) : _SKCC_STR("");
+            c.loc = _skcc_reflect_resource_loc(&c, _skcc_reflect_name_of(m, ep->ops[k]), bname, snippet_loc);
             _skcc_reflect_scan_interface(&c, &out, ep->ops[k]);
         }
+        c.loc = snippet_loc;
     }
     // resources
     _skcc_reflect_slot_entry_t ub_slots[_SKCC_REFL_MAX_UBS];
@@ -19564,9 +19572,31 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_tg_call3(_skcc_tg_t* g, const char* fn, uint
 }
 
 // "a <op> b" of the first two operands
+// true when clang -Wparentheses warns about an operand with precedence
+// inner in an operator with precedence outer: '&' or '^' in '|', '&' in
+// '^', '&&' in '||', '+' or '-' in a shift, a comparison in a bitwise op
+_SKCC_PRIVATE bool _skcc_tg_clang_paren(int outer, int inner) {
+    const bool bitwise = (outer == _SKCC_TG_PREC_BOR) || (outer == _SKCC_TG_PREC_BXOR) || (outer == _SKCC_TG_PREC_BAND);
+    return ((outer == _SKCC_TG_PREC_BOR) && ((inner == _SKCC_TG_PREC_BXOR) || (inner == _SKCC_TG_PREC_BAND))) ||
+           ((outer == _SKCC_TG_PREC_BXOR) && (inner == _SKCC_TG_PREC_BAND)) ||
+           ((outer == _SKCC_TG_PREC_LOR) && (inner == _SKCC_TG_PREC_LAND)) ||
+           ((outer == _SKCC_TG_PREC_SHIFT) && (inner == _SKCC_TG_PREC_ADD)) ||
+           (bitwise && ((inner == _SKCC_TG_PREC_EQ) || (inner == _SKCC_TG_PREC_REL)));
+}
+
+// operand of a binary operator with precedence prec, in parentheses when
+// its precedence is below min_prec (or clang would warn, opts.clang_parens)
+_SKCC_PRIVATE _skcc_str_t _skcc_tg_bin_operand(_skcc_tg_t* g, uint32_t id, int prec, int min_prec) {
+    _skcc_tg_expr_t e = _skcc_tg_value(g, id);
+    if (g->opts.clang_parens && _skcc_tg_clang_paren(prec, e.prec)) {
+        min_prec = _SKCC_TG_PREC_PRIMARY;
+    }
+    return _skcc_tg_paren(g, e, min_prec);
+}
+
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_tg_binop(_skcc_tg_t* g, const _skcc_spv_inst_t* i, const char* op, int prec) {
-    _skcc_str_t a = _skcc_tg_operand(g, i->ops[0], prec);
-    _skcc_str_t b = _skcc_tg_operand(g, i->ops[1], prec + 1);
+    _skcc_str_t a = _skcc_tg_bin_operand(g, i->ops[0], prec, prec);
+    _skcc_str_t b = _skcc_tg_bin_operand(g, i->ops[1], prec, prec + 1);
     return _skcc_tg_fmt(g, prec, "%.*s %s %.*s", _SKCC_STR_ARG(a), op, _SKCC_STR_ARG(b));
 }
 
@@ -25238,6 +25268,7 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_msl_gen(_skcc_arena_t* a, _skcc_diag_t* d, 
             .target = _skcc_slang_name(slang),
             .discard = "discard_fragment();",
             .array_copy = true,
+            .clang_parens = true,
         },
     });
     _skcc_tg_t* g = &c.g;

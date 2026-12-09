@@ -459,6 +459,28 @@ TEST(reflect_error_line) {
     T_EQ_INT(tp.diag.msgs.items[0].loc.line, 6);
 }
 
+// interface errors point at the declaration of the variable or block
+TEST(reflect_interface_error_loc) {
+    REFLECT_ERR(
+        "@vs vs\n"
+        "in vec4 pos;\n"
+        "in mat4 xform;\n"
+        "void main() { gl_Position = xform * pos; }\n"
+        "@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+        "vertex input 'xform': arrays and matrices are not supported as vertex attributes");
+    T_EQ_INT(tp.diag.msgs.items[0].loc.line, 3);
+    REFLECT_ERR(
+        "@vs vs\n"
+        "in vec4 pos;\n"
+        "layout(location=20) out Blk { vec4 v; } vo;\n"
+        "void main() { gl_Position = pos; vo.v = pos; }\n"
+        "@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+        "stage output 'Blk': location 20 is too large (max 15)");
+    T_EQ_INT(tp.diag.msgs.items[0].loc.line, 3);
+}
+
 void suite_spirv_reflect(void) {
     RUN(reflect_texcube);
     RUN(reflect_missing_binding);
@@ -475,6 +497,7 @@ void suite_spirv_reflect(void) {
     RUN(reflect_program_order);
     RUN(reflect_reserved_names);
     RUN(reflect_error_line);
+    RUN(reflect_interface_error_loc);
 }
 
 // unity build: macros are local to this file

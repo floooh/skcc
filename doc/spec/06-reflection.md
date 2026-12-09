@@ -30,6 +30,9 @@ Reference: `sokol-tools/src/shdc/reflection.cc`, `types/bind_slot_map.h`.
   line (column 0), with the glslang text:
   `'binding' : uniform/buffer blocks require layout(binding=X)` or
   `'binding' : sampler/texture/image requires layout(binding=X)`.
+- Errors about one resource or one stage input or output (also an
+  interface block) are at the declaration line (column 0); other
+  reflection errors are at the snippet or program tag.
 
 ## Resource data
 

@@ -269,6 +269,10 @@ function).
   MSL 1.2 features (SPIRV-Cross default, as sokol-shdc). Dual-source
   blending (`[[color(0), index(1)]]`) needs MSL 2.0 on iOS. metal_ios and
   metal_sim produce the same text as metal_macos.
+- Extra parentheses where clang `-Wparentheses` warns (textgen option
+  `clang_parens`): `&` or `^` inside `|`, `&` inside `^`, `&&` inside `||`,
+  `+` or `-` inside a shift, a comparison inside a bitwise operator. So the
+  output compiles without warnings with `xcrun metal -Wall`.
 - Not supported (error): `double`, 64-bit integers, `inverse`,
   `interpolateAt*`, `textureQueryLod`, `gl_SamplePosition`,
   `gl_HelperInvocation`, `gl_PrimitiveID`, image atomics, `.length()` of
