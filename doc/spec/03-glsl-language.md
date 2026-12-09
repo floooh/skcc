@@ -62,6 +62,11 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
 - Macro names starting with `GL_` are reserved (error). `__` in a macro name
   is allowed (glslang only warns).
 - `#if` expressions: integer arithmetic in 64 bits, as in the C preprocessor.
+- Limits: macro expansion depth 256 (error "macro expansion too deep"),
+  `#if` nesting 64 (error "#if nesting too deep"), nesting of `(`, unary
+  operators and `?:` in an `#if` expression 256 (the parser limit, error
+  "#if expression nesting too deep"). An error in a macro expansion is
+  reported once; a failed `#if` skips its branches up to its `#endif`.
 
 ## Lexical rules (`front/lex`)
 
@@ -104,6 +109,17 @@ global scope:
   all types including array constructors (`float[3](...)`, `float[](...)`),
   `.length()` on arrays, vectors and matrices, swizzles.
 
+Nesting limit: 256 levels (`PARSE_MAX_DEPTH`, error "nesting too deep").
+Each nested statement, parenthesis, call or constructor argument list,
+array dimension, struct specifier, initializer list, unary operator,
+`?:` and assignment counts a level, and so does each operator of a
+left-deep chain (binary operators, the comma operator, postfix `[]`, `.`,
+`++`, `--`). So the AST height is below the limit and the recursive
+passes (sema, lower, the AST dump, the text backends) have a bounded C
+stack (about 0.5 MB at the limit in a debug build, the expression
+writers of the text backends use the most). After this error the parser
+skips the rest of the snippet without more errors.
+
 Qualifiers: all storage, auxiliary (`centroid`, `sample`, `patch`),
 interpolation, parameter, precision, variance (`invariant`), `precise` and
 memory qualifiers. All layout qualifiers of section 4.4 for the supported
@@ -125,7 +141,9 @@ All GLSL 4.50 types with the Vulkan changes:
 - Structs, arrays (also of opaque types), arrays of arrays. Opaque struct
   members are not supported (see Semantic analysis).
 - Implicit conversions of section 4.1.10 (int to uint, int/uint to float,
-  int/uint/float to double).
+  int/uint/float to double). An int or uint operand of a matrix operator
+  converts to float or double (`m * 2`, `m += 1`, `m * ivec2(1)`); there are
+  no int matrices.
 - Not in Vulkan GLSL: `atomic_uint`, default-block uniforms that are not
   opaque (plain `uniform float x;`), subroutines.
 
@@ -202,10 +220,35 @@ Rules:
   and overlap checks, runtime arrays only as the last buffer member, one
   push_constant block.
 - Layout qualifiers are checked per context (variable kind, stage,
-  in/out). Image formats must match the image type.
+  in/out). Image formats must match the image type. Values are
+  non-negative and at most the glslang limits: `location` 4094,
+  `component` 3, `index` 254, `binding` 65534, `set` 62,
+  `input_attachment_index` 254, `constant_id` and `local_size_*_id` 2046,
+  `xfb_buffer` 14, `xfb_offset` 8190, `xfb_stride` 16382, `offset` and
+  `align` 268435456 (the block size limit), `local_size_*` 2147483647
+  (then the range check 1..1024, 1..64). Error "value of layout qualifier
+  'x' is too large (max N)".
+- Size limits (`front/sema`, so that sizes and offsets fit in `int`):
+  - An array size is at most 4194304 (`SEMA_MAX_ARRAY_SIZE`, error
+    "array size N is too large (max 4194304)"). A type (arrays and structs
+    included, an opaque element counts as one) has at most 4194304
+    scalars (errors "array of 'T' with size N is too large (more than
+    4194304 scalars)", "type 'S' is too large (...)"). A constant index
+    into an implicitly sized array is at most 4194303.
+  - A block member ends at most at byte 268435456
+    (`SEMA_MAX_BLOCK_SIZE`, error "block 'B' is too large (more than
+    268435456 bytes)").
+  - Arrays and structs nest at most 64 levels in a type
+    (`SEMA_MAX_TYPE_DEPTH`, error "type nesting too deep (more than 64
+    levels of arrays and structs)").
+  - A struct with an error is declared without a type: its uses give no
+    more errors.
+- Arrays of `void` are an error ("array elements can't be void").
 - Statements: conditions are `bool`, `break`/`continue` placement, switch
-  rules (int or uint selector, unique constant labels, no statement before
-  the first label), `return` types, `discard` only in fragment shaders.
+  rules (int or uint selector, unique constant labels with a folded value,
+  so a built-in that is not folded such as `floatBitsToInt(1.0)` is an
+  error like in glslang, no statement before the first label), `return`
+  types, `discard` only in fragment shaders.
 - Opaque arguments of user functions: a sampler constructor
   (`sampler2D(t, s)`) must appear at its point of use, not as an argument
   of a user function. An image (or array of images) with a format

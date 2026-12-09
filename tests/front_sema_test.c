@@ -141,6 +141,16 @@ TEST(sema_operators) {
     T_EQ_CSTR(sema_expr("", "mat2(1, 2, 3, 4) * mat2(5, 6, 7, 8)"), "mat2 = mat2(23.0, 34.0, 31.0, 46.0)");
     T_EQ_CSTR(sema_expr("mat2x3 a; mat4x2 b;", "a * b"), "mat4x3");
     T_EQ_CSTR(sema_expr("mat3 m;", "m + 1.0"), "mat3");
+    // int and uint scalars convert to float with a matrix (no int matrices)
+    T_EQ_CSTR(sema_expr("mat4 m;", "m * 2"), "mat4");
+    T_EQ_CSTR(sema_expr("mat4 m;", "2u * m"), "mat4");
+    T_EQ_CSTR(sema_expr("mat4 m;", "m / 2"), "mat4");
+    T_EQ_CSTR(sema_expr("mat4 m;", "m += 1"), "mat4");
+    T_EQ_CSTR(sema_expr("mat2 m;", "m * ivec2(1)"), "vec2");
+    T_EQ_CSTR(sema_expr("dmat2 m;", "m * 2"), "dmat2");
+    T_EQ_CSTR(sema_expr("mat2 m;", "m == 1"), "error: invalid operands to '==': 'mat2' and 'int'");
+    T_EQ_CSTR(sema_expr("mat2 m;", "m * true"), "error: invalid operands to '*': 'mat2' and 'bool'");
+    T_EQ_CSTR(sema_expr("mat2 m; int i;", "true ? m : i"), "error: the two results of '?:' have different types: 'mat2' and 'int'");
     // errors
     T_EQ_CSTR(sema_expr("", "vec2(1) + vec3(1)"), "error: invalid operands to '+': 'vec2' and 'vec3'");
     T_EQ_CSTR(sema_expr("", "1.0 % 2.0"), "error: invalid operands to '%': 'float' and 'float'");
@@ -413,6 +423,9 @@ TEST(sema_statements) {
     T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case 1: } }"), "the last case label of a switch needs a statement");
     T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { default: break; default: break; } }"), "more than one default label in a switch");
     T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case x: break; } }"), "case label must be a constant int or uint expression");
+    // built-ins that are not folded: constant without a value
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case floatBitsToInt(1.0): break; } }"), "case label must be a constant int or uint expression");
+    T_EQ_CSTR(fs("void main() { int x = 1; switch (x) { case int(determinant(mat2(1.0))): break; } }"), "case label must be a constant int or uint expression");
     T_EQ_CSTR(fs("void main() { uint x = 1u; switch (x) { case 1: break; case 2u: { int y; } } }"), "");
     T_EQ_CSTR(fs("void main() { case 1: ; }"), "case label outside of a switch");
 }
@@ -537,6 +550,60 @@ TEST(sema_compute) {
     T_EQ_CSTR(sema_expr("", "gl_MaxDrawBuffers"), "int = 32");
 }
 
+// n nested structs S0..S(n-1), each with a member of the one before
+static const char* sema_struct_chain(int n) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "struct S0 { float x; };\n");
+    for (int i = 1; i < n; i++) {
+        _skcc_sb_printf(&sb, "struct S%d { S%d m; };\n", i, i - 1);
+    }
+    _skcc_sb_printf(&sb, "S%d s; void main() {}\n", n - 1);
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
+TEST(sema_limits) {
+    // array sizes
+    T_EQ_CSTR(fs("void main() { float a[0x80000000u]; a[0] = 1.0; }"), "array size 2147483648 is too large (max 4194304)");
+    T_EQ_CSTR(fs("float a[0x7FFFFFFF]; void main() {}"), "array size 2147483647 is too large (max 4194304)");
+    T_EQ_CSTR(fs("float a[4194304]; void main() {}"), "");
+    T_EQ_CSTR(fs("vec4 a[1048577]; void main() {}"), "array of 'vec4' with size 1048577 is too large (more than 4194304 scalars)");
+    T_EQ_CSTR(fs("float a[2048][2049]; void main() {}"), "array of 'float[2049]' with size 2048 is too large (more than 4194304 scalars)");
+    T_EQ_CSTR(fs("struct S { vec4 a[1048576]; float b; }; void main() {}"), "type 'S' is too large (more than 4194304 scalars)");
+    T_EQ_CSTR(fs("struct S { vec4 a[1048576]; float b; }; S s; void main() { s.b = 1.0; }"), "type 'S' is too large (more than 4194304 scalars)");
+    T_EQ_INT(diag.num_errors, 1);
+    // arrays of void
+    T_EQ_CSTR(fs("void a[2]; void main() {}"), "array elements can't be void");
+    T_EQ_CSTR(fs("layout(binding=0) uniform B { void x[2]; vec4 y; }; void main() {}"), "array elements can't be void");
+    T_EQ_CSTR(fs("void main() { int n = void[2](1, 2).length(); }"), "array elements can't be void");
+    // implicitly sized arrays
+    T_EQ_CSTR(fs("float g[]; void main() { float x = g[2147483647]; }"), "index 2147483647 of an implicitly sized array is too large (max 4194303)");
+    T_EQ_CSTR(fs("float g[]; void main() { float x = g[0xFFFFFFFFu]; }"), "index 4294967295 of an implicitly sized array is too large (max 4194303)");
+    T_EQ_CSTR(fs("float g[]; void main() { float x = g[4194303]; }"), "");
+    T_EQ_CSTR(global_type("g"), "float[4194304]");
+    T_EQ_CSTR(fs("vec4 g[]; void main() { vec4 x = g[1048576]; }"), "array of 'vec4' with size 1048577 is too large (more than 4194304 scalars)");
+    // block size
+    T_EQ_CSTR(fs("layout(binding=0) uniform B { vec4 a[0x7FFFFFF]; vec4 b; }; void main() {}"), "array size 134217727 is too large (max 4194304)");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { layout(offset=268435440) vec4 a; }; void main() {}"), "");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { layout(offset=268435440) vec4 a; vec4 b; }; void main() {}"), "block 'B' is too large (more than 268435456 bytes)");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { layout(offset=268435456) float a; }; void main() {}"), "block 'B' is too large (more than 268435456 bytes)");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { layout(align=268435456) float a; layout(align=268435456) float b; }; void main() {}"), "block 'B' is too large (more than 268435456 bytes)");
+    // layout values
+    T_EQ_CSTR(fs("layout(binding=0x80000000u) uniform B { vec4 x; }; void main() {}"), "value of layout qualifier 'binding' is too large (max 65534)");
+    T_EQ_CSTR(fs("layout(binding=0, set=63) uniform B { vec4 x; }; void main() {}"), "value of layout qualifier 'set' is too large (max 62)");
+    T_EQ_CSTR(vs("layout(location=0xFFFFFFFFu) out vec4 o; void main() {}"), "value of layout qualifier 'location' is too large (max 4094)");
+    T_EQ_CSTR(vs("layout(location=2147483647) out vec4 o[2]; void main() {}"), "value of layout qualifier 'location' is too large (max 4094)");
+    T_EQ_CSTR(vs("layout(location=4094) out vec4 o[2]; void main() {}"), "");
+    T_EQ_CSTR(fs("layout(binding=0) uniform B { layout(offset=2147483632) vec4 x; }; void main() {}"), "value of layout qualifier 'offset' is too large (max 268435456)");
+    T_EQ_CSTR(cs("layout(local_size_x=1) in; layout(constant_id=0xFFFFFFFFu) const int N = 2; void main() {}"), "value of layout qualifier 'constant_id' is too large (max 2046)");
+    T_EQ_CSTR(cs("layout(local_size_x_id=0xFFFFFFFFu) in; void main() {}"), "value of layout qualifier 'local_size_x_id' is too large (max 2046)");
+    T_EQ_CSTR(cs("layout(local_size_x=0x80000000u) in; void main() {}"), "value of layout qualifier 'local_size_x' is too large (max 2147483647)");
+    // type nesting
+    T_EQ_CSTR(fs(sema_struct_chain(_SKCC_SEMA_MAX_TYPE_DEPTH)), "");
+    T_EQ_CSTR(fs(sema_struct_chain(_SKCC_SEMA_MAX_TYPE_DEPTH + 10)), "type nesting too deep (more than 64 levels of arrays and structs)");
+    T_EQ_INT(diag.num_errors, 1);
+}
+
 TEST(sema_dump_globals) {
     T_EQ_CSTR(vs("layout(binding=0) uniform P { mat4 mvp; }; in vec4 pos; void main() { gl_Position = mvp * pos; }"), "");
     _skcc_strbuf_t sb;
@@ -573,5 +640,6 @@ void suite_front_sema(void) {
     RUN(sema_blocks);
     RUN(sema_layouts);
     RUN(sema_compute);
+    RUN(sema_limits);
     RUN(sema_dump_globals);
 }

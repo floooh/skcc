@@ -307,6 +307,55 @@ TEST(parse_nesting_limit) {
     T_ASSERT(_skcc_str_ends_with(parse_first_error(), _SKCC_STR("nesting too deep")));
 }
 
+// pre, n times a, mid, n times b, post
+static const char* nest(const char* pre, const char* a, int n, const char* mid, const char* b, const char* post) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, pre);
+    for (int i = 0; i < n; i++) {
+        _skcc_sb_puts(&sb, a);
+    }
+    _skcc_sb_puts(&sb, mid);
+    for (int i = 0; i < n; i++) {
+        _skcc_sb_puts(&sb, b);
+    }
+    _skcc_sb_puts(&sb, post);
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
+TEST(parse_nesting_limit_all) {
+    // every recursion and every left-deep operator chain counts a level:
+    // the AST height stays below the limit, one error
+    const int n = _SKCC_PARSE_MAX_DEPTH + 10;
+    const char* cases[] = {
+        nest("void f() { x = ", "a + ", n, "a", "", "; }"),
+        nest("void f() { x = (", "a, ", n, "a", "", "); }"),
+        nest("void f() { x = a", ".x", n, "", "", "; }"),
+        nest("void f() { i", "++", n, "", "", "; }"),
+        nest("void f() { x = a", "[0]", n, "", "", "; }"),
+        nest("void f() { x = ", "abs(", n, "a", ")", "; }"),
+        nest("void f() { x = ", "vec4(", n, "a", ")", "; }"),
+        nest("void f() { x = ", "- ", n, "a", "", "; }"),
+        nest("void f() { x = ", "a = ", n, "a", "", "; }"),
+        nest("void f() { x = ", "b ? a : ", n, "a", "", "; }"),
+        nest("void f() { ", "{ ", n, "", "} ", "}"),
+        nest("void f() { ", "if (b) ", n, "x = 1;", "", " }"),
+        nest("void f() { float a[", "float[", n, "1](1.0).length()", "", "]; }"),
+        nest("struct S { ", "struct { ", n, "float x; ", "} m; ", "};"),
+        nest("float a[1] = ", "{ ", n, "1.0", "} ", ";"),
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
+        parse_parse(cases[i]);
+        T_EQ_INT(diag.num_errors, 1);
+        T_ASSERT(_skcc_str_ends_with(parse_first_error(), _SKCC_STR("nesting too deep")));
+    }
+    // long chains below the limit are fine
+    parse_parse(nest("void f() { x = ", "a + ", _SKCC_PARSE_MAX_DEPTH - 10, "a", "", "; }"));
+    T_NO_ERRORS();
+    parse_parse(nest("void f() { x = ", "abs(", _SKCC_PARSE_MAX_DEPTH / 4, "a", ")", "; }"));
+    T_NO_ERRORS();
+}
+
 void suite_front_parse(void) {
     RUN(parse_binary_precedence);
     RUN(parse_unary_postfix);
@@ -327,6 +376,7 @@ void suite_front_parse(void) {
     RUN(parse_errors);
     RUN(parse_error_recovery);
     RUN(parse_nesting_limit);
+    RUN(parse_nesting_limit_all);
 }
 
 // unity build: macros are local to this file

@@ -200,6 +200,29 @@ TEST(input_include_cycle) {
     T_EQ_CSTR(input_first_error(), "b.glsl:2:10: error: Detected @include file cycle: 'a.glsl'");
 }
 
+TEST(input_include_twice) {
+    // as sokol-shdc: a second include of a file is an error, also without a cycle
+    const mem_file_t files[] = {
+        { "a.glsl", "@include b.glsl\n@include b.glsl\n" },
+        { "b.glsl", "// b\n" },
+        { 0, 0 },
+    };
+    _skcc_input_t inp;
+    T_ASSERT(!input_parse(&inp, files));
+    T_EQ_CSTR(input_first_error(), "a.glsl:2:10: error: Detected @include file cycle: 'b.glsl'");
+    // a diamond of includes is no exponential fan-out: the second load fails at once
+    const mem_file_t diamond[] = {
+        { "r.glsl", "@include f0.glsl\n" },
+        { "f0.glsl", "@include f1.glsl\n@include f1.glsl\n" },
+        { "f1.glsl", "@include f2.glsl\n@include f2.glsl\n" },
+        { "f2.glsl", "// leaf\n" },
+        { 0, 0 },
+    };
+    T_ASSERT(!input_parse(&inp, diamond));
+    T_EQ_INT(diag.num_errors, 1);
+    T_EQ_CSTR(input_first_error(), "f1.glsl:2:10: error: Detected @include file cycle: 'f2.glsl'");
+}
+
 void suite_front_input(void) {
     RUN(input_basic);
     RUN(input_include_and_block);
@@ -208,4 +231,5 @@ void suite_front_input(void) {
     RUN(input_comments_removed);
     RUN(input_errors);
     RUN(input_include_cycle);
+    RUN(input_include_twice);
 }

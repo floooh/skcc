@@ -17,8 +17,10 @@ The module is `front/input`.
    A comment inside a string is not possible in GLSL, so no string handling.
 3. `@include path` (inside or outside a code block): insert the lines of the
    file in place of the tag line. The path is relative to the directory of
-   the root file. No whitespace or quotes in the path. Includes can nest.
-   An include cycle is an error.
+   the root file. No whitespace or quotes in the path. Includes can nest
+   (at most 32 levels). As in sokol-shdc, a file can be loaded only once:
+   a second `@include` of a loaded file (a cycle, or the same file
+   included twice) is the error "Detected @include file cycle: 'path'".
 4. Every line keeps its origin: file index and 1-based line number.
    Diagnostics always use the origin.
 

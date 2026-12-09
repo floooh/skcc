@@ -131,6 +131,71 @@ TEST(pp_errors) {
     }
 }
 
+// src with the n-fold repetition of rep in place of '@'
+static const char* pp_repeat(const char* src, const char* rep, int n) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (const char* p = src; *p; p++) {
+        if (*p == '@') {
+            for (int i = 0; i < n; i++) {
+                _skcc_sb_puts(&sb, rep);
+            }
+        } else {
+            _skcc_sb_putc(&sb, *p);
+        }
+    }
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
+TEST(pp_expansion_errors_once) {
+    // an error inside a nested expansion: one error, the #if/#endif pair stays intact
+    static const struct { const char* src; const char* error; } cases[] = {
+        { "#define F(a, b) a\n#define Q F(1)\n#if Q\n#endif\nx\n", "macro 'F' expects 2 arguments, got 1" },
+        { "#define ID(x) x\n#define F(a, b) a\n#define Q F(1)\nfloat f = ID(Q);\n", "macro 'F' expects 2 arguments, got 1" },
+        { "#define ID(x) x\n#define F(a, b) a\n#define Q F(1)\n#if ID(Q)\n#endif\n", "macro 'F' expects 2 arguments, got 1" },
+        { "#define P(a, b) a ## b\n#define Q P(+, /)\n#if Q\n#endif\n", "pasting '+' and '/' does not give a valid token" },
+        { "#define L F(1)\n#define F(a, b) a\n#line L\n", "macro 'F' expects 2 arguments, got 1" },
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
+        bool ok;
+        pp(cases[i].src, &ok);
+        T_ASSERT(!ok);
+        T_EQ_INT(diag.num_errors, 1);
+        T_EQ_CSTR(pp_first_error(), cases[i].error);
+    }
+    // a chain of macros deeper than the expansion limit in #if
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (int i = 0; i < _SKCC_PP_MAX_EXPANSION_DEPTH + 10; i++) {
+        _skcc_sb_printf(&sb, "#define M%d M%d\n", i, i + 1);
+    }
+    _skcc_sb_puts(&sb, "#if M0\n#endif\n");
+    bool ok;
+    pp(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb)), &ok);
+    T_ASSERT(!ok);
+    T_EQ_INT(diag.num_errors, 1);
+    T_EQ_CSTR(pp_first_error(), "macro expansion too deep");
+}
+
+TEST(pp_if_expression_depth) {
+    const int n = _SKCC_PARSE_MAX_DEPTH + 10;
+    const char* deep[] = {
+        pp_repeat("#if @1", "(", n),
+        pp_repeat("#if @1\n#endif\n", "!", n),
+        pp_repeat("#if @1\n#endif\n", "- ", n),
+        pp_repeat("#if @1\n#endif\n", "1 ? 1 : ", n),
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(deep); i++) {
+        bool ok;
+        pp(deep[i], &ok);
+        T_ASSERT(!ok);
+        T_EQ_CSTR(pp_first_error(), "#if expression nesting too deep");
+    }
+    bool ok;
+    T_EQ_CSTR(pp(pp_repeat("#if @1\nyes\n#endif\n", "!!", (_SKCC_PARSE_MAX_DEPTH - 10) / 2), &ok), "yes");
+    T_ASSERT(ok);
+}
+
 TEST(pp_token_pasting) {
     bool ok;
     T_EQ_CSTR(pp("#define CAT(a, b) a ## b\nCAT(foo, bar) CAT(x, 1) CAT(1, 2)\n", &ok), "foobar x1 12");
@@ -193,4 +258,6 @@ void suite_front_pp(void) {
     RUN(pp_directive_after_expansion);
     RUN(pp_line_macro_and_locs);
     RUN(pp_errors);
+    RUN(pp_expansion_errors_once);
+    RUN(pp_if_expression_depth);
 }
