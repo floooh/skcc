@@ -66,6 +66,8 @@ LLM maintained.
 - Private functions are `_SKCC_PRIVATE` (`static`, and unused on GCC/clang).
   Private data is `static`.
 - `SKCC_ASSERT()` can be overridden by the user.
+- License: zlib/libpng (`LICENSE`). The top comment of `skcc.h` ends with
+  the license text, keep both in step.
 
 ## C style
 

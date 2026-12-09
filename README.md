@@ -129,3 +129,7 @@ src/app     main(), unity build
 ```
 
 The design documents are in `doc/spec/`.
+
+## License
+
+zlib/libpng, see [LICENSE](LICENSE).
