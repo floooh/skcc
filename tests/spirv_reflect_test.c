@@ -355,6 +355,33 @@ TEST(reflect_interface_block_names) {
 }
 
 // programs come in name order, like sokol-shdc
+// the merge of programs compares what sokol-shdc compares: no member names,
+// no storage image writeonly (probably an oversight in sokol-shdc, see
+// 06-reflection.md)
+TEST(reflect_merge_as_shdc) {
+    REFLECT(
+        "@vs vs1\nlayout(binding=0) uniform params { vec4 a; };\nvoid main() { gl_Position = a; }\n@end\n"
+        "@vs vs2\nlayout(binding=0) uniform params { vec4 b; };\nvoid main() { gl_Position = b; }\n@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
+        "@cs cs1\nlayout(local_size_x=32) in;\nlayout(binding=0, r32f) uniform image2D img;\n"
+        "void main() { imageStore(img, ivec2(0), vec4(1.0)); }\n@end\n"
+        "@cs cs2\nlayout(local_size_x=32) in;\nlayout(binding=0, r32f) uniform image2D img;\n"
+        "void main() { imageStore(img, ivec2(0), imageLoad(img, ivec2(1))); }\n@end\n"
+        "@program p1 vs1 fs\n@program p2 vs2 fs\n@program c1 cs1\n@program c2 cs2\n");
+    T_EQ_INT(tp.refl.programs.len, 4);
+    // the first definition wins
+    T_EQ_INT(tp.refl.bindings.ubs.len, 1);
+    T_EQ_CSTR(tp.refl.bindings.ubs.items[0].layout.items[0].name, "a");
+    T_EQ_INT(tp.refl.bindings.simgs.len, 1);
+    T_ASSERT(tp.refl.bindings.simgs.items[0].writeonly);
+    // a different member type is still a conflict
+    T_EQ_CSTR(pipe_run(&tp,
+        "@vs vs1\nlayout(binding=0) uniform params { vec4 a; };\nvoid main() { gl_Position = a; }\n@end\n"
+        "@vs vs2\nlayout(binding=0) uniform params { ivec4 a; };\nvoid main() { gl_Position = vec4(a); }\n@end\n"
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p1 vs1 fs\n@program p2 vs2 fs\n",
+        _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), "conflicting uniform block definitions found for 'params'");
+}
+
 TEST(reflect_program_order) {
     REFLECT(
         "@vs vs\n"
@@ -444,6 +471,7 @@ void suite_spirv_reflect(void) {
     RUN(reflect_errors);
     RUN(reflect_location_limits);
     RUN(reflect_interface_block_names);
+    RUN(reflect_merge_as_shdc);
     RUN(reflect_program_order);
     RUN(reflect_reserved_names);
     RUN(reflect_error_line);

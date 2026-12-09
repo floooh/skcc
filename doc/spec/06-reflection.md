@@ -85,7 +85,28 @@ are checked here, on the reflection data, with the sokol-shdc error texts.
   the same program can't use the same binding, also in different stages.
   A resource with the same name in two stages is a conflict.
 - Across programs, resources with the same name must have the same
-  definition ("conflicting ... definitions found for ...").
+  definition ("conflicting ... definitions found for ..."). "The same"
+  compares exactly what sokol-shdc compares (the `equals()` functions in
+  `types/reflection/`), and the first definition wins:
+  - uniform block: stage, name, flattened, layout (not the slot, not the
+    instance name);
+  - storage buffer: stage, slot, name, readonly, layout;
+  - storage image: stage, slot, name, image type, access format;
+  - texture: stage, slot, name, image type, sample type, multisampled;
+  - sampler: stage, slot, name, sampler type;
+  - texture-sampler pair: stage, name, texture name, sampler name;
+  - layout (`Type::equals`): struct type name, base type, columns, rows,
+    array flag, offset, size, alignment, matrix and array stride, array
+    count, number of members, each member recursively.
+  Not compared, probably an oversight in sokol-shdc that skcc copies to
+  stay compatible: struct member names (a block `{ vec4 a; }` in one
+  program and `{ vec4 b; }` in another merge, and the C struct of the
+  uniform block gets the first names, so the other program's code and the
+  struct disagree), and the `writeonly` flag of a storage image. The merged
+  bindings (header comment, C structs, bind slot constants) keep the
+  values of the first program; each program's `sg_shader_desc` uses its
+  own bindings, so its `writeonly` flag is right. When sokol-shdc starts to
+  compare them, skcc should follow.
 
 ## Backend bind slots
 

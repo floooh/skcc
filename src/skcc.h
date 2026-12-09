@@ -16202,7 +16202,8 @@ _SKCC_PRIVATE bool _skcc_reflect_type_equal(const _skcc_refl_type_t* a, const _s
         return false;
     }
     for (int i = 0; i < a->num_items; i++) {
-        if (!_skcc_str_eq(a->items[i].name, b->items[i].name) || !_skcc_reflect_type_equal(&a->items[i], &b->items[i])) {
+        // member names are not compared (as sokol-shdc Type::equals)
+        if (!_skcc_reflect_type_equal(&a->items[i], &b->items[i])) {
             return false;
         }
     }
@@ -16514,9 +16515,10 @@ _SKCC_PRIVATE bool _skcc_reflect_sbuf_equal(const _skcc_refl_sbuf_t* a, const _s
            _skcc_reflect_type_equal(&a->layout, &b->layout);
 }
 
+// writeonly is not compared (as sokol-shdc StorageImage::equals)
 _SKCC_PRIVATE bool _skcc_reflect_simg_equal(const _skcc_refl_simg_t* a, const _skcc_refl_simg_t* b) {
     return (a->stage == b->stage) && (a->slot == b->slot) && _skcc_str_eq(a->name, b->name) && (a->type == b->type) &&
-           (a->format == b->format) && (a->writeonly == b->writeonly);
+           (a->format == b->format);
 }
 
 _SKCC_PRIVATE bool _skcc_reflect_tex_equal(const _skcc_refl_texture_t* a, const _skcc_refl_texture_t* b) {
