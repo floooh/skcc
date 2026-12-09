@@ -127,6 +127,16 @@ LLM maintained.
   from user input are limited before (input texts: 256 MB, see
   `02-input-format.md`), so string lengths and counts fit in `int`.
 - Growable arrays: `base/arr` macros on arena memory.
+- Hash map: `base/map`, from byte keys (`map_get_str()`/`map_set_str()`
+  for strings, `map_get_words()`/`map_set_words()` for word arrays) to
+  `int` values. Open addressing with linear probing in arena memory, the
+  number of slots is a power of 2 and at most half of them are used (else
+  the map grows to twice the size by rehash). Insert copies the key into
+  the arena. There is no delete: set the value -1, `map_get()` also
+  returns -1 for a missing key. The hash is FNV-1a over the key bytes (no
+  pointer values). Never iterate over the slots for output (see
+  Determinism). Use it for lookups that would scan a list that grows with
+  the input (`front/sema` names, unique SPIR-V types and constants).
 - Strings: `str_t` (pointer + length), not null-terminated by default.
   `str_cstr()` makes a null-terminated copy in the arena.
 

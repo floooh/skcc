@@ -103,7 +103,9 @@ take quadratic time or memory:
   replaced in one pass at the end (a value can be the result of a later
   inlined call: the replacement follows the chain). The split of a call
   block moves the list tail at once.
-- fold: a table of the loop headers, made once per run.
+- fold: a table of the loop headers, made once per run. New constants
+  come from the unique map of the module (`spirv/spv`), not from a search
+  over all globals.
 - dce: a label to block table per function for the reachability walk.
 
 The callee analysis (dominators, constructs) is done per call; its cost

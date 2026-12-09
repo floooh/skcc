@@ -685,6 +685,117 @@ TEST(sema_memory_qualifiers) {
     T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { imageAtomicExchange(img, ivec2(0), 1u); }", ri).ptr), "'imageAtomicExchange': can't write to readonly image 'img'");
 }
 
+// scope stack with the name map: lookup, shadowing, pop, overloads in
+// declaration order (the context alone, no AST)
+TEST(sema_scope_chain) {
+    _skcc_sema_t s = { 0 };
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_sema_ctx_t c = { .s = &s, .a = t_arena(), .d = &diag, .heads = { .arena = t_arena() } };
+    _skcc_src_loc_t loc = { 0 };
+    _skcc_sema_push_scope(&c);
+    _skcc_sym_t* f1 = _skcc_sema_new_sym(&c, _SKCC_SYM_FUNC, _SKCC_STR("f"), loc);
+    _skcc_sym_t* g = _skcc_sema_new_sym(&c, _SKCC_SYM_VAR, _SKCC_STR("g"), loc);
+    _skcc_sym_t* f2 = _skcc_sema_new_sym(&c, _SKCC_SYM_FUNC, _SKCC_STR("f"), loc);
+    _skcc_sym_t* f3 = _skcc_sema_new_sym(&c, _SKCC_SYM_FUNC, _SKCC_STR("f"), loc);
+    _skcc_sema_declare(&c, f1);
+    _skcc_sema_declare(&c, g);
+    _skcc_sema_declare(&c, f2);
+    _skcc_sema_declare(&c, f3);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("f")) == f3);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("g")) == g);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("h")) == 0);
+    // a second global 'g' is a redefinition, the first one stays
+    _skcc_sema_declare(&c, _skcc_sema_new_sym(&c, _SKCC_SYM_VAR, _SKCC_STR("g"), loc));
+    T_EQ_CSTR(sema_first_error(), "redefinition of 'g'");
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("g")) == g);
+    // inner scopes hide the names, the overloads stay in declaration order
+    _skcc_sema_push_scope(&c);
+    _skcc_sym_t* lf = _skcc_sema_new_sym(&c, _SKCC_SYM_VAR, _SKCC_STR("f"), loc);
+    _skcc_sema_declare(&c, lf);
+    _skcc_sema_push_scope(&c);
+    _skcc_sym_t* lg = _skcc_sema_new_sym(&c, _SKCC_SYM_VAR, _SKCC_STR("g"), loc);
+    _skcc_sema_declare(&c, lg);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("f")) == lf);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("g")) == lg);
+    T_ASSERT(_skcc_sema_lookup_current(&c, _SKCC_STR("g")) == lg);
+    T_ASSERT(_skcc_sema_lookup_current(&c, _SKCC_STR("f")) == 0);
+    _skcc_sym_list_t ov = _skcc_sema_user_funcs(&c, _SKCC_STR("f"));
+    T_EQ_INT(ov.len, 3);
+    T_ASSERT((ov.items[0] == f1) && (ov.items[1] == f2) && (ov.items[2] == f3));
+    T_EQ_INT(_skcc_sema_user_funcs(&c, _SKCC_STR("g")).len, 0);
+    // pop: the older entries are back
+    _skcc_sema_pop_scope(&c);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("g")) == g);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("f")) == lf);
+    T_ASSERT(_skcc_sema_lookup_current(&c, _SKCC_STR("g")) == 0);
+    _skcc_sema_pop_scope(&c);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("f")) == f3);
+    T_ASSERT(_skcc_sema_lookup_current(&c, _SKCC_STR("f")) == f3);
+    // a name that only an inner scope had is gone
+    _skcc_sema_push_scope(&c);
+    _skcc_sema_declare(&c, _skcc_sema_new_sym(&c, _SKCC_SYM_VAR, _SKCC_STR("tmp"), loc));
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("tmp")) != 0);
+    _skcc_sema_pop_scope(&c);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("tmp")) == 0);
+    // overloads declared after the current function are visible only outside of it
+    _skcc_sema_push_scope(&c);
+    T_EQ_INT(_skcc_sema_user_funcs(&c, _SKCC_STR("f")).len, 3);
+    _skcc_sema_pop_scope(&c);
+    _skcc_sym_t* f4 = _skcc_sema_new_sym(&c, _SKCC_SYM_FUNC, _SKCC_STR("f"), loc);
+    _skcc_sema_declare(&c, f4);
+    ov = _skcc_sema_user_funcs(&c, _SKCC_STR("f"));
+    T_EQ_INT(ov.len, 4);
+    T_ASSERT(ov.items[3] == f4);
+    _skcc_sema_pop_scope(&c);
+    T_ASSERT(_skcc_sema_lookup(&c, _SKCC_STR("f")) == 0);
+}
+
+// scopes in programs: shadowing and the end of a scope
+TEST(sema_scopes) {
+    T_EQ_CSTR(sema_expr("float x;", "int x = 1; { bool x = true; } x"), "int");
+    T_EQ_CSTR(sema_expr("float x;", "{ int x = 1; } x"), "float");
+    T_EQ_CSTR(sema_expr("float x;", "int y; { bool x = true; { uint x = 1u; } y = x ? 1 : 0; } x"), "float");
+    T_EQ_CSTR(sema_expr("float x; int g(int x) { return x; }", "x"), "float");
+    T_EQ_CSTR(sema_expr("", "{ int a; } { int a; } float a; a"), "float");
+    T_EQ_CSTR(sema_expr("", "int a; float a"), "error: redefinition of 'a'");
+    T_EQ_CSTR(sema_expr("struct S { float v; }; S s;", "{ int S = 1; } S(1.0)"), "S = S(1.0)");
+    // a local variable hides the functions with the name
+    T_EQ_CSTR(sema_expr("void f() {}", "float f = 1.0; f()"), "error: 'f' is not a function");
+    // prototypes and definitions of overloads
+    const char* fns = "int f(int); float f(float); int f(int x) { return x; } float f(float x) { return x; }";
+    T_EQ_CSTR(sema_expr(fns, "f(1)"), "int");
+    T_EQ_CSTR(sema_expr(fns, "f(1.0)"), "float");
+    // the index of a function in sema.funcs
+    T_EQ_CSTR(fs(fns), "missing 'void main()' function");
+    T_EQ_INT(sema_sema.funcs.len, 2);
+    for (int i = 0; i < sema_sema.funcs.len; i++) {
+        T_EQ_INT(sema_sema.funcs.items[i]->fn.index, i);
+    }
+}
+
+// a long call chain (each function calls the one before): the name lookup
+// and the recursion check are linear in the number of functions
+TEST(sema_call_chain) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "float f0(float x) { return x * 1.5; }\n");
+    const int n = 2000;
+    for (int i = 1; i < n; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { return f%d(x) + 1.0; }\n", i, i - 1);
+    }
+    _skcc_sb_printf(&sb, "void main() { gl_Position = vec4(f%d(1.0)); }\n", n - 1);
+    T_EQ_CSTR(vs(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "");
+    T_EQ_INT(sema_sema.funcs.len, n + 1);
+    // a recursion at the end of a long chain
+    _skcc_sb_clear(&sb);
+    _skcc_sb_puts(&sb, "float f0(float x);\n");
+    for (int i = 1; i < n; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { return f%d(x) + 1.0; }\n", i, i - 1);
+    }
+    _skcc_sb_printf(&sb, "float f0(float x) { return f%d(x); }\nvoid main() {}\n", n - 1);
+    T_EQ_CSTR(vs(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "function 'f0' is recursive (recursion is not allowed)");
+}
+
 TEST(sema_dump_globals) {
     T_EQ_CSTR(vs("layout(binding=0) uniform P { mat4 mvp; }; in vec4 pos; void main() { gl_Position = mvp * pos; }"), "");
     _skcc_strbuf_t sb;
@@ -718,6 +829,9 @@ void suite_front_sema(void) {
     RUN(sema_declarations);
     RUN(sema_functions);
     RUN(sema_statements);
+    RUN(sema_scopes);
+    RUN(sema_scope_chain);
+    RUN(sema_call_chain);
     RUN(sema_stage_io);
     RUN(sema_blocks);
     RUN(sema_layouts);

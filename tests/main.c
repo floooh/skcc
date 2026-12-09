@@ -23,6 +23,7 @@
 #include "base_base_test.c"
 #include "base_arena_test.c"
 #include "base_arr_test.c"
+#include "base_map_test.c"
 #include "base_diag_test.c"
 #include "base_str_test.c"
 #include "base_target_test.c"
@@ -109,6 +110,7 @@ int main(int argc, char** argv) {
     suite_base_arena();
     suite_base_arr();
     suite_base_str();
+    suite_base_map();
     suite_base_diag();
     suite_driver_fs();
     suite_base_target();

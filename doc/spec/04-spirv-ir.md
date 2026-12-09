@@ -104,7 +104,23 @@ The front end and optimizer keep these rules. Backends assert them.
 - `spv_block_t`: label id, instruction list, terminator.
 - An id table maps each id to its defining instruction.
 - Types and constants are unique: the builder returns the existing id for
-  an equal type or constant (lookup by linear search or a small hash).
+  an equal type or constant (`spv_type()`, `spv_constant()`,
+  `spv_find_global()`). The result is the first global instruction in
+  section order with the same opcode, result type and operands that is not
+  `SPV_INST_DISTINCT` (also when there are duplicates, e.g. after
+  `spv_read()` or from spec constants). A `base/map` in the module
+  (`unique`) maps (opcode, type, operands) to the id of that instruction.
+  It takes the new global instructions on each lookup (all after the last
+  one it has). Global instructions are only appended (new ones) or removed
+  (`opt/dce`); a removed instruction is not linked. A lookup checks that
+  the instruction of the id is still in the section and has the same
+  values, else it makes the map again from the section (also when its
+  last instruction is gone), then falls back to the linear search. So a
+  pass can remove globals without updating the map. A pass must not
+  insert a global instruction before others or change the opcode, type,
+  operands or flags of a global in place (the map would miss it;
+  `spv_type_distinct()` sets the flag before the next lookup). Do not
+  copy a module struct (the map is shared).
 - `spv_write()` makes the binary word stream. `spv_read()` parses a binary
   stream, only for the skcc subset: the command line tool reads the
   `spirv_vk` binary back for the SPIR-V text listing in its output

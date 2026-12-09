@@ -208,6 +208,18 @@ and `local_size_*_id`, `early_fragment_tests` and the `gl_FragDepth` depth
 layout.
 `--x-stop-after sema` prints the symbol table and the typed AST.
 
+Name lookup: the context keeps a stack of declared names (one entry per
+declaration, a scope is a start index in it) and a `base/map` from a name
+to its newest entry. Each entry has the index of the older entry with the
+same name (the one it shadows). A lookup is one map probe; the current
+scope check compares the entry with the scope start; the end of a scope
+sets the map back to the older entries. The overloads of a user function
+come from the chain of the name, only global entries, in declaration
+order. Each function symbol has its index in `sema.funcs` (`fn.index`)
+for the recursion check and the call graph walk of `spirv/lower`. So
+long programs (many functions, long call chains) do not take quadratic
+time.
+
 Rules:
 
 - Expressions follow sections 5 and 6 of the GLSL spec: operand

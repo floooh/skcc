@@ -581,6 +581,26 @@ typedef struct {
     int cap;
 } _skcc_strbuf_t;
 
+// >>> base/map.h
+// map: hash map from byte keys (strings, word arrays) to int values. Open
+// addressing in arena memory, grows by rehash. Insert copies the key. No
+// delete: set the value -1. The slot order depends on the hash: never
+// iterate over the slots for output.
+
+typedef struct {
+    const void* key;            // arena copy of the key, NULL: empty slot
+    int len;                    // key length in bytes
+    uint32_t hash;
+    int value;
+} _skcc_map_slot_t;
+
+typedef struct {
+    _skcc_arena_t* arena;
+    _skcc_map_slot_t* slots;
+    int cap;                    // number of slots, a power of 2 (0 before the first insert)
+    int len;                    // used slots
+} _skcc_map_t;
+
 // >>> base/diag.h
 // diag: source locations and diagnostic messages.
 
@@ -1281,6 +1301,7 @@ typedef struct {
     uint32_t* param_quals;      // QUAL_IN, QUAL_OUT, QUAL_INOUT, QUAL_CONST, memory qualifiers
     _skcc_sym_list_t calls;           // user functions called by this function
     _skcc_src_loc_t call_loc;         // first call
+    int index;                  // index in sema_t.funcs
 } _skcc_sym_func_t;
 
 struct _skcc_sym_t {
@@ -1772,6 +1793,11 @@ typedef struct {
     _skcc_spv_func_t* last_func;
     _SKCC_ARR(_skcc_spv_inst_t*) defs;  // id -> defining instruction (NULL for labels)
     uint32_t glsl_ext;      // id of the GLSL.std.450 import, 0: none
+    // index of spv_find_global(), filled on lookup (do not copy a module)
+    struct {
+        _skcc_map_t map;                    // (op, type, operands) -> id of the first global with them
+        const _skcc_spv_inst_t* last;       // last global instruction in the map, NULL: none
+    } unique;
 } _skcc_spv_module_t;
 
 // string literal as operand words, appended to the array
@@ -2675,6 +2701,103 @@ _SKCC_PRIVATE _skcc_str_t _skcc_str_path_join(_skcc_arena_t* a, _skcc_str_t dir,
         return _skcc_str_fmt(a, "%.*s%.*s", _SKCC_STR_ARG(dir), _SKCC_STR_ARG(rel));
     }
     return _skcc_str_fmt(a, "%.*s/%.*s", _SKCC_STR_ARG(dir), _SKCC_STR_ARG(rel));
+}
+
+// >>> base/map.c
+#define _SKCC_MAP_MIN_CAP (16)
+
+_SKCC_PRIVATE void _skcc_map_init(_skcc_map_t* m, _skcc_arena_t* a) {
+    SKCC_ASSERT(m && a);
+    *m = (_skcc_map_t){ .arena = a };
+}
+
+// FNV-1a over the key bytes (no pointer values: the same keys give the same slots)
+_SKCC_PRIVATE uint32_t _skcc_map_hash(const void* key, int len) {
+    const uint8_t* p = (const uint8_t*)key;
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < len; i++) {
+        h = (h ^ p[i]) * 16777619u;
+    }
+    return h;
+}
+
+// slot of the key, or the empty slot where the key goes (cap > 0)
+_SKCC_PRIVATE int _skcc_map_find_slot(const _skcc_map_slot_t* slots, int cap, const void* key, int len, uint32_t hash) {
+    uint32_t mask = (uint32_t)cap - 1;
+    uint32_t i = hash & mask;
+    for (;;) {
+        const _skcc_map_slot_t* s = &slots[i];
+        if (!s->key) {
+            return (int)i;
+        }
+        if ((s->hash == hash) && (s->len == len) && ((len == 0) || (memcmp(s->key, key, (size_t)len) == 0))) {
+            return (int)i;
+        }
+        i = (i + 1) & mask;
+    }
+}
+
+// double the slots and insert the used slots again (keys are not copied)
+_SKCC_PRIVATE void _skcc_map_grow(_skcc_map_t* m) {
+    SKCC_ASSERT(m->cap <= (INT_MAX / 4));
+    int cap = (m->cap == 0) ? _SKCC_MAP_MIN_CAP : (m->cap * 2);
+    _skcc_map_slot_t* slots = _SKCC_ARENA_NEW_N(m->arena, _skcc_map_slot_t, cap);
+    for (int i = 0; i < m->cap; i++) {
+        const _skcc_map_slot_t* s = &m->slots[i];
+        if (s->key) {
+            slots[_skcc_map_find_slot(slots, cap, s->key, s->len, s->hash)] = *s;
+        }
+    }
+    m->slots = slots;
+    m->cap = cap;
+}
+
+// value of a key, -1 when the key is not in the map
+_SKCC_PRIVATE int _skcc_map_get(const _skcc_map_t* m, const void* key, int len) {
+    SKCC_ASSERT((key || (len == 0)) && (len >= 0));
+    if (m->len == 0) {
+        return -1;
+    }
+    const _skcc_map_slot_t* s = &m->slots[_skcc_map_find_slot(m->slots, m->cap, key, len, _skcc_map_hash(key, len))];
+    return s->key ? s->value : -1;
+}
+
+// insert or change the value of a key; a new key is copied into the arena
+_SKCC_PRIVATE void _skcc_map_set(_skcc_map_t* m, const void* key, int len, int value) {
+    SKCC_ASSERT(m->arena && (key || (len == 0)) && (len >= 0));
+    // at most half of the slots are used: short probe sequences
+    if (((m->len + 1) * 2) > m->cap) {
+        _skcc_map_grow(m);
+    }
+    uint32_t hash = _skcc_map_hash(key, len);
+    _skcc_map_slot_t* s = &m->slots[_skcc_map_find_slot(m->slots, m->cap, key, len, hash)];
+    if (!s->key) {
+        void* copy = _skcc_arena_alloc(m->arena, (size_t)_SKCC_MAX(len, 1));
+        if (len > 0) {
+            memcpy(copy, key, (size_t)len);
+        }
+        *s = (_skcc_map_slot_t){ .key = copy, .len = len, .hash = hash };
+        m->len++;
+    }
+    s->value = value;
+}
+
+_SKCC_PRIVATE int _skcc_map_get_str(const _skcc_map_t* m, _skcc_str_t key) {
+    return _skcc_map_get(m, key.ptr, key.len);
+}
+
+_SKCC_PRIVATE void _skcc_map_set_str(_skcc_map_t* m, _skcc_str_t key, int value) {
+    _skcc_map_set(m, key.ptr, key.len, value);
+}
+
+_SKCC_PRIVATE int _skcc_map_get_words(const _skcc_map_t* m, const uint32_t* key, int num) {
+    SKCC_ASSERT((num >= 0) && (num <= (INT_MAX / 4)));
+    return _skcc_map_get(m, key, num * 4);
+}
+
+_SKCC_PRIVATE void _skcc_map_set_words(_skcc_map_t* m, const uint32_t* key, int num, int value) {
+    SKCC_ASSERT((num >= 0) && (num <= (INT_MAX / 4)));
+    _skcc_map_set(m, key, num * 4, value);
 }
 
 // >>> base/diag.c
@@ -8208,9 +8331,11 @@ _SKCC_PRIVATE _skcc_ast_node_t* _skcc_parse_run(_skcc_arena_t* a, _skcc_diag_t* 
 // passes over types)
 #define _SKCC_SEMA_MAX_TYPE_DEPTH (64)
 
+// declared name; 'names' of the context is a stack of these
 typedef struct {
     _skcc_str_t name;
     _skcc_sym_t* sym;
+    int prev;                   // older entry with the same name (shadowed), -1: none
 } _skcc_sema_scope_entry_t;
 
 // layout defaults of 'layout(...) uniform;' and 'layout(...) buffer;'
@@ -8225,7 +8350,8 @@ typedef struct {
     _skcc_diag_t* d;
     _skcc_types_t* ts;
     _SKCC_ARR(_skcc_sema_scope_entry_t) names;
-    _SKCC_ARR(int) scopes;
+    _SKCC_ARR(int) scopes;            // start index in 'names' of each open scope
+    _skcc_map_t heads;                // name -> newest entry in 'names', -1: none
     _skcc_sym_t* func;                // current function
     int loop_depth;
     int break_depth;            // loops and switches
@@ -8281,9 +8407,15 @@ _SKCC_PRIVATE void _skcc_sema_push_scope(_skcc_sema_ctx_t* c) {
     _skcc_arr_push(c->a, &c->scopes, c->names.len);
 }
 
+// the entries of the scope go away: the older entry of each name is the newest again
 _SKCC_PRIVATE void _skcc_sema_pop_scope(_skcc_sema_ctx_t* c) {
     SKCC_ASSERT(c->scopes.len > 0);
-    c->names.len = _skcc_arr_last(&c->scopes);
+    int start = _skcc_arr_last(&c->scopes);
+    for (int i = c->names.len - 1; i >= start; i--) {
+        const _skcc_sema_scope_entry_t* e = &c->names.items[i];
+        _skcc_map_set_str(&c->heads, e->name, e->prev);
+    }
+    c->names.len = start;
     c->scopes.len--;
 }
 
@@ -8305,23 +8437,17 @@ _SKCC_PRIVATE _skcc_sym_t* _skcc_sema_new_sym(_skcc_sema_ctx_t* c, _skcc_sym_kin
     return s;
 }
 
+// newest symbol with the name in all open scopes, NULL when none
 _SKCC_PRIVATE _skcc_sym_t* _skcc_sema_lookup(_skcc_sema_ctx_t* c, _skcc_str_t name) {
-    for (int i = c->names.len - 1; i >= 0; i--) {
-        if (_skcc_str_eq(c->names.items[i].name, name)) {
-            return c->names.items[i].sym;
-        }
-    }
-    return 0;
+    int i = _skcc_map_get_str(&c->heads, name);
+    return (i >= 0) ? c->names.items[i].sym : 0;
 }
 
+// newest symbol with the name in the current scope, NULL when none
 _SKCC_PRIVATE _skcc_sym_t* _skcc_sema_lookup_current(_skcc_sema_ctx_t* c, _skcc_str_t name) {
     int start = (c->scopes.len > 0) ? _skcc_arr_last(&c->scopes) : 0;
-    for (int i = c->names.len - 1; i >= start; i--) {
-        if (_skcc_str_eq(c->names.items[i].name, name)) {
-            return c->names.items[i].sym;
-        }
-    }
-    return 0;
+    int i = _skcc_map_get_str(&c->heads, name);
+    return (i >= start) ? c->names.items[i].sym : 0;
 }
 
 _SKCC_PRIVATE bool _skcc_sema_check_name(_skcc_sema_ctx_t* c, _skcc_str_t name, _skcc_src_loc_t loc) {
@@ -8342,8 +8468,9 @@ _SKCC_PRIVATE void _skcc_sema_declare(_skcc_sema_ctx_t* c, _skcc_sym_t* sym) {
         _skcc_sema_error(c, sym->loc, "redefinition of '%s'", _skcc_sema_cname(c, sym->name));
         return;
     }
-    _skcc_sema_scope_entry_t e = { .name = sym->name, .sym = sym };
+    _skcc_sema_scope_entry_t e = { .name = sym->name, .sym = sym, .prev = _skcc_map_get_str(&c->heads, sym->name) };
     _skcc_arr_push(c->a, &c->names, e);
+    _skcc_map_set_str(&c->heads, sym->name, c->names.len - 1);
 }
 
 // symbol of a built-in variable, made on first use; NULL when there is none
@@ -9846,15 +9973,22 @@ _SKCC_PRIVATE _skcc_const_val_t* _skcc_sema_fold_builtin(_skcc_sema_ctx_t* c, _s
     return cv;
 }
 
-// collect user functions with a name (global scope), no limit
+// collect user functions with a name (global scope), no limit, in
+// declaration order
 _SKCC_PRIVATE _skcc_sym_list_t _skcc_sema_user_funcs(_skcc_sema_ctx_t* c, _skcc_str_t name) {
     _skcc_sym_list_t res = {0};
     int end = (c->scopes.len > 1) ? c->scopes.items[1] : c->names.len;
-    for (int i = 0; i < end; i++) {
+    // the chain of the name goes from the newest to the oldest entry
+    for (int i = _skcc_map_get_str(&c->heads, name); i >= 0; i = c->names.items[i].prev) {
         _skcc_sym_t* s = c->names.items[i].sym;
-        if ((s->kind == _SKCC_SYM_FUNC) && _skcc_str_eq(s->name, name)) {
+        if ((i < end) && (s->kind == _SKCC_SYM_FUNC)) {
             _skcc_arr_push(c->a, &res, s);
         }
+    }
+    for (int i = 0, k = res.len - 1; i < k; i++, k--) {
+        _skcc_sym_t* t = res.items[i];
+        res.items[i] = res.items[k];
+        res.items[k] = t;
     }
     return res;
 }
@@ -11383,7 +11517,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         f = _skcc_sema_new_sym(c, _SKCC_SYM_FUNC, n->name, n->loc);
         f->type = ret;
         f->decl = n;
-        f->fn = (_skcc_sym_func_t){ .num_params = np, .params = params, .param_quals = pquals };
+        f->fn = (_skcc_sym_func_t){ .num_params = np, .params = params, .param_quals = pquals, .index = c->s->funcs.len };
         _skcc_sema_declare(c, f);
         _skcc_arr_push(c->a, &c->s->funcs, f);
         if (_skcc_str_eq_cstr(n->name, "main")) {
@@ -11749,14 +11883,10 @@ _SKCC_PRIVATE void _skcc_sema_check_global(_skcc_sema_ctx_t* c, _skcc_ast_node_t
 
 // --- final checks ---
 
-// 0 white, 1 on the stack, 2 done
+// color per function (index in sema_t.funcs): 0 white, 1 on the stack, 2 done
 _SKCC_PRIVATE bool _skcc_sema_find_recursion(_skcc_sema_ctx_t* c, _skcc_sym_t* f, uint8_t* color) {
-    int i = 0;
-    for (; i < c->s->funcs.len; i++) {
-        if (c->s->funcs.items[i] == f) {
-            break;
-        }
-    }
+    int i = f->fn.index;
+    SKCC_ASSERT((i >= 0) && (i < c->s->funcs.len) && (c->s->funcs.items[i] == f));
     if (color[i] == 1) {
         _skcc_sema_error(c, f->loc, "function '%s' is recursive (recursion is not allowed)", _skcc_sema_cname(c, f->name));
         return true;
@@ -11806,7 +11936,7 @@ _SKCC_PRIVATE void _skcc_sema_final_checks(_skcc_sema_ctx_t* c) {
             _skcc_sema_add_unique(c->a, &s->main->fn.calls, c->global_calls.items[i]);
         }
     }
-    uint8_t* color = _SKCC_ARENA_NEW_N(c->a, uint8_t, s->funcs.len + 1);
+    uint8_t* color = _SKCC_ARENA_NEW_N(c->a, uint8_t, s->funcs.len);
     for (int i = 0; i < s->funcs.len; i++) {
         if (_skcc_sema_find_recursion(c, s->funcs.items[i], color)) {
             break;
@@ -11832,6 +11962,7 @@ _SKCC_PRIVATE bool _skcc_sema_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag_
         .a = a,
         .d = d,
         .ts = &s->types,
+        .heads = { .arena = a },
         .blocks = { .buffer_defaults = { .std430 = true } },   // buffer blocks: std430 unless a default says std140
     };
     int num_errors = d->num_errors;
@@ -11938,6 +12069,7 @@ _SKCC_PRIVATE void _skcc_spv_init(_skcc_spv_module_t* m, _skcc_arena_t* a) {
         .version = _SKCC_SPV_VERSION_1_0,
         .generator = _SKCC_SPV_GENERATOR,
         .bound = 1,
+        .unique = { .map = { .arena = a } },
     };
     _skcc_arr_push(a, &m->defs, (_skcc_spv_inst_t*)0);
 }
@@ -12129,14 +12261,88 @@ _SKCC_PRIVATE void _skcc_spv_member_decorate(_skcc_spv_module_t* m, uint32_t id,
 
 // --- types and constants ---
 
-_SKCC_PRIVATE uint32_t _skcc_spv_find_global(_skcc_spv_module_t* m, uint16_t op, uint32_t type, const uint32_t* ops, int num_ops) {
-    for (_skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_GLOBALS].first; i; i = i->next) {
-        if ((i->op == op) && (i->type == type) && (i->num_ops == num_ops) && !(i->flags & _SKCC_SPV_INST_DISTINCT) &&
-            ((num_ops == 0) || (memcmp(i->ops, ops, sizeof(uint32_t) * (size_t)num_ops) == 0))) {
+// Unique lookup: spv_find_global() returns the first global instruction in
+// section order with the op, type and operands (not DISTINCT). The map
+// 'unique' has the id of the first one per key. Global instructions are
+// only appended (new ones go into the map on the next lookup) or removed
+// (opt/dce). A removed instruction is not linked: a lookup checks the
+// instruction of the id and builds the map again when it is gone.
+
+#define _SKCC_SPV_KEY_BUF (64)
+
+// map key: op, result type, operands; in buf (_SKCC_SPV_KEY_BUF words) or in the arena
+_SKCC_PRIVATE const uint32_t* _skcc_spv_unique_key(_skcc_spv_module_t* m, uint32_t* buf, uint16_t op, uint32_t type, const uint32_t* ops, int num_ops) {
+    SKCC_ASSERT((num_ops >= 0) && (num_ops < (INT_MAX / 4 - 2)));
+    uint32_t* key = ((num_ops + 2) <= _SKCC_SPV_KEY_BUF) ? buf : _SKCC_ARENA_NEW_N(m->arena, uint32_t, num_ops + 2);
+    key[0] = op;
+    key[1] = type;
+    if (num_ops > 0) {
+        memcpy(key + 2, ops, sizeof(uint32_t) * (size_t)num_ops);
+    }
+    return key;
+}
+
+_SKCC_PRIVATE bool _skcc_spv_unique_match(const _skcc_spv_inst_t* i, uint16_t op, uint32_t type, const uint32_t* ops, int num_ops) {
+    return (i->op == op) && (i->type == type) && (i->num_ops == num_ops) && !(i->flags & _SKCC_SPV_INST_DISTINCT) &&
+           ((num_ops == 0) || (memcmp(i->ops, ops, sizeof(uint32_t) * (size_t)num_ops) == 0));
+}
+
+// add the global instructions after 'unique.last' to the map (all of
+// them when rebuild is true or 'unique.last' was removed); the first
+// instruction of a key stays in the map
+_SKCC_PRIVATE void _skcc_spv_unique_sync(_skcc_spv_module_t* m, bool rebuild) {
+    const _skcc_spv_list_t* g = &m->sections[_SKCC_SPV_SEC_GLOBALS];
+    const _skcc_spv_inst_t* last = m->unique.last;
+    if (last && !last->next && (g->last != last)) {
+        rebuild = true;
+    }
+    if (rebuild) {
+        _skcc_map_init(&m->unique.map, m->arena);
+        m->unique.last = 0;
+        last = 0;
+    }
+    uint32_t buf[_SKCC_SPV_KEY_BUF];
+    for (const _skcc_spv_inst_t* i = last ? last->next : g->first; i; i = i->next) {
+        if ((i->id != 0) && !(i->flags & _SKCC_SPV_INST_DISTINCT)) {
+            const uint32_t* key = _skcc_spv_unique_key(m, buf, i->op, i->type, i->ops, i->num_ops);
+            if (_skcc_map_get_words(&m->unique.map, key, i->num_ops + 2) < 0) {
+                SKCC_ASSERT(i->id <= (uint32_t)INT_MAX);
+                _skcc_map_set_words(&m->unique.map, key, i->num_ops + 2, (int)i->id);
+            }
+        }
+        m->unique.last = i;
+    }
+}
+
+// linear search, the reference behaviour of the map
+_SKCC_PRIVATE uint32_t _skcc_spv_find_global_slow(const _skcc_spv_module_t* m, uint16_t op, uint32_t type, const uint32_t* ops, int num_ops) {
+    for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_GLOBALS].first; i; i = i->next) {
+        if (_skcc_spv_unique_match(i, op, type, ops, num_ops)) {
             return i->id;
         }
     }
     return 0;
+}
+
+// id of the first global instruction with op, type and operands, 0: none
+_SKCC_PRIVATE uint32_t _skcc_spv_find_global(_skcc_spv_module_t* m, uint16_t op, uint32_t type, const uint32_t* ops, int num_ops) {
+    uint32_t buf[_SKCC_SPV_KEY_BUF];
+    const uint32_t* key = _skcc_spv_unique_key(m, buf, op, type, ops, num_ops);
+    const _skcc_spv_list_t* g = &m->sections[_SKCC_SPV_SEC_GLOBALS];
+    for (int pass = 0; pass < 2; pass++) {
+        _skcc_spv_unique_sync(m, pass > 0);
+        int id = _skcc_map_get_words(&m->unique.map, key, num_ops + 2);
+        if (id < 0) {
+            return 0;
+        }
+        // the instruction must still be in the section and unchanged
+        const _skcc_spv_inst_t* i = _skcc_spv_def(m, (uint32_t)id);
+        if (i && (i->prev || (g->first == i)) && _skcc_spv_unique_match(i, op, type, ops, num_ops)) {
+            return (uint32_t)id;
+        }
+    }
+    // the map is new and still wrong: the id table does not match the section
+    return _skcc_spv_find_global_slow(m, op, type, ops, num_ops);
 }
 
 // unique types and constants: the same operands give the same id
@@ -15438,16 +15644,18 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
     }
 }
 
-// functions called from main, main first
-_SKCC_PRIVATE void _skcc_lower_collect_funcs(_skcc_lower_lw_t* l, _skcc_sym_t* f, _skcc_sym_list_t* out) {
-    for (int i = 0; i < out->len; i++) {
-        if (out->items[i] == f) {
-            return;
-        }
+// functions called from main, main first; seen: per function (index in
+// sema_t.funcs), true when it is in out
+_SKCC_PRIVATE void _skcc_lower_collect_funcs(_skcc_lower_lw_t* l, _skcc_sym_t* f, bool* seen, _skcc_sym_list_t* out) {
+    int k = f->fn.index;
+    SKCC_ASSERT((k >= 0) && (k < l->s->funcs.len) && (l->s->funcs.items[k] == f));
+    if (seen[k]) {
+        return;
     }
+    seen[k] = true;
     _skcc_arr_push(l->a, out, f);
     for (int i = 0; i < f->fn.calls.len; i++) {
-        _skcc_lower_collect_funcs(l, f->fn.calls.items[i], out);
+        _skcc_lower_collect_funcs(l, f->fn.calls.items[i], seen, out);
     }
 }
 
@@ -15541,7 +15749,8 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
     }
     _skcc_lower_globals(&l);
     _skcc_sym_list_t funcs = {0};
-    _skcc_lower_collect_funcs(&l, s->main, &funcs);
+    bool* seen = _SKCC_ARENA_NEW_N(a, bool, s->funcs.len);
+    _skcc_lower_collect_funcs(&l, s->main, seen, &funcs);
     for (int i = 0; i < funcs.len; i++) {
         uint32_t id = _skcc_spv_new_id(m);
         _skcc_lower_var(&l, funcs.items[i])->value = id;

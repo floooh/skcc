@@ -142,6 +142,55 @@ TEST(spv_unique_constants) {
     T_EQ_INT(c->ops[0], 3);
 }
 
+// unique lookup after removed globals (opt/dce) and with duplicates:
+// always the first matching global in section order, as a linear search
+TEST(spv_unique_removed) {
+    spv_init();
+    _skcc_spv_module_t* m = &spv_mod;
+    _skcc_spv_list_t* g = &m->sections[_SKCC_SPV_SEC_GLOBALS];
+    uint32_t i32 = _skcc_spv_type_int(m, true);
+    uint32_t c1 = _skcc_spv_const_int(m, 1);
+    uint32_t c2 = _skcc_spv_const_int(m, 2);
+    // a duplicate that the builder did not make (spv_read, spec constants): the first one wins
+    uint32_t dup = _skcc_spv_new_id(m);
+    _skcc_spv_add(m, _SKCC_SPV_SEC_GLOBALS, _SKCC_SPV_OP_CONSTANT, i32, dup, (uint32_t[]){ 2 }, 1);
+    T_EQ_INT(_skcc_spv_const_int(m, 2), c2);
+    // remove the first one as opt/dce does: the duplicate is found
+    _skcc_spv_list_remove(g, _skcc_spv_def(m, c2));
+    m->defs.items[c2] = 0;
+    T_EQ_INT(_skcc_spv_const_int(m, 2), dup);
+    // remove the last instruction of the map, then add new ones
+    _skcc_spv_list_remove(g, _skcc_spv_def(m, dup));
+    m->defs.items[dup] = 0;
+    uint32_t c3 = _skcc_spv_const_int(m, 3);
+    uint32_t c2b = _skcc_spv_const_int(m, 2);
+    T_ASSERT((c2b != c2) && (c2b != dup) && (c2b > c3));
+    T_EQ_INT(_skcc_spv_const_int(m, 1), c1);
+    T_EQ_INT(_skcc_spv_const_int(m, 3), c3);
+    T_EQ_INT(_skcc_spv_const_int(m, 2), c2b);
+    // a removed instruction that keeps its id table entry is not returned
+    _skcc_spv_list_remove(g, _skcc_spv_def(m, c3));
+    uint32_t c3b = _skcc_spv_const_int(m, 3);
+    T_ASSERT(c3b != c3);
+    // the map gives the same ids as the linear search
+    for (int v = 0; v < 200; v++) {
+        uint32_t id = _skcc_spv_const_int(m, v % 50);
+        T_EQ_INT(id, _skcc_spv_find_global_slow(m, _SKCC_SPV_OP_CONSTANT, i32, (uint32_t[]){ (uint32_t)(v % 50) }, 1));
+        if ((v % 7) == 0) {
+            _skcc_spv_list_remove(g, _skcc_spv_def(m, id));
+            m->defs.items[id] = 0;
+        }
+    }
+    // long keys go through the arena
+    uint32_t ops[100];
+    for (int i = 0; i < 100; i++) {
+        ops[i] = c1;
+    }
+    uint32_t big = _skcc_spv_type(m, _SKCC_SPV_OP_TYPE_STRUCT, ops, 100);
+    T_EQ_INT(_skcc_spv_type(m, _SKCC_SPV_OP_TYPE_STRUCT, ops, 100), big);
+    T_ASSERT(_skcc_spv_type(m, _SKCC_SPV_OP_TYPE_STRUCT, ops, 99) != big);
+}
+
 TEST(spv_module_insts) {
     spv_init();
     _skcc_spv_capability(&spv_mod, _SKCC_SPV_CAP_SHADER);
@@ -370,6 +419,7 @@ void suite_spirv_spv(void) {
     RUN(spv_lists);
     RUN(spv_unique_types);
     RUN(spv_unique_constants);
+    RUN(spv_unique_removed);
     RUN(spv_module_insts);
     RUN(spv_strings);
     RUN(spv_get_str);
