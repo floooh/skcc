@@ -474,7 +474,7 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 #endif
 #include <string.h>
 #include <stdarg.h>
-#include <stdlib.h>     // malloc, free, abort, strtod, strtoull
+#include <stdlib.h>     // malloc, free, abort, strtod, strtof, qsort, bsearch
 #include <stdio.h>      // vsnprintf (the only stdio function in skcc.h)
 #include <math.h>
 
