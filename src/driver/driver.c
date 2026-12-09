@@ -93,10 +93,8 @@ static bool write_output(_skcc_job_t* job, const options_t* o, const _skcc_str_t
     bool bare = (o->format == FORMAT_BARE);
     bool yaml = (o->format == FORMAT_BARE_YAML);
     bool zig = (o->format == FORMAT_SOKOL_ZIG);
-    if (!bare && !yaml && !zig && (o->format != FORMAT_SOKOL) && (o->format != FORMAT_SOKOL_IMPL) && (o->format != FORMAT_SOKOL_DECL)) {
-        _skcc_diag_error(&job->diag, no_loc, "output format '%s' is not implemented yet", format_name(o->format));
-        return false;
-    }
+    // cli_parse() rejects the formats that are not implemented
+    SKCC_ASSERT(bare || yaml || zig || (o->format == FORMAT_SOKOL) || (o->format == FORMAT_SOKOL_IMPL) || (o->format == FORMAT_SOKOL_DECL));
     out_desc_t d = make_out_desc(job, o);
     d.bytecode = bytecode;
     if (bare) {

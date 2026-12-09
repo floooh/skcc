@@ -68,6 +68,20 @@ TEST(bytecode_metal) {
     T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_sim_vertex.metal"), &lib));
 }
 
+TEST(bytecode_error_lines) {
+    static const struct { const char* line; const char* msg; } cases[] = {
+        { "/tmp/a.metal:3:10: error: use of undeclared identifier 'x'", "use of undeclared identifier 'x'" },
+        { "/tmp/a.metal:1:10: fatal error: 'b.h' file not found", "'b.h' file not found" },
+        { "C:\\a.hlsl(12,5-9): error X3004: undeclared identifier 'x'", "undeclared identifier 'x'" },
+        { "/tmp/a.metal:3:10: warning: unused variable 'y'", "" },
+        { "xcrun: error: unable to find utility \"metal\", not a developer tool or in PATH", "" },
+        { "", "" },
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
+        T_EQ_CSTR(bytecode_error_msg(_skcc_str_from_cstr(cases[i].line)), cases[i].msg);
+    }
+}
+
 // a compile error of the Metal compiler becomes an skcc error
 TEST(bytecode_metal_error) {
     T_EQ_CSTR(pipe_run(&tp, bytecode_src, bytecode_slangs, PIPE_BACKEND), "");
@@ -112,6 +126,7 @@ TEST(bytecode_no_tool) {
 }
 
 void suite_driver_bytecode(void) {
+    RUN(bytecode_error_lines);
     RUN(bytecode_metal);
     RUN(bytecode_metal_error);
     RUN(bytecode_no_tool);

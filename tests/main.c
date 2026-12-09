@@ -27,6 +27,7 @@
 #include "base_target_test.c"
 #include "driver_bytecode_test.c"
 #include "driver_cli_test.c"
+#include "driver_driver_test.c"
 #include "driver_fs_test.c"
 #include "front_ast_test.c"
 #include "front_builtins_test.c"
@@ -140,6 +141,7 @@ int main(int argc, char** argv) {
     suite_out_yaml();
     suite_out_out();
     suite_driver_cli();
+    suite_driver_driver();
     suite_skcc_api();
     skcc_shutdown();
     printf("%d tests, %d checks, %d failed\n", test_state.num_run, test_state.num_checks, test_state.num_failed);

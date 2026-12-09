@@ -3,6 +3,12 @@
 // See doc/spec/07-backends.md.
 #pragma once
 
+// the message of a compiler error line, empty for other lines:
+// "<file>:<line>:<col>: error: <msg>" and "... fatal error: <msg>" (Metal),
+// "<file>(<line>,<col>): error X0000: <msg>" (HLSL); lines without a
+// location ("xcrun: error: ...": the tool does not run) are not errors
+_skcc_str_t bytecode_error_msg(_skcc_str_t line);
+
 // --bytecode: HLSL (Windows) or Metal (macOS) bytecode of the generated sources,
 // made with the platform tools; out and sources are indexed [slang * num_snippets + snippet],
 // out len 0: no bytecode; false on a compile error

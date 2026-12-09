@@ -239,7 +239,8 @@ static void gen_views(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t fa
             y(w, "align: %d", s->layout.align);
             y(w, "struct_name: %.*s", _SKCC_STR_ARG(s->name));
             y(w, "inst_name: %.*s", _SKCC_STR_ARG(s->inst_name));
-            y(w, "inner_struct_name: %.*s", _SKCC_STR_ARG(s->layout.items[0].struct_name));
+            _skcc_str_t inner = (s->layout.num_items > 0) ? s->layout.items[0].struct_name : _SKCC_STR("");
+            y(w, "inner_struct_name: %.*s", _SKCC_STR_ARG(inner));
             y(w, "readonly: %s", yaml_bool_str(s->readonly));
             if (fam == _SKCC_FAMILY_HLSL) {
                 if (s->hlsl_t >= 0) {

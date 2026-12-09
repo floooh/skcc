@@ -36,14 +36,12 @@ typedef struct {
     bool bytecode;
     _skcc_str_t tmpdir;               // --tmpdir, for the bytecode tools
     int genver;
-    bool dump;
     bool ifdef;
     str_arr_t defines;
     _skcc_str_t module;
     bool reflection;
     bool save_spirv;
     bool no_log_cmdline;
-    _skcc_str_t dep_file;
     _skcc_stop_after_t stop_after;
     bool no_opt;
     _skcc_str_t cmdline;              // for the output header comment

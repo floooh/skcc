@@ -20,14 +20,15 @@ static void tool_free(void* ptr, void* user_data) {
     free(ptr);
 }
 
-// internal errors (the driver prints the compile messages itself)
+// internal errors (the driver prints the compile messages itself): message
+// and the internal error exit code (skcc.h would call abort())
 static void tool_log(const char* tag, uint32_t log_level, uint32_t log_item_id, const char* message_or_null, uint32_t line_nr, const char* filename_or_null, void* user_data) {
     (void)tag;
     (void)log_item_id;
     (void)user_data;
     if (log_level == 0) {
         fprintf(stderr, "skcc: %s at %s:%d\n", message_or_null ? message_or_null : "panic", filename_or_null ? filename_or_null : "?", (int)line_nr);
-        fflush(stderr);
+        exit(SKCC_EXIT_INTERNAL_ERROR);
     }
 }
 

@@ -18,6 +18,28 @@
 #endif
 #endif
 
+_skcc_str_t bytecode_error_msg(_skcc_str_t line) {
+    static const char* keys[] = { ": error", ": fatal error" };
+    for (int i = 1; i < line.len; i++) {
+        const char prev = line.ptr[i - 1];
+        if (!(((prev >= '0') && (prev <= '9')) || (prev == ')'))) {
+            continue;
+        }
+        for (int k = 0; k < _SKCC_COUNTOF(keys); k++) {
+            const int n = (int)strlen(keys[k]);
+            if (((i + n) <= line.len) && (memcmp(line.ptr + i, keys[k], (size_t)n) == 0)) {
+                int j = i + n;
+                while ((j < line.len) && (line.ptr[j] != ':')) {
+                    j++;
+                }
+                j = (j < line.len) ? (j + 1) : j;
+                return _skcc_str_trim(_skcc_str_sub(line, j, line.len - j));
+            }
+        }
+    }
+    return _SKCC_STR("");
+}
+
 #if defined(__APPLE__) || defined(_WIN32)
 // next line of a tool output, false at the end
 static bool next_line(_skcc_str_t* rest, _skcc_str_t* line) {
@@ -31,30 +53,13 @@ static bool next_line(_skcc_str_t* rest, _skcc_str_t* line) {
     return true;
 }
 
-// "<file>:<line>:<col>: error: <msg>" (Metal) or "<file>(<line>,<col>): error X0000: <msg>" (HLSL):
-// the message after "error: ", or an empty string for other lines
-static _skcc_str_t error_msg(_skcc_str_t line) {
-    static const char key[] = ": error";
-    for (int i = 1; i + (int)sizeof(key) - 1 <= line.len; i++) {
-        if ((memcmp(line.ptr + i, key, sizeof(key) - 1) == 0) && ((line.ptr[i - 1] >= '0' && line.ptr[i - 1] <= '9') || (line.ptr[i - 1] == ')'))) {
-            int k = i + (int)sizeof(key) - 1;
-            while ((k < line.len) && (line.ptr[k] != ':')) {
-                k++;
-            }
-            k = (k < line.len) ? k + 1 : k;
-            return _skcc_str_trim(_skcc_str_sub(line, k, line.len - k));
-        }
-    }
-    return _SKCC_STR("");
-}
-
 // reports the compiler errors of a tool output, returns the number of errors
 static int report_errors(_skcc_diag_t* d, _skcc_src_loc_t loc, const char* tool, _skcc_str_t output) {
     int n = 0;
     _skcc_str_t rest = output;
     _skcc_str_t line;
     while (next_line(&rest, &line)) {
-        _skcc_str_t msg = error_msg(line);
+        _skcc_str_t msg = bytecode_error_msg(line);
         if (msg.len > 0) {
             _skcc_diag_error(d, loc, "%s: %.*s", tool, _SKCC_STR_ARG(msg));
             n++;

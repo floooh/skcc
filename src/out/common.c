@@ -225,6 +225,28 @@ const _skcc_input_ctype_t* out_ctype(const out_gen_t* g, const _skcc_refl_type_t
 
 // --- comment header ---
 
+// a source line for a comment: "/*" and "*/" broken up, tabs as spaces, no '\r'
+static _skcc_str_t comment_safe(_skcc_arena_t* a, _skcc_str_t line) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, a);
+    for (int i = 0; i < line.len; i++) {
+        char ch = line.ptr[i];
+        char nx = (i + 1 < line.len) ? line.ptr[i + 1] : 0;
+        if ((ch == '/') && (nx == '*')) {
+            _skcc_sb_puts(&sb, "/_");
+            i++;
+        } else if ((ch == '*') && (nx == '/')) {
+            _skcc_sb_puts(&sb, "_/");
+            i++;
+        } else if (ch == '\t') {
+            _skcc_sb_putc(&sb, ' ');
+        } else if (ch != '\r') {
+            _skcc_sb_putc(&sb, ch);
+        }
+    }
+    return _skcc_sb_str(&sb);
+}
+
 void out_gen_header(out_gen_t* g) {
     const out_desc_t* d = g->d;
     const _skcc_refl_t* r = d->refl;
@@ -237,7 +259,7 @@ void out_gen_header(out_gen_t* g) {
     if (!d->no_log_cmdline) {
         out_cbl(g, "Cmdline:\n");
         g->indent += 4;
-        out_cbl(g, "%.*s\n", _SKCC_STR_ARG(d->cmdline));
+        out_cbl(g, "%.*s\n", _SKCC_STR_ARG(comment_safe(g->a, d->cmdline)));
         g->indent -= 4;
         out_cbl(g, "\n");
     }
@@ -326,28 +348,6 @@ void out_gen_header(out_gen_t* g) {
 }
 
 // --- shader arrays ---
-
-// a source line for a comment: "/*" and "*/" broken up, tabs as spaces, no '\r'
-static _skcc_str_t comment_safe(_skcc_arena_t* a, _skcc_str_t line) {
-    _skcc_strbuf_t sb;
-    _skcc_sb_init(&sb, a);
-    for (int i = 0; i < line.len; i++) {
-        char ch = line.ptr[i];
-        char nx = (i + 1 < line.len) ? line.ptr[i + 1] : 0;
-        if ((ch == '/') && (nx == '*')) {
-            _skcc_sb_puts(&sb, "/_");
-            i++;
-        } else if ((ch == '*') && (nx == '/')) {
-            _skcc_sb_puts(&sb, "_/");
-            i++;
-        } else if (ch == '\t') {
-            _skcc_sb_putc(&sb, ' ');
-        } else if (ch != '\r') {
-            _skcc_sb_putc(&sb, ch);
-        }
-    }
-    return _skcc_sb_str(&sb);
-}
 
 void out_gen_shader_arrays(out_gen_t* g) {
     out_shaders_t shaders = out_shaders(g->a, g->d);

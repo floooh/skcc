@@ -68,6 +68,9 @@ TEST(cli_errors) {
         { 2, { "skcc", "-i" }, "option '-i' needs a value" },
         { 2, { "skcc", "--dump=1" }, "option '--dump=1' takes no value" },
         { 3, { "skcc", "-f", "xml" }, "unknown output format 'xml'" },
+        { 3, { "skcc", "-f", "sokol_odin" }, "output format 'sokol_odin' is not implemented" },
+        { 2, { "skcc", "-d" }, "option '--dump' is not implemented" },
+        { 3, { "skcc", "--dependency-file", "a.d" }, "option '--dependency-file' is not implemented" },
         { 3, { "skcc", "-e", "clang" }, "unknown error format 'clang' (must be gcc or msvc)" },
         { 2, { "skcc", "file" }, "unexpected argument 'file'" },
         { 3, { "skcc", "-l", "hlsl4:hlsl5" }, "only one of hlsl4 or hlsl5 output can be selected" },
@@ -87,6 +90,11 @@ TEST(cli_help_text) {
     cli_help(&sb);
     T_ASSERT(sb.len > 100);
     T_ASSERT(_skcc_str_starts_with(_skcc_sb_str(&sb), _SKCC_STR("skcc: ")));
+    // only the implemented output formats
+    _skcc_str_t help = _skcc_sb_str(&sb);
+    int formats = _skcc_str_rfind_char(help, ':');
+    _skcc_str_t list = _skcc_str_sub(help, formats, help.len - formats);
+    T_EQ_CSTR(list, ": sokol sokol_impl sokol_decl bare bare_yaml sokol_zig\n");
 }
 
 void suite_driver_cli(void) {

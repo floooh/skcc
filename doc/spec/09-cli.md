@@ -7,7 +7,7 @@ wrappers) can call skcc in place of sokol-shdc. Module: `src/app/main.c`
 with argument parsing in `driver/cli`, the pipeline run and output in
 `driver/driver` (it uses `_skcc_job_t` of `skcc.h`), file access in
 `driver/fs`. The tool sets an allocator (out of memory: message, exit code
-20) and a logger for internal errors (`skcc_setup()`).
+20) and a logger for internal errors (message, exit code 20; `skcc_setup()`).
 
 ```
 skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
@@ -19,18 +19,18 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `-i`, `--input <path>` | input file |
 | `-o`, `--output <path>` | output file (or file prefix for `bare`) |
 | `-l`, `--slang <list>` | target languages, `:` separated; at most one of `hlsl4`/`hlsl5` and one of `glsl410`/`glsl430` (as sokol-shdc) |
-| `-f`, `--format <fmt>` | output format, default `sokol` |
+| `-f`, `--format <fmt>` | output format, default `sokol`; the formats that are not implemented (`08-output-formats.md`) are an error |
 | `-b`, `--bytecode` | HLSL bytecode on Windows, Metal bytecode on macOS, with the platform tools (`07-backends.md`); source code for the other targets |
 | `-e`, `--errfmt <gcc|msvc>` | diagnostic format, default `gcc` |
 | `-g`, `--genver <n>` | version number in the output header comment, default 1 (as sokol-shdc) |
-| `-d`, `--dump` | debug dump of input, reflection and SPIR-V to stderr |
+| `-d`, `--dump` | not implemented: error "option '--dump' is not implemented" |
 | `--ifdef` | wrap each backend in `#if defined(SOKOL_<BACKEND>)` |
 | `--defines <a:b:c>` | extra preprocessor defines |
 | `-m`, `--module <name>` | overrides the `@module` name (as sokol-shdc) |
 | `-r`, `--reflection` | write reflection functions |
 | `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files |
 | `--no-log-cmdline` | no command line in the output comment |
-| `--dependency-file <path>` | write a make-style dependency file |
+| `--dependency-file <path>` | not implemented: error "option '--dependency-file' is not implemented" |
 | `-t`, `--tmpdir <dir>` | directory for the temporary files of `--bytecode`, default: output directory |
 | `-n`, `--noifdef` | obsolete, turns `--ifdef` off (as sokol-shdc) |
 

@@ -328,8 +328,9 @@ writers get the result in `out_desc_t.bytecode` (`08-output-formats.md`).
 - Windows host, `hlsl4` and `hlsl5`: `D3DCompile` from
   `d3dcompiler_47.dll`, entry `main`, target as `d3d11_target`, flags
   `D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3`.
-- Compiler errors (`file:line:col: error: msg`, `file(line,col): error X: msg`)
-  become skcc errors at the snippet, exit code 10. Tool warnings are
+- Compiler errors (`file:line:col: error: msg`, `file:line:col: fatal error: msg`,
+  `file(line,col): error X: msg`) become skcc errors at the snippet, exit
+  code 10 (sokol-shdc does not see `fatal error` lines as errors). Tool warnings are
   dropped (skcc's own code is expected to compile cleanly).
 - A tool that does not run (no Xcode, no DLL) gives one warning per
   slang, and the output has source code for that slang, as sokol-shdc.

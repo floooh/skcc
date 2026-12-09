@@ -185,6 +185,17 @@ TEST(sokol_module_override) {
     T_HAS_NOT(h, "tc_texcube");
 }
 
+static void setup_cmdline(out_desc_t* d) {
+    d->cmdline = _SKCC_STR("skcc --defines=A*/B:C/*D");
+}
+
+TEST(sokol_cmdline_comment) {
+    // the command line can't end the header comment
+    _skcc_str_t h = header(clang_texcube_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), setup_cmdline);
+    T_HAS(h, "skcc --defines=A_/B:C/_D\n");
+    T_HAS_NOT(h, "A*/B");
+}
+
 void suite_out_clang(void) {
     RUN(sokol_sections);
     RUN(sokol_desc);
@@ -193,6 +204,7 @@ void suite_out_clang(void) {
     RUN(sokol_impl_reflection);
     RUN(sokol_ifdef);
     RUN(sokol_module_override);
+    RUN(sokol_cmdline_comment);
 }
 
 // unity build: macros are local to this file

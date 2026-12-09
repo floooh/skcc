@@ -25,14 +25,14 @@ static const opt_desc_t opt_descs[] = {
     { OPT_BYTECODE, "b", "bytecode", false, "output bytecode (HLSL on Windows, Metal on macOS)" },
     { OPT_ERRFMT, "e", "errfmt", true, "error message format: gcc (default) or msvc" },
     { OPT_GENVER, "g", "genver", true, "version number in the output header comment (default: 1)" },
-    { OPT_DUMP, "d", "dump", false, "debug dump to stderr" },
+    { OPT_DUMP, "d", "dump", false, "debug dump to stderr (not implemented)" },
     { OPT_IFDEF, 0, "ifdef", false, "wrap backend code in #if defined(SOKOL_<BACKEND>)" },
     { OPT_DEFINES, 0, "defines", true, "extra preprocessor defines, ':' separated" },
     { OPT_MODULE, "m", "module", true, "override the @module name" },
     { OPT_REFLECTION, "r", "reflection", false, "write reflection functions" },
     { OPT_SAVE_SPIRV, 0, "save-intermediate-spirv", false, "write the intermediate SPIR-V files" },
     { OPT_NO_LOG_CMDLINE, 0, "no-log-cmdline", false, "no command line in the output comment" },
-    { OPT_DEP_FILE, 0, "dependency-file", true, "write a make-style dependency file" },
+    { OPT_DEP_FILE, 0, "dependency-file", true, "write a make-style dependency file (not implemented)" },
     { OPT_TMPDIR, "t", "tmpdir", true, "directory for temporary files (--bytecode), default: output directory" },
     { OPT_NOIFDEF, "n", "noifdef", false, "obsolete, same as no --ifdef" },
     { OPT_X_STOP_AFTER, 0, "x-stop-after", true, "debug: stop after input|lex|pp|parse|sema|lower|opt|reflect and dump the result" },
@@ -47,6 +47,21 @@ static const char* format_names[FORMAT_NUM] = {
 static const char* stop_names[_SKCC_STOP_NUM] = {
     "none", "input", "lex", "pp", "parse", "sema", "lower", "opt", "reflect",
 };
+
+// output formats that the tool writes
+static bool format_implemented(format_t f) {
+    switch (f) {
+        case FORMAT_SOKOL:
+        case FORMAT_SOKOL_IMPL:
+        case FORMAT_SOKOL_DECL:
+        case FORMAT_BARE:
+        case FORMAT_BARE_YAML:
+        case FORMAT_SOKOL_ZIG:
+            return true;
+        default:
+            return false;
+    }
+}
 
 const char* format_name(format_t f) {
     SKCC_ASSERT((f >= 0) && (f < FORMAT_NUM));
@@ -98,6 +113,10 @@ static bool apply_opt(_skcc_arena_t* a, const opt_desc_t* od, _skcc_str_t val, o
                 _skcc_sb_printf(err, "unknown output format '%.*s'", _SKCC_STR_ARG(val));
                 return false;
             }
+            if (!format_implemented((format_t)f)) {
+                _skcc_sb_printf(err, "output format '%.*s' is not implemented", _SKCC_STR_ARG(val));
+                return false;
+            }
             o->format = (format_t)f;
             break;
         }
@@ -123,14 +142,16 @@ static bool apply_opt(_skcc_arena_t* a, const opt_desc_t* od, _skcc_str_t val, o
             o->genver = (int)v;
             break;
         }
-        case OPT_DUMP: o->dump = true; break;
+        case OPT_DUMP:
+        case OPT_DEP_FILE:
+            _skcc_sb_printf(err, "option '--%s' is not implemented", od->long_name);
+            return false;
         case OPT_IFDEF: o->ifdef = true; break;
         case OPT_DEFINES: split_colon(a, val, &o->defines); break;
         case OPT_MODULE: o->module = val; break;
         case OPT_REFLECTION: o->reflection = true; break;
         case OPT_SAVE_SPIRV: o->save_spirv = true; break;
         case OPT_NO_LOG_CMDLINE: o->no_log_cmdline = true; break;
-        case OPT_DEP_FILE: o->dep_file = val; break;
         case OPT_TMPDIR: o->tmpdir = val; break;
         case OPT_NOIFDEF: o->ifdef = false; break;
         case OPT_X_STOP_AFTER: {
@@ -262,7 +283,9 @@ void cli_help(_skcc_strbuf_t* sb) {
     }
     _skcc_sb_puts(sb, "\noutput formats:");
     for (int i = 0; i < FORMAT_NUM; i++) {
-        _skcc_sb_printf(sb, " %s", format_names[i]);
+        if (format_implemented((format_t)i)) {
+            _skcc_sb_printf(sb, " %s", format_names[i]);
+        }
     }
     _skcc_sb_puts(sb, "\n");
 }
