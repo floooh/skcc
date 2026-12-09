@@ -46,6 +46,14 @@ LLM maintained.
 - fibs meta-build system: `./fibs config`, `./fibs build`, `./fibs run skcc-test`.
 - Targets: `skcc` (command line tool, `src/app/main.c`) and `skcc-test`
   (tests, `tests/main.c`). Both are single translation units.
+- fibs files: `fibs.ts` (local development: `skcc` and `skcc-test`),
+  `fibs-skcc.ts` (for other projects: the interface target `skcc-lib`)
+  and `fibs-skcc-tool.ts` (for other projects: the target `skcc`; its
+  compiler options are shared with `fibs.ts`). Both import modules can be
+  imported into one project.
+- `build_macos.sh`, `build_linux.sh`, `build_win.cmd`: build the tool into
+  `build/` with the C compiler only (no cmake, no fibs; `build_win.cmd`
+  runs in a Visual Studio Developer Command Prompt). CI runs them.
 - Warnings: `-Wall -Wextra -Wpedantic -Wshadow`, errors in debug mode. `/W4` on MSVC.
   `SKCC_ASSERT_UNREACHABLE()` is noreturn: write no statement after it
   except `break` (MSVC warning C4702). Clang gets `-Wunreachable-code-return`

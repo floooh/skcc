@@ -35,7 +35,7 @@ the module you work on. `11-milestones.md` has the order of work and status.
 ./fibs config macos-ninja-debug   # once (warnings are errors in debug)
 ./fibs build
 ./fibs run skcc-test [filter]
-./fibs run skcc -- -i <file.glsl> -l glsl410 --x-stop-after pp
+./fibs run skcc -i <file.glsl> -l glsl410 --x-stop-after pp
 ```
 
 Static analysis: run `bash tests/analyze.sh` (clang static analyzer over

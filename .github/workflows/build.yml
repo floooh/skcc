@@ -21,6 +21,18 @@ jobs:
         runs-on: ${{ matrix.os }}
         steps:
         - uses: actions/checkout@main
+        - name: build script (no cmake, no fibs)
+          if: matrix.os == 'ubuntu-latest'
+          run: ./build_linux.sh && ./build/skcc --help
+        - name: build script (no cmake, no fibs)
+          if: matrix.os == 'macos-latest'
+          run: ./build_macos.sh && ./build/skcc --help
+        - uses: ilammy/msvc-dev-cmd@v1
+          if: matrix.os == 'windows-latest'
+        - name: build script (no cmake, no fibs)
+          if: matrix.os == 'windows-latest'
+          shell: cmd
+          run: build_win.cmd && build\skcc.exe --help
         - uses: denoland/setup-deno@v2
         - uses: ashutoshvarma/setup-ninja@master
           if: matrix.os != 'windows-latest'

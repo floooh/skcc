@@ -57,11 +57,22 @@ Works for all shaders in the sokol-samples and sokol-tools test files.
 
 ## Build
 
-Needs a C compiler, CMake and Deno (for the [fibs](https://github.com/floooh/fibs) build tool):
+The command line tool needs only a C compiler. These scripts build it into
+`build/` (release, no cmake or fibs):
+
+```
+./build_macos.sh        # system compiler (Xcode command line tools)
+./build_linux.sh        # cc, or $CC
+build_win.cmd           # MSVC, from a Visual Studio Developer Command Prompt
+```
+
+For development (tool and tests), with a C compiler, CMake and Deno (for
+the [fibs](https://github.com/floooh/fibs) build tool):
 
 ```
 ./fibs config macos-ninja-debug
 ./fibs build
+./fibs run skcc-test
 ```
 
 To work in VSCode (needs the CMake Tools, C/C++ and CodeLLDB extensions):
@@ -70,6 +81,24 @@ To work in VSCode (needs the CMake Tools, C/C++ and CodeLLDB extensions):
 ./fibs config macos-vscode-debug   # also: win-vscode-debug, linux-vscode-debug
 ./fibs open
 ```
+
+## Use from a fibs project
+
+Two fibs modules, which can also be imported together:
+
+- `fibs-skcc.ts`: `skcc.h` as the interface target `skcc-lib` (include
+  directory `src/`)
+- `fibs-skcc-tool.ts`: the command line tool as the target `skcc`
+
+```ts
+c.addImport({
+    name: 'skcc',
+    url: 'https://github.com/floooh/skcc',
+    files: ['fibs-skcc.ts', 'fibs-skcc-tool.ts'],
+});
+```
+
+`fibs.ts` is only for local development.
 
 ## Usage
 
