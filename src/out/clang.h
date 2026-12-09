@@ -5,4 +5,4 @@
 #include "out/out.h"
 
 // the C header text
-str_t out_clang(arena_t* a, const out_desc_t* desc);
+_skcc_str_t out_clang(_skcc_arena_t* a, const out_desc_t* desc);

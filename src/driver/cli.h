@@ -1,8 +1,11 @@
 // LLM maintained
 // cli: command line parsing (sokol-shdc compatible), see doc/spec/09-cli.md.
 #pragma once
-#include "base/diag.h"
-#include "base/target.h"
+
+// exit codes
+#define SKCC_EXIT_OK (0)
+#define SKCC_EXIT_USER_ERROR (10)
+#define SKCC_EXIT_INTERNAL_ERROR (20)
 
 typedef enum {
     FORMAT_SOKOL,
@@ -21,48 +24,34 @@ typedef enum {
     FORMAT_NUM,
 } format_t;
 
-// pipeline phase to stop after (--x-stop-after)
-typedef enum {
-    STOP_NONE,
-    STOP_INPUT,
-    STOP_LEX,
-    STOP_PP,
-    STOP_PARSE,
-    STOP_SEMA,
-    STOP_LOWER,
-    STOP_OPT,
-    STOP_REFLECT,
-    STOP_NUM,
-} stop_after_t;
-
-typedef ARR(str_t) str_arr_t;
+typedef _SKCC_ARR(_skcc_str_t) str_arr_t;
 
 typedef struct {
     bool help;
     bool version;
-    str_t input;
-    str_t output;
-    uint32_t slangs;            // SLANG_BIT() mask
+    _skcc_str_t input;
+    _skcc_str_t output;
+    uint32_t slangs;            // _SKCC_SLANG_BIT() mask
     format_t format;
-    diag_fmt_t errfmt;
+    _skcc_diag_fmt_t errfmt;
     bool bytecode;
-    str_t tmpdir;               // --tmpdir, for the bytecode tools
+    _skcc_str_t tmpdir;               // --tmpdir, for the bytecode tools
     int genver;
     bool dump;
     bool ifdef;
     str_arr_t defines;
-    str_t module;
+    _skcc_str_t module;
     bool reflection;
     bool save_spirv;
     bool no_log_cmdline;
-    str_t dep_file;
-    stop_after_t stop_after;
+    _skcc_str_t dep_file;
+    _skcc_stop_after_t stop_after;
     bool no_opt;
-    str_t cmdline;              // for the output header comment
+    _skcc_str_t cmdline;              // for the output header comment
 } options_t;
 
 // returns false on error, message in err
-bool cli_parse(arena_t* a, int argc, const char* const* argv, options_t* out, strbuf_t* err);
-void cli_help(strbuf_t* sb);
+bool cli_parse(_skcc_arena_t* a, int argc, const char* const* argv, options_t* out, _skcc_strbuf_t* err);
+void cli_help(_skcc_strbuf_t* sb);
 const char* format_name(format_t f);
-const char* stop_after_name(stop_after_t s);
+const char* stop_after_name(_skcc_stop_after_t s);

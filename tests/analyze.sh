@@ -1,16 +1,31 @@
 #!/bin/sh
 # LLM maintained
-# Runs the clang static analyzer over src/ and tests/, prints the warnings.
-# Exit 1 when there are warnings.
+# Runs the clang static analyzer over the translation units: the command line
+# tool (src/app/main.c), the tests (tests/main.c) and skcc.h alone (with
+# SKCC_SOKOL_GLUE when a sokol_gfx.h is found). Prints the warnings, exit 1
+# when there are warnings.
 # Usage: tests/analyze.sh (needs clang with --analyze, e.g. Homebrew llvm)
+# Env: CLANG, SKCC_SOKOL_DIR (default: ~/projects/sokol)
 cd "$(dirname "$0")/.." || exit 1
 CLANG=${CLANG:-$(command -v /opt/homebrew/opt/llvm/bin/clang || command -v clang)}
+SOKOL=${SKCC_SOKOL_DIR:-$HOME/projects/sokol}
 OUT=$(mktemp -d)
-find src tests -name '*.c' | xargs -P 8 -I{} sh -c '
-    "$0" --analyze -std=c99 -Isrc -Itests -DSKCC_TEST_DIR="\"$PWD/tests\"" \
-        -Xclang -analyzer-output=text \
-        -Xclang -analyzer-checker=core,unix,deadcode,nullability,optin.portability,security.ArrayBound,alpha.unix.cstring \
-        -o /dev/null "$1" > "$2/$(echo "$1" | tr / _).txt" 2>&1' "$CLANG" {} "$OUT"
+CHECKERS=core,unix,deadcode,nullability,optin.portability,security.ArrayBound,alpha.unix.cstring
+# skcc.h alone, as a user compiles it
+if [ -f "$SOKOL/sokol_gfx.h" ]; then
+    printf '#include "sokol_gfx.h"\n#define SKCC_SOKOL_GLUE\n#define SKCC_IMPL\n#include "skcc.h"\n' > "$OUT/header.c"
+    TEST_SOKOL="-DSKCC_TEST_SOKOL -I$SOKOL"
+else
+    printf '#define SKCC_IMPL\n#include "skcc.h"\n' > "$OUT/header.c"
+    TEST_SOKOL=""
+fi
+for f in src/app/main.c tests/main.c "$OUT/header.c"; do
+    # shellcheck disable=SC2086
+    "$CLANG" --analyze -std=c99 -I. -Isrc -Itests -I"$SOKOL" -DSKCC_TEST_DIR="\"$PWD/tests\"" $TEST_SOKOL \
+        -Xclang -analyzer-output=text -Xclang -analyzer-checker=$CHECKERS \
+        -o /dev/null "$f" > "$OUT/$(echo "$f" | tr / _).txt" 2>&1 &
+done
+wait
 cat "$OUT"/*.txt | grep -E "(warning|error):" | sort -u > "$OUT/all"
 N=$(wc -l < "$OUT/all" | tr -d ' ')
 cat "$OUT/all"

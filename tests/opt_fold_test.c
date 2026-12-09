@@ -7,19 +7,18 @@
 #include <stdio.h>
 #include <string.h>
 
-static pipe_t p;
 
 #define VS "@vs vs\nflat out int mode;\nvoid main() { gl_Position = vec4(0.0); mode = gl_VertexIndex; }\n@end\n"
 
-static str_t run(const char* funcs, const char* body) {
+static _skcc_str_t fold_run(const char* funcs, const char* body) {
     char buf[4096];
     snprintf(buf, sizeof(buf), VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n%s}\n@end\n@program p vs fs\n", funcs, body);
-    char* src = (char*)arena_alloc(t_arena(), strlen(buf) + 1);
+    char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
     memcpy(src, buf, strlen(buf) + 1);
-    return pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND);
+    return pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND);
 }
 
-static bool has(str_t s, const char* text) {
+static bool fold_has(_skcc_str_t s, const char* text) {
     size_t n = strlen(text);
     for (int i = 0; i + (int)n <= s.len; i++) {
         if (memcmp(s.ptr + i, text, n) == 0) {
@@ -30,21 +29,21 @@ static bool has(str_t s, const char* text) {
 }
 
 #define T_HAS(text) do { \
-    str_t s_ = pipe_source(&p, SLANG_GLSL410, "fs"); \
+    _skcc_str_t s_ = pipe_source(&tp, _SKCC_SLANG_GLSL410, "fs"); \
     test_state.num_checks++; \
-    if (!has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, STR_ARG(s_)); return; } \
+    if (!fold_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, _SKCC_STR_ARG(s_)); return; } \
 } while (0)
 
 #define T_HAS_NOT(text) do { \
-    str_t s_ = pipe_source(&p, SLANG_GLSL410, "fs"); \
+    _skcc_str_t s_ = pipe_source(&tp, _SKCC_SLANG_GLSL410, "fs"); \
     test_state.num_checks++; \
-    if (has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, STR_ARG(s_)); return; } \
+    if (fold_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, _SKCC_STR_ARG(s_)); return; } \
 } while (0)
 
 #define T_OK(funcs, body) do { \
-    T_EQ_CSTR(run(funcs, body), ""); \
-    T_ASSERT(pipe_spirv_valid(pipe_module(&p, "fs"))); \
-    T_ASSERT(pipe_src_valid(&p)); \
+    T_EQ_CSTR(fold_run(funcs, body), ""); \
+    T_ASSERT(pipe_spirv_valid(pipe_module(&tp, "fs"))); \
+    T_ASSERT(pipe_src_valid(&tp)); \
 } while (0)
 
 TEST(fold_arith_after_inline) {
@@ -137,3 +136,9 @@ void suite_opt_fold(void) {
     RUN(fold_select_and_logic);
     RUN(fold_forwarding_limits);
 }
+
+// unity build: macros are local to this file
+#undef VS
+#undef T_HAS
+#undef T_HAS_NOT
+#undef T_OK

@@ -310,7 +310,10 @@ Module `back/spirv_vk`, entry `spirv_vk_gen()`.
   SPIRV-Cross and glslang; the bytes differ, the interface is the same.
 - Oracle: `spirv-val --target-env vulkan1.0`.
 
-## Bytecode (`--bytecode`, `back/bytecode.c`, `back_bytecode()`)
+## Bytecode (`--bytecode`, `src/driver/bytecode.c`, `back_bytecode()`)
+
+Command line tool only (it runs external programs), not in `skcc.h`.
+
 
 As sokol-shdc (`src/shdc/bytecode.cc`), after the backends. The output
 writers get the result in `out_desc_t.bytecode` (`08-output-formats.md`).

@@ -3,7 +3,9 @@
 LLM maintained. The whole project is LLM generated and LLM maintained.
 
 skcc is an experimental shader cross-compiler for sokol_gfx.h, a minimal
-alternative to sokol-shdc (not a replacement). Read the specs in `doc/spec/` before you change code:
+alternative to sokol-shdc (not a replacement). The compiler is the
+single-file library `skcc.h` (sokol/stb style, see `doc/spec/12-api.md`);
+`src/` has the sokol-shdc compatible command line tool. Read the specs in `doc/spec/` before you change code:
 start with `00-overview.md` and `01-conventions.md`, then the spec of
 the module you work on. `11-milestones.md` has the order of work and status.
 
@@ -11,9 +13,15 @@ the module you work on. `11-milestones.md` has the order of work and status.
 
 - Follow `doc/spec/01-conventions.md` (layout, C style, memory, errors).
 - No external dependencies. Only the C standard library.
-- One `.h`/`.c` pair per module, `src/<group>/<module>.{h,c}`, one directory
-  level under `src/`.
-- Each module change comes with tests in `tests/<group>_<module>_test.c`.
+- `skcc.h`: one section per module (`grep -n '^// >>> ' skcc.h`), private
+  names with the `_skcc_` prefix, no I/O except `vsnprintf()` (ask before
+  you use another I/O function). File access, the external compilers and
+  the output writers stay in `src/`.
+- `src/`: one `.h`/`.c` pair per module, `src/<group>/<module>.{h,c}`, one
+  directory level. The tool and the tests are unity builds
+  (`src/app/unity.h`, `tests/main.c`).
+- Each module change comes with tests in `tests/<group>_<module>_test.c`
+  (public API: `tests/skcc_api_test.c`).
 - Keep the specs in step with the code. When the code differs from a spec,
   change the spec in the same change, or ask.
 - Update the status in `11-milestones.md` when a milestone changes.
@@ -31,7 +39,7 @@ the module you work on. `11-milestones.md` has the order of work and status.
 ```
 
 Static analysis: run `bash tests/analyze.sh` (clang static analyzer over
-`src/` and `tests/`) after each milestone and before a code review. It must
+the tool, the tests and `skcc.h` alone) after each milestone and before a code review. It must
 report 0 warnings. Fix a real finding. For a false positive, add the
 `SKCC_ASSERT()` for the invariant that the analyzer cannot see.
 

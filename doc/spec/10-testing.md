@@ -7,7 +7,21 @@ LLM maintained.
 - Own minimal test framework in `tests/test.h` (no dependency):
   `TEST(name)`, `T_ASSERT(cond)`, `T_EQ_INT(a, b)`, `T_EQ_STR(a, b)`.
   Tests register through a list in `tests/main.c`.
-- One test file per module: `tests/<group>_<module>_test.c`.
+- One test file per module (`skcc.h` section or tool module):
+  `tests/<group>_<module>_test.c`. `tests/skcc_api_test.c` tests the
+  public API of `skcc.h` (`12-api.md`).
+- Unity build: `tests/main.c` includes `src/app/unity.h` (the `skcc.h`
+  implementation and the tool), `tests/pipe.c` and all test files, so the
+  tests can call the private functions. File-scope names of a test file
+  must be unique over all test files (prefix with the module name when
+  needed); a test file `#undef`s its own macros at the end. The current
+  pipe is the shared `tp` (`tests/pipe.c`), the scratch diagnostics the
+  shared `diag` (`tests/test.h`).
+- `SKCC_SOKOL_GLUE` tests: when `fibs.ts` finds `sokol_gfx.h` (env
+  `SKCC_SOKOL_DIR`, default `~/projects/sokol`), `tests/main.c` includes it
+  and the tests of `skcc_shader_desc()` run (only declarations of
+  sokol_gfx.h are used, no sokol_gfx implementation). Without it they are
+  skipped.
 - `./fibs run skcc-test [filter]` runs all tests, or tests whose name
   contains `filter`.
 - Each new feature and each bug fix gets a test.
@@ -143,11 +157,13 @@ examples run without sokol_gfx validation errors on Metal.
 ## Static analysis
 
 `tests/analyze.sh` runs the clang static analyzer (`clang --analyze`, the
-Homebrew llvm clang when it exists) over every `.c` file in `src/` and
-`tests/`. It prints the warnings and exits with 1 when there are any. The
-result must be 0 warnings. `skcc_assert_failed()` and `skcc_fatal()` are
-noreturn (GCC, clang and MSVC), so the analyzer does not follow paths past a
-failed assert. A false positive gets an `SKCC_ASSERT()` for the invariant.
+Homebrew llvm clang when it exists) over the translation units
+`src/app/main.c`, `tests/main.c` and `skcc.h` alone (with `SKCC_SOKOL_GLUE`
+when a `sokol_gfx.h` is found). It prints the warnings and exits with 1
+when there are any. The result must be 0 warnings. `_skcc_assert_failed()`
+is noreturn (GCC, clang and MSVC), so the analyzer does not follow paths
+past a failed assert. A false positive gets an `SKCC_ASSERT()` for the
+invariant.
 
 ## CI
 

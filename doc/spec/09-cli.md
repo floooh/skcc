@@ -4,7 +4,10 @@ LLM maintained.
 
 Compatible with sokol-shdc, so that build tools (fibs-utils, sokol-tools-bin
 wrappers) can call skcc in place of sokol-shdc. Module: `src/app/main.c`
-with argument parsing in `driver/cli`.
+with argument parsing in `driver/cli`, the pipeline run and output in
+`driver/driver` (it uses `_skcc_job_t` of `skcc.h`), file access in
+`driver/fs`. The tool sets an allocator (out of memory: message, exit code
+20) and a logger for internal errors (`skcc_setup()`).
 
 ```
 skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]

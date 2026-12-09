@@ -5,9 +5,8 @@
 #include "out/zig.h"
 #include <string.h>
 
-static pipe_t p;
 
-static const char* src =
+static const char* zig_src =
     "@module tc\n"
     "@header const m = @import(\"math.zig\")\n"
     "@ctype mat4 m.Mat4\n"
@@ -37,19 +36,19 @@ static const char* src =
     if (pipe_has(s, text)) { test_failf(__FILE__, __LINE__, "'%s' found", text); return; } \
 } while (0)
 
-static str_t module(const char* s, uint32_t slangs, bool reflection) {
-    str_t err = pipe_run(&p, s, slangs, PIPE_BACKEND);
+static _skcc_str_t module(const char* s, uint32_t slangs, bool reflection) {
+    _skcc_str_t err = pipe_run(&tp, s, slangs, PIPE_BACKEND);
     if (err.len > 0) {
         return err;
     }
-    out_desc_t d = pipe_out_desc(&p, slangs, "texcube.zig");
+    out_desc_t d = pipe_out_desc(&tp, slangs, "texcube.zig");
     d.reflection = reflection;
     return out_zig(t_arena(), &d);
 }
 
 TEST(zig_sections) {
-    str_t z = module(src, SLANG_BIT(SLANG_GLSL410) | SLANG_BIT(SLANG_METAL_MACOS), false);
-    T_ASSERT(str_starts_with(z, STR("const sg = @import(\"sokol\").gfx;\nconst std = @import(\"std\");\nconst m = @import(\"math.zig\");\n//\n//    #version:1#")));
+    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_MACOS), false);
+    T_ASSERT(_skcc_str_starts_with(z, _SKCC_STR("const sg = @import(\"sokol\").gfx;\nconst std = @import(\"std\");\nconst m = @import(\"math.zig\");\n//\n//    #version:1#")));
     T_HAS(z, "//        Get shader desc: shd.texCubeShaderDesc(sg.queryBackend());\n");
     T_HAS(z, "//            Zig struct: VsParams\n");
     T_HAS(z, "//            Image type: ._2D\n");
@@ -74,7 +73,7 @@ TEST(zig_sections) {
 }
 
 TEST(zig_structs) {
-    str_t z = module(src, SLANG_BIT(SLANG_GLSL410), false);
+    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), false);
     // uniform block: first item aligned to the block, the rest align(1)
     T_HAS(z, "pub const VsParams = extern struct {\n"
              "    mvp: m.Mat4 align(16),\n"
@@ -90,7 +89,7 @@ TEST(zig_structs) {
 }
 
 TEST(zig_reflection) {
-    str_t z = module(src, SLANG_BIT(SLANG_GLSL410), true);
+    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), true);
     T_HAS(z, "pub fn texCubeAttrSlot(attr_name: []const u8) ?usize {\n"
              "    if (std.mem.eql(u8, attr_name, \"pos\")) {\n"
              "        return 0;\n"
@@ -109,3 +108,7 @@ void suite_out_zig(void) {
     RUN(zig_structs);
     RUN(zig_reflection);
 }
+
+// unity build: macros are local to this file
+#undef T_HAS
+#undef T_HAS_NOT

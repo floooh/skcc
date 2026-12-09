@@ -3,12 +3,11 @@
 #include "test.h"
 #include "pipe.h"
 
-static pipe_t p;
 
-#define REFLECT(src) T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_REFLECT), "")
-#define REFLECT_ERR(src, err) T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_REFLECT), err)
+#define REFLECT(src) T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), "")
+#define REFLECT_ERR(src, err) T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), err)
 
-static const char* texcube_src =
+static const char* reflect_texcube_src =
     "@vs vs\n"
     "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
     "in vec4 pos;\n"
@@ -29,12 +28,12 @@ static const char* texcube_src =
     "@program texcube vs fs\n";
 
 TEST(reflect_texcube) {
-    REFLECT(texcube_src);
-    const refl_program_t* prog = pipe_program(&p, "texcube");
+    REFLECT(reflect_texcube_src);
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "texcube");
     T_ASSERT(prog);
-    const refl_stage_t* vs = prog->stages[STAGE_VS];
-    const refl_stage_t* fs = prog->stages[STAGE_FS];
-    T_ASSERT(vs && fs && !prog->stages[STAGE_CS]);
+    const _skcc_refl_stage_t* vs = prog->stages[_SKCC_STAGE_VS];
+    const _skcc_refl_stage_t* fs = prog->stages[_SKCC_STAGE_FS];
+    T_ASSERT(vs && fs && !prog->stages[_SKCC_STAGE_CS]);
     // vertex inputs by location
     T_EQ_CSTR(vs->inputs[0].name, "pos");
     T_EQ_INT(vs->inputs[0].slot, 0);
@@ -44,29 +43,29 @@ TEST(reflect_texcube) {
     T_EQ_INT(vs->inputs[3].slot, -1);
     // uniform block
     T_EQ_INT(prog->bindings.ubs.len, 1);
-    const refl_ub_t* ub = &prog->bindings.ubs.items[0];
+    const _skcc_refl_ub_t* ub = &prog->bindings.ubs.items[0];
     T_EQ_CSTR(ub->name, "vs_params");
-    T_EQ_INT(ub->stage, STAGE_VS);
+    T_EQ_INT(ub->stage, _SKCC_STAGE_VS);
     T_EQ_INT(ub->slot, 0);
     T_ASSERT(ub->flattened);
     T_EQ_INT(ub->layout.size, 64);
     T_EQ_INT(ub->layout.num_items, 1);
     T_EQ_CSTR(ub->layout.items[0].name, "mvp");
-    T_EQ_CSTR(str_from_cstr(refl_type_glsl(&ub->layout.items[0])), "mat4");
+    T_EQ_CSTR(_skcc_str_from_cstr(_skcc_refl_type_glsl(&ub->layout.items[0])), "mat4");
     // texture, sampler and pair
     T_EQ_INT(prog->bindings.textures.len, 1);
-    const refl_texture_t* tex = &prog->bindings.textures.items[0];
+    const _skcc_refl_texture_t* tex = &prog->bindings.textures.items[0];
     T_EQ_CSTR(tex->name, "tex");
-    T_EQ_INT(tex->stage, STAGE_FS);
-    T_EQ_INT(tex->type, REFL_IMAGE_2D);
-    T_EQ_INT(tex->sample_type, SAMPLE_TYPE_FLOAT);
+    T_EQ_INT(tex->stage, _SKCC_STAGE_FS);
+    T_EQ_INT(tex->type, _SKCC_REFL_IMAGE_2D);
+    T_EQ_INT(tex->sample_type, _SKCC_SAMPLE_TYPE_FLOAT);
     T_EQ_INT(prog->bindings.samplers.len, 1);
-    T_EQ_INT(prog->bindings.samplers.items[0].type, SAMPLER_TYPE_FILTERING);
+    T_EQ_INT(prog->bindings.samplers.items[0].type, _SKCC_SAMPLER_TYPE_FILTERING);
     T_EQ_INT(prog->bindings.pairs.len, 1);
-    const refl_pair_t* pair = &prog->bindings.pairs.items[0];
+    const _skcc_refl_pair_t* pair = &prog->bindings.pairs.items[0];
     T_EQ_CSTR(pair->name, "tex_smp");
     T_ASSERT(!pair->shadow);
-    T_ASSERT(refl_find_pair(&fs->bindings, pair->tex_var, pair->smp_var) != 0);
+    T_ASSERT(_skcc_refl_find_pair(&fs->bindings, pair->tex_var, pair->smp_var) != 0);
     // fragment outputs
     T_EQ_INT(fs->max_fs_output, 0);
 }
@@ -80,8 +79,8 @@ TEST(reflect_missing_binding) {
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
         "@program p vs fs\n",
         "'binding' : uniform/buffer blocks require layout(binding=X)");
-    T_EQ_INT(p.diag.msgs.items[0].loc.line, 2);
-    T_EQ_INT(p.diag.msgs.items[0].loc.col, 0);
+    T_EQ_INT(tp.diag.msgs.items[0].loc.line, 2);
+    T_EQ_INT(tp.diag.msgs.items[0].loc.col, 0);
     REFLECT_ERR(
         "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
         "@fs fs\n"
@@ -92,7 +91,7 @@ TEST(reflect_missing_binding) {
         "@end\n"
         "@program p vs fs\n",
         "'binding' : sampler/texture/image requires layout(binding=X)");
-    T_EQ_INT(p.diag.num_errors, 1);
+    T_EQ_INT(tp.diag.num_errors, 1);
 }
 
 TEST(reflect_shadow_pair) {
@@ -105,11 +104,11 @@ TEST(reflect_shadow_pair) {
         "void main() { c = vec4(texture(sampler2DShadow(shadow_map, smp), vec3(0.5))); }\n"
         "@end\n"
         "@program p vs fs\n");
-    const refl_program_t* prog = pipe_program(&p, "p");
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
     T_EQ_INT(prog->bindings.pairs.len, 1);
     T_ASSERT(prog->bindings.pairs.items[0].shadow);
-    T_EQ_INT(prog->bindings.samplers.items[0].type, SAMPLER_TYPE_COMPARISON);
-    T_EQ_INT(prog->bindings.textures.items[0].sample_type, SAMPLE_TYPE_DEPTH);
+    T_EQ_INT(prog->bindings.samplers.items[0].type, _SKCC_SAMPLER_TYPE_COMPARISON);
+    T_EQ_INT(prog->bindings.textures.items[0].sample_type, _SKCC_SAMPLE_TYPE_DEPTH);
 }
 
 TEST(reflect_flatten_rules) {
@@ -122,7 +121,7 @@ TEST(reflect_flatten_rules) {
         "@end\n"
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
         "@program p vs fs\n");
-    const refl_program_t* prog = pipe_program(&p, "p");
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
     T_EQ_INT(prog->bindings.ubs.len, 3);
     T_ASSERT(prog->bindings.ubs.items[0].flattened);
     T_ASSERT(prog->bindings.ubs.items[1].flattened);
@@ -142,7 +141,7 @@ TEST(reflect_used_only) {
         "void main() { c = texture(sampler2D(used, smp), vec2(0.0)); }\n"
         "@end\n"
         "@program p vs fs\n");
-    const refl_program_t* prog = pipe_program(&p, "p");
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
     T_EQ_INT(prog->bindings.textures.len, 1);
     T_EQ_CSTR(prog->bindings.textures.items[0].name, "used");
 }
@@ -159,9 +158,9 @@ TEST(reflect_tags) {
         "void main() { c = texture(sampler2D(tex, smp), vec2(0.0)); }\n"
         "@end\n"
         "@program p vs fs\n");
-    const refl_program_t* prog = pipe_program(&p, "p");
-    T_EQ_INT(prog->bindings.textures.items[0].sample_type, SAMPLE_TYPE_UNFILTERABLE_FLOAT);
-    T_EQ_INT(prog->bindings.samplers.items[0].type, SAMPLER_TYPE_NONFILTERING);
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
+    T_EQ_INT(prog->bindings.textures.items[0].sample_type, _SKCC_SAMPLE_TYPE_UNFILTERABLE_FLOAT);
+    T_EQ_INT(prog->bindings.samplers.items[0].type, _SKCC_SAMPLER_TYPE_NONFILTERING);
 }
 
 TEST(reflect_storage_buffer) {
@@ -173,15 +172,15 @@ TEST(reflect_storage_buffer) {
         "@end\n"
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
         "@program p vs fs\n");
-    const refl_program_t* prog = pipe_program(&p, "p");
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
     T_EQ_INT(prog->bindings.sbufs.len, 1);
-    const refl_sbuf_t* sb = &prog->bindings.sbufs.items[0];
+    const _skcc_refl_sbuf_t* sb = &prog->bindings.sbufs.items[0];
     T_EQ_CSTR(sb->name, "items");
     T_ASSERT(sb->readonly);
     T_EQ_INT(sb->layout.num_items, 1);
     T_EQ_CSTR(sb->layout.items[0].struct_name, "item");
     T_EQ_INT(sb->layout.items[0].size, 32);
-    T_EQ_INT(p.refl.sbuf_structs.len, 1);
+    T_EQ_INT(tp.refl.sbuf_structs.len, 1);
 }
 
 TEST(reflect_errors) {
@@ -229,7 +228,7 @@ TEST(reflect_errors) {
             "compute shader (local_size_x * local_size_y * local_size_z) must be a multiple of 32",
         },
     };
-    for (int i = 0; i < SKCC_COUNTOF(cases); i++) {
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
         REFLECT_ERR(cases[i].src, cases[i].err);
     }
 }
@@ -248,11 +247,11 @@ TEST(reflect_program_order) {
         "@program zeta vs fs\n"
         "@program alpha vs fs\n"
         "@program mid vs fs\n");
-    T_EQ_INT(p.refl.programs.len, 3);
-    T_EQ_CSTR(p.refl.programs.items[0].name, "alpha");
-    T_EQ_CSTR(p.refl.programs.items[1].name, "mid");
-    T_EQ_CSTR(p.refl.programs.items[2].name, "zeta");
-    T_ASSERT(p.refl.programs.items[0].stages[STAGE_VS] != 0);
+    T_EQ_INT(tp.refl.programs.len, 3);
+    T_EQ_CSTR(tp.refl.programs.items[0].name, "alpha");
+    T_EQ_CSTR(tp.refl.programs.items[1].name, "mid");
+    T_EQ_CSTR(tp.refl.programs.items[2].name, "zeta");
+    T_ASSERT(tp.refl.programs.items[0].stages[_SKCC_STAGE_VS] != 0);
 }
 
 // SPIRV-Cross reserved names get a '_' prefix like in sokol-shdc
@@ -273,13 +272,13 @@ TEST(reflect_reserved_names) {
         "void main() { frag_color = mix + items[0].max; }\n"
         "@end\n"
         "@program kw vs fs\n");
-    const refl_program_t* prog = pipe_program(&p, "kw");
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "kw");
     T_ASSERT(prog);
-    const refl_stage_t* vs = prog->stages[STAGE_VS];
+    const _skcc_refl_stage_t* vs = prog->stages[_SKCC_STAGE_VS];
     T_EQ_CSTR(vs->inputs[0].name, "position");
     T_EQ_CSTR(vs->inputs[1].name, "_normalize");
     T_EQ_CSTR(vs->outputs[0].name, "_mix");
-    const refl_ub_t* ub = &prog->bindings.ubs.items[0];
+    const _skcc_refl_ub_t* ub = &prog->bindings.ubs.items[0];
     T_EQ_CSTR(ub->layout.items[0].name, "_min");
     T_EQ_CSTR(ub->layout.items[1].name, "filter_x");
     T_EQ_CSTR(prog->bindings.sbufs.items[0].layout.items[0].items[0].name, "_max");
@@ -292,7 +291,7 @@ TEST(reflect_reserved_names) {
         "@end\n"
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
         "@program p vs fs\n");
-    T_EQ_CSTR(pipe_program(&p, "p")->bindings.ubs.items[0].name, "sign");
+    T_EQ_CSTR(pipe_program(&tp, "p")->bindings.ubs.items[0].name, "sign");
 }
 
 // resource errors point at the declaration, not at the snippet
@@ -309,7 +308,7 @@ TEST(reflect_error_line) {
         "@end\n"
         "@program p vs fs\n",
         "'textures': arrays of textures, samplers or images are not supported");
-    T_EQ_INT(p.diag.msgs.items[0].loc.line, 6);
+    T_EQ_INT(tp.diag.msgs.items[0].loc.line, 6);
 }
 
 void suite_spirv_reflect(void) {
@@ -325,3 +324,7 @@ void suite_spirv_reflect(void) {
     RUN(reflect_reserved_names);
     RUN(reflect_error_line);
 }
+
+// unity build: macros are local to this file
+#undef REFLECT
+#undef REFLECT_ERR

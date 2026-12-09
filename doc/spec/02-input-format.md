@@ -8,7 +8,10 @@ The module is `front/input`.
 
 ## Reading lines
 
-1. Read the root file. Lines end at `\n`. Remove a `\r` before `\n`.
+1. Read the root file. Files come from a read callback: the command line
+   tool reads the file system, `skcc_compile()` gives `source` for the root
+   path and calls the include callback for the other files (`12-api.md`).
+   Lines end at `\n`. Remove a `\r` before `\n`.
 2. Remove comments (`//...` and `/*...*/`) before tag detection. Block
    comments that span lines leave empty lines, so line numbers stay valid.
    A comment inside a string is not possible in GLSL, so no string handling.

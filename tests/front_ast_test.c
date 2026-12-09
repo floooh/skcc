@@ -1,61 +1,59 @@
 // LLM maintained
 #include "test.h"
-#include "front/ast.h"
-#include "front/lex.h"
 
-static ast_node_t* ident(const char* name) {
-    src_loc_t loc = { 0, 1, 1 };
-    ast_node_t* n = ast_new(t_arena(), AST_IDENT, loc);
-    n->name = str_from_cstr(name);
+static _skcc_ast_node_t* ident(const char* name) {
+    _skcc_src_loc_t loc = { 0, 1, 1 };
+    _skcc_ast_node_t* n = _skcc_ast_new(t_arena(), _SKCC_AST_IDENT, loc);
+    n->name = _skcc_str_from_cstr(name);
     return n;
 }
 
 TEST(ast_dump_expressions) {
-    src_loc_t loc = { 0, 1, 1 };
-    ast_node_t* add = ast_new(t_arena(), AST_BINARY, loc);
-    add->op = TOK_PLUS;
+    _skcc_src_loc_t loc = { 0, 1, 1 };
+    _skcc_ast_node_t* add = _skcc_ast_new(t_arena(), _SKCC_AST_BINARY, loc);
+    add->op = _SKCC_TOK_PLUS;
     add->a = ident("a");
     add->b = ident("b");
-    ast_node_t* call = ast_new(t_arena(), AST_CALL, loc);
-    call->name = STR("f");
-    arr_push(t_arena(), &call->list, add);
-    arr_push(t_arena(), &call->list, ident("c"));
-    strbuf_t sb;
-    sb_init(&sb, t_arena());
-    ast_dump_expr(call, &sb);
-    T_EQ_CSTR(sb_str(&sb), "(call f (+ a b) c)");
-    sb_clear(&sb);
-    ast_dump_expr(0, &sb);
-    T_EQ_CSTR(sb_str(&sb), "-");
+    _skcc_ast_node_t* call = _skcc_ast_new(t_arena(), _SKCC_AST_CALL, loc);
+    call->name = _SKCC_STR("f");
+    _skcc_arr_push(t_arena(), &call->list, add);
+    _skcc_arr_push(t_arena(), &call->list, ident("c"));
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_ast_dump_expr(call, &sb);
+    T_EQ_CSTR(_skcc_sb_str(&sb), "(call f (+ a b) c)");
+    _skcc_sb_clear(&sb);
+    _skcc_ast_dump_expr(0, &sb);
+    T_EQ_CSTR(_skcc_sb_str(&sb), "-");
 }
 
 TEST(ast_dump_declarations) {
-    src_loc_t loc = { 0, 1, 1 };
-    ast_node_t* v = ast_new(t_arena(), AST_VAR_DECL, loc);
-    v->quals.flags = QUAL_OUT | QUAL_FLAT;
-    ast_layout_t l = { STR("location"), 0, loc };
-    ast_node_t* one = ast_new(t_arena(), AST_INT_LIT, loc);
-    one->text = STR("1");
+    _skcc_src_loc_t loc = { 0, 1, 1 };
+    _skcc_ast_node_t* v = _skcc_ast_new(t_arena(), _SKCC_AST_VAR_DECL, loc);
+    v->quals.flags = _SKCC_QUAL_OUT | _SKCC_QUAL_FLAT;
+    _skcc_ast_layout_t l = { _SKCC_STR("location"), 0, loc };
+    _skcc_ast_node_t* one = _skcc_ast_new(t_arena(), _SKCC_AST_INT_LIT, loc);
+    one->text = _SKCC_STR("1");
     l.value = one;
-    arr_push(t_arena(), &v->quals.layout, l);
-    v->type.name = STR("int");
-    v->name = STR("x");
-    arr_push(t_arena(), &v->array.dims, one);
-    arr_push(t_arena(), &v->array.dims, (ast_node_t*)0);
-    strbuf_t sb;
-    sb_init(&sb, t_arena());
-    ast_dump(v, &sb);
-    T_EQ_CSTR(sb_str(&sb), "var layout(location=1) out flat int x[1][]\n");
-    T_ASSERT(ast_is_array(&v->array));
-    T_ASSERT(ast_find_layout(&v->quals, "location") != 0);
-    T_ASSERT(ast_find_layout(&v->quals, "binding") == 0);
+    _skcc_arr_push(t_arena(), &v->quals.layout, l);
+    v->type.name = _SKCC_STR("int");
+    v->name = _SKCC_STR("x");
+    _skcc_arr_push(t_arena(), &v->array.dims, one);
+    _skcc_arr_push(t_arena(), &v->array.dims, (_skcc_ast_node_t*)0);
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_ast_dump(v, &sb);
+    T_EQ_CSTR(_skcc_sb_str(&sb), "var layout(location=1) out flat int x[1][]\n");
+    T_ASSERT(_skcc_ast_is_array(&v->array));
+    T_ASSERT(_skcc_ast_find_layout(&v->quals, "location") != 0);
+    T_ASSERT(_skcc_ast_find_layout(&v->quals, "binding") == 0);
 }
 
 TEST(ast_names) {
-    T_EQ_CSTR(str_from_cstr(ast_kind_name(AST_IFACE_BLOCK)), "iface");
-    T_EQ_CSTR(str_from_cstr(ast_kind_name(AST_ROOT)), "root");
-    T_EQ_CSTR(str_from_cstr(ast_qual_name(QUAL_WRITEONLY)), "writeonly");
-    T_EQ_CSTR(str_from_cstr(ast_qual_name(QUAL_PRECISE)), "precise");
+    T_EQ_CSTR(_skcc_str_from_cstr(_skcc_ast_kind_name(_SKCC_AST_IFACE_BLOCK)), "iface");
+    T_EQ_CSTR(_skcc_str_from_cstr(_skcc_ast_kind_name(_SKCC_AST_ROOT)), "root");
+    T_EQ_CSTR(_skcc_str_from_cstr(_skcc_ast_qual_name(_SKCC_QUAL_WRITEONLY)), "writeonly");
+    T_EQ_CSTR(_skcc_str_from_cstr(_skcc_ast_qual_name(_SKCC_QUAL_PRECISE)), "precise");
 }
 
 void suite_front_ast(void) {

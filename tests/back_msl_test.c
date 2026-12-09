@@ -3,20 +3,19 @@
 #include "test.h"
 #include "pipe.h"
 
-static pipe_t p;
 
-#define MAC SLANG_METAL_MACOS
-#define IOS SLANG_METAL_IOS
+#define MAC _SKCC_SLANG_METAL_MACOS
+#define IOS _SKCC_SLANG_METAL_IOS
 #define PROG_TAIL "@program p vs fs\n"
 #define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
 #define TRIVIAL_FS "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
 
-static str_t gen(const char* src, uint32_t slangs) {
-    return pipe_run(&p, src, slangs, PIPE_BACKEND);
+static _skcc_str_t msl_gen(const char* src, uint32_t slangs) {
+    return pipe_run(&tp, src, slangs, PIPE_BACKEND);
 }
 
 TEST(msl_texcube) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@vs vs\n"
         "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
         "in vec4 pos;\nin vec4 color0;\nin vec2 texcoord0;\nout vec4 color;\nout vec2 uv;\n"
@@ -26,7 +25,7 @@ TEST(msl_texcube) {
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
         "in vec4 color;\nin vec2 uv;\nout vec4 frag_color;\n"
         "void main() { frag_color = texture(sampler2D(tex, smp), uv) * color; }\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(MAC) | SLANG_BIT(IOS)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC) | _SKCC_SLANG_BIT(IOS)), "");
     T_SRC_HAS(MAC, "vs", "#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n");
     T_SRC_HAS(MAC, "vs", "struct vs_params\n{\n    float4x4 mvp;\n};\n");
     T_SRC_HAS(MAC, "vs", "    float4 color [[user(locn0)]];\n    float2 uv [[user(locn1)]];\n    float4 gl_Position [[position]];\n");
@@ -39,25 +38,25 @@ TEST(msl_texcube) {
     T_SRC_HAS(MAC, "fs", "fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler smp [[sampler(0)]])\n");
     T_SRC_HAS(MAC, "fs", "out.frag_color = tex.sample(smp, in.uv) * in.color;\n");
     T_SRC_HAS(IOS, "fs", "tex.sample(smp, in.uv)");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_packed_layout) {
     // std140 offsets: a 0, b 16 (packed, c follows at 28), c 28, d 32, e 48
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@vs vs\n"
         "layout(binding=1) uniform params { float a; vec3 b; float c; vec2 d; vec4 e[2]; };\n"
         "void main() { gl_Position = vec4(b, a + c) + vec4(d, d) + e[1] + vec4(b.y); }\n"
-        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_BIT(MAC)), "");
+        "@end\n" TRIVIAL_FS PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "vs", "struct params\n{\n    float a;\n    char _pad1[12];\n    packed_float3 b;\n    float c;\n    float2 d;\n"
                          "    float4 e[2];\n};\n");
     T_SRC_HAS(MAC, "vs", "float3(");
     T_SRC_HAS(MAC, "vs", ".b[1]");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_storage_buffers) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@cs cs\n"
         "layout(local_size_x=64) in;\n"
         "struct particle { vec3 pos; float size; uint count; };\n"
@@ -76,7 +75,7 @@ TEST(msl_storage_buffers) {
         "    atomicCompSwap(prt_out[1].count, 2u, 3u);\n"
         "}\n"
         "@end\n"
-        "@program p cs\n", SLANG_BIT(MAC)), "");
+        "@program p cs\n", _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "cs", "struct particle\n{\n    packed_float3 pos;\n    float size;\n    uint count;\n    char _pad3[12];\n};\n");
     T_SRC_HAS(MAC, "cs", "const device in_buf& ");
     T_SRC_HAS(MAC, "cs", " device out_buf& ");
@@ -89,29 +88,29 @@ TEST(msl_storage_buffers) {
     T_SRC_HAS(MAC, "cs", ".pos[1] = 1.0;\n");
     T_SRC_HAS(MAC, "cs", "atomic_fetch_add_explicit((device atomic_uint*)&");
     T_SRC_HAS(MAC, "cs", "atomic_compare_exchange_weak_explicit((device atomic_uint*)&");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
     // no buffer sizes in MSL
-    T_ASSERT(pipe_has(gen(
+    T_ASSERT(pipe_has(msl_gen(
         "@cs cs\nlayout(local_size_x=64) in;\nstruct s_t { float v; };\nlayout(binding=0) buffer b { s_t f[]; };\n"
-        "void main() { f[0].v = float(f.length()); }\n@end\n@program p cs\n", SLANG_BIT(MAC)),
+        "void main() { f[0].v = float(f.length()); }\n@end\n@program p cs\n", _SKCC_SLANG_BIT(MAC)),
         "the length of storage buffer arrays is not supported by metal_macos"));
 }
 
 TEST(msl_array_copy) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@vs vs\n"
         "const vec2 pos[3] = vec2[](vec2(0.0, 0.5), vec2(0.5, -0.5), vec2(-0.5, -0.5));\n"
         "void main() { vec2 p[3] = pos; p[1].x += 0.1; gl_Position = vec4(p[gl_VertexIndex % 3], 0.0, 1.0); }\n"
-        "@end\n" TRIVIAL_FS PROG_TAIL, SLANG_BIT(MAC)), "");
+        "@end\n" TRIVIAL_FS PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "vs", "constant float2 ");
     T_SRC_HAS(MAC, "vs", "[3] = { float2(0.0, 0.5), float2(0.5, -0.5), float2(-0.5, -0.5) };\n");
     T_SRC_HAS(MAC, "vs", "for (int _i0 = 0; _i0 < 3; _i0++) { ");
     T_SRC_HAS(MAC, "vs", "uint gl_VertexIndex [[vertex_id]]");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_fragment_builtins) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@vs vs\nflat out int id;\nnoperspective out vec2 uv;\n"
         "void main() { gl_Position = vec4(0.0); id = gl_InstanceIndex; uv = vec2(0.0); }\n@end\n"
         "@fs fs\nflat in int id;\nnoperspective in vec2 uv;\nout vec4 c;\n"
@@ -120,7 +119,7 @@ TEST(msl_fragment_builtins) {
         "    c = gl_FragCoord * float(gl_SampleMaskIn[0] + id) + vec4(uv, 0.0, 0.0);\n"
         "    gl_SampleMask[0] = 1; gl_FragDepth = 0.5;\n"
         "}\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(MAC)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "vs", "uint gl_InstanceIndex [[instance_id]]");
     T_SRC_HAS(MAC, "vs", "    int id [[user(locn0)]];\n");
     T_SRC_HAS(MAC, "fs", "    int id [[user(locn0), flat]];\n");
@@ -133,19 +132,19 @@ TEST(msl_fragment_builtins) {
     T_SRC_HAS(MAC, "fs", "int gl_SampleMaskIn[1] = { int(gl_SampleMaskIn_param) };\n");
     T_SRC_HAS(MAC, "fs", "discard_fragment();\n");
     T_SRC_HAS(MAC, "fs", "out.gl_SampleMask = uint(gl_SampleMask[0]);\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_vertex_options) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@vs vs\n@msl_options flip_vert_y fixup_clipspace\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
-        TRIVIAL_FS PROG_TAIL, SLANG_BIT(MAC)), "");
+        TRIVIAL_FS PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "vs", "out.gl_Position.z = (out.gl_Position.z + out.gl_Position.w) * 0.5;\n");
     T_SRC_HAS(MAC, "vs", "out.gl_Position.y = -out.gl_Position.y;\n    return out;\n");
 }
 
 TEST(msl_textures) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         TRIVIAL_VS
         "@fs fs\n"
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
@@ -164,7 +163,7 @@ TEST(msl_textures) {
         "    c += textureOffset(sampler2D(img, pnt), vec2(0.5), ivec2(1, 2)) + vec4(texelFetch(usampler2D(ui, pnt), ivec2(0), 0));\n"
         "    c += vec4(float(textureQueryLevels(sampler2D(img, pnt))));\n"
         "}\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(MAC) | SLANG_BIT(IOS)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC) | _SKCC_SLANG_BIT(IOS)), "");
     T_SRC_HAS(MAC, "fs", "depth2d<float> tex [[texture(0)]]");
     T_SRC_HAS(MAC, "fs", "texture2d_array<float> arr [[texture(2)]]");
     T_SRC_HAS(MAC, "fs", "texture2d<uint> ui [[texture(4)]]");
@@ -179,11 +178,11 @@ TEST(msl_textures) {
     T_SRC_HAS(MAC, "fs", "vol.sample(pnt, ");
     T_SRC_HAS(MAC, "fs", ", bias(0.5))");
     T_SRC_HAS(MAC, "fs", "int(img.get_num_mip_levels())");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_storage_images) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         "@cs cs\n"
         "layout(local_size_x=8, local_size_y=8) in;\n"
         "layout(binding=0, rgba8) uniform image2D src;\n"
@@ -193,16 +192,16 @@ TEST(msl_storage_images) {
         "    imageStore(dst, p, imageLoad(src, imageSize(src) - p - 1));\n"
         "}\n"
         "@end\n"
-        "@program p cs\n", SLANG_BIT(MAC)), "");
+        "@program p cs\n", _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "cs", "texture2d<float, access::read_write> src [[texture(0)]]");
     T_SRC_HAS(MAC, "cs", "texture2d<float, access::write> dst [[texture(1)]]");
     T_SRC_HAS(MAC, "cs", "dst.write(src.read(uint2(");
     T_SRC_HAS(MAC, "cs", "int2(src.get_width(), src.get_height())");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_functions) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(binding=0) uniform params { ivec4 iv; vec4 fv; };\nout vec4 c;\n"
         "void main() {\n"
@@ -217,7 +216,7 @@ TEST(msl_functions) {
         "    f += dFdx(fv) + dFdyFine(fv) + fwidth(fv) + atan(fv, fv.yzwx);\n"
         "    c = f;\n"
         "}\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(MAC)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "fs", "select(int4(ctz(");
     T_SRC_HAS(MAC, "fs", "clz(");
     T_SRC_HAS(MAC, "fs", "popcount(");
@@ -231,26 +230,26 @@ TEST(msl_functions) {
     T_SRC_HAS(MAC, "fs", "as_type<float>(");
     T_SRC_HAS(MAC, "fs", "dfdy(");
     T_SRC_HAS(MAC, "fs", "atan2(");
-    T_ASSERT(pipe_src_valid(&p));
-    T_ASSERT(pipe_has(gen(
+    T_ASSERT(pipe_src_valid(&tp));
+    T_ASSERT(pipe_has(msl_gen(
         TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { mat4 m; };\nout vec4 c;\nvoid main() { c = inverse(m)[0]; }\n@end\n" PROG_TAIL,
-        SLANG_BIT(MAC)), "inverse is not supported by metal_macos"));
+        _SKCC_SLANG_BIT(MAC)), "inverse is not supported by metal_macos"));
 }
 
 TEST(msl_dual_source) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(msl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(location=0, index=0) out vec4 c0;\nlayout(location=0, index=1) out vec4 c1;\n"
-        "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL, SLANG_BIT(MAC) | SLANG_BIT(IOS)), "");
+        "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC) | _SKCC_SLANG_BIT(IOS)), "");
     T_SRC_HAS(MAC, "fs", "    float4 c0 [[color(0)]];\n    float4 c1 [[color(0), index(1)]];\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(msl_discard_return) {
-    T_EQ_CSTR(gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
-        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL, SLANG_BIT(MAC)), "");
+    T_EQ_CSTR(msl_gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
     T_SRC_HAS(MAC, "fs", "discard_fragment();\n    return out;\n}\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 void suite_back_msl(void) {
@@ -266,3 +265,10 @@ void suite_back_msl(void) {
     RUN(msl_dual_source);
     RUN(msl_discard_return);
 }
+
+// unity build: macros are local to this file
+#undef MAC
+#undef IOS
+#undef PROG_TAIL
+#undef TRIVIAL_VS
+#undef TRIVIAL_FS

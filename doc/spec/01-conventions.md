@@ -4,35 +4,78 @@ LLM maintained.
 
 ## Layout
 
-- `src/<group>/<module>.h` and `src/<group>/<module>.c`: one pair per module.
-- Exactly one directory level under `src/`. No deeper directories.
-- Groups, in dependency order (a module uses only its own group and groups to
-  its left): `base`, `front`, `spirv`, `opt`, `back`, `out`, `driver`, `app`.
-- `src/app/main.c` is the only file without a header. It only calls `driver/cli` and `driver/driver`.
-- Includes use the group path: `#include "base/arena.h"`. The include root is `src/`.
-- Tests: `tests/<group>_<module>_test.c`, one file per module, plus `tests/main.c`
-  and `tests/test.h`.
+- `skcc.h` (repository root): the compiler as a single-file C library in
+  sokol/stb style. The public API is at the top, the implementation follows
+  under `#ifdef SKCC_IMPL` (see `12-api.md`).
+- The implementation has one section per module, in dependency order. A
+  section starts with a marker comment `// >>> <group>/<module>.h` (types and
+  prototypes) or `// >>> <group>/<module>.c` (code). All `.h` sections come
+  first, then all `.c` sections, then the sections `job` (the pipeline) and
+  `api` (the public functions). Find a section with
+  `grep -n '^// >>> ' skcc.h`.
+- Module groups, in dependency order (a module uses only its own group and
+  groups to its left): `base`, `front`, `spirv`, `opt`, `back`, then `job`
+  and `api`.
+- The specs name modules by their section (`spirv/reflect` is the section
+  `// >>> spirv/reflect.c`), and private names without the prefix
+  (`refl_stage()` is `_skcc_refl_stage()`, `STAGE_VS` is `_SKCC_STAGE_VS`).
+- `src/`: the command line tool, one `.h`/`.c` pair per module, one directory
+  level: `driver/cli`, `driver/driver`, `driver/fs`, `driver/bytecode`,
+  `out/out`, `out/common`, `out/clang`, `out/zig`, `out/bare`, `out/yaml`.
+  `src/app/main.c` has `main()`, `src/app/unity.h` includes the `skcc.h`
+  implementation and the tool's `.c` files.
+- The tool uses private parts of `skcc.h` (they are `static`), so it is a
+  unity build: one translation unit, `src/app/main.c`. The tool's `.c` files
+  are included by `src/app/unity.h`, not compiled on their own.
+  `driver/bytecode.c` is included last (it includes `windows.h`).
+- Includes in `src/` use the group path: `#include "out/out.h"`. The include
+  roots are the repository root and `src/`.
+- Tests: `tests/<group>_<module>_test.c`, one file per module (or `skcc.h`
+  section), `tests/skcc_api_test.c` for the public API, plus `tests/main.c`
+  (the unity build of the tests), `tests/test.h`, `tests/pipe.{h,c}`.
 
 ## Build
 
 - fibs meta-build system: `./fibs config`, `./fibs build`, `./fibs run skcc-test`.
-- Targets: `skcc-lib` (all modules), `skcc` (CLI), `skcc-test` (tests).
-- `fibs.ts` finds the source files in each group directory. A new file
-  needs `./fibs config` to be picked up (`./fibs build` alone does not).
+- Targets: `skcc` (command line tool, `src/app/main.c`) and `skcc-test`
+  (tests, `tests/main.c`). Both are single translation units.
 - Warnings: `-Wall -Wextra -Wpedantic -Wshadow`, errors in debug mode. `/W4` on MSVC.
   `SKCC_ASSERT_UNREACHABLE()` is noreturn: write no statement after it
   except `break` (MSVC warning C4702). Clang gets `-Wunreachable-code-return`
   for a `return` after it; clang does not report other dead statements
   that use macros (e.g. `ok = false;`).
+- `skcc.h` alone must compile without warnings with
+  `-Wall -Wextra -Wpedantic -Wshadow` (also without `-Wno-unused-parameter`).
+
+## skcc.h rules
+
+- No dependencies except the C standard library.
+- No I/O: the only `stdio.h` function is `vsnprintf()` (`_skcc_str_snprintf()`
+  is the `snprintf()` replacement). Ask before using another I/O function.
+  Files come from the include callback, messages go to the result and the
+  logger.
+- Outside `skcc.h` (command line tool only): file access, calls of the
+  external compilers (`--bytecode`, `driver/bytecode`), the output writers
+  (`out/*`: C header, Zig, bare, YAML).
+- Public names: `skcc_` (functions, types), `SKCC_` (macros, enum values).
+  Public structs follow the sokol style: designated init, zero means default.
+- Private names: `_skcc_` and `_SKCC_`. Names of a module's exported
+  functions and types keep the module name: `_skcc_arena_alloc()`,
+  `_skcc_lex_run()`, `_SKCC_TOK_IDENT`. Module-local names add the module:
+  `_skcc_glsl_atomic_name()` (local `atomic_name()` in `back/glsl`).
+- Private functions are `_SKCC_PRIVATE` (`static`, and unused on GCC/clang).
+  Private data is `static`.
+- `SKCC_ASSERT()` can be overridden by the user.
 
 ## C style
 
 - C99. Compatible with MSVC C11 mode. No VLAs, no compiler extensions.
+  The `skcc.h` implementation is C, not C++ (the declarations work in C++).
 - 4-space indent, braces on the same line, always braces.
-- Names: `snake_case`. Public names start with the module prefix:
-  `arena_alloc()`, `str_eq()`, `lex_next()`. Types end in `_t`.
-  Enum values are `UPPER_CASE` with the module prefix: `TOK_IDENT`.
-- Private functions and data are `static`. Prefix `_` is not used.
+- Names: `snake_case`. Types end in `_t`. Enum values are `UPPER_CASE`.
+  In `src/`, public names start with the module prefix: `out_clang()`,
+  `cli_parse()`.
+- Prefix `_` is only used for the private names of `skcc.h`.
 - Every `switch` case ends with `break;` or `return`, also the last case.
 - Comments: short, Simplified Technical English.
 - Every file starts with the line `// LLM maintained`.
@@ -41,6 +84,8 @@ LLM maintained.
 
 - Arena allocation (`base/arena`). A compile job owns one arena. Everything
   is freed at once when the job ends.
+- The arena chunks come from `skcc_desc_t.allocator` (default `malloc()` and
+  `free()`).
 - No `free()` of single objects. No reference counting.
 - Growable arrays: `base/arr` macros on arena memory.
 - Strings: `str_t` (pointer + length), not null-terminated by default.
@@ -52,8 +97,10 @@ LLM maintained.
   column, severity. The compile continues to the end of the current phase
   when it is safe, then stops when there are errors.
 - Internal errors (bugs) use `SKCC_ASSERT()`. In debug and release builds
-  an internal error prints the location and calls `abort()`.
-- Out of memory is fatal: print a message and `exit(10)`.
+  an internal error logs the location (log level 0, panic) and calls
+  `abort()`.
+- Out of memory is fatal: log and `abort()`. The command line tool's
+  allocator prints a message and exits with code 20 before that.
 - No `setjmp`/`longjmp`.
 
 ## Determinism

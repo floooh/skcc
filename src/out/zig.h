@@ -5,4 +5,4 @@
 #include "out/out.h"
 
 // the Zig module text
-str_t out_zig(arena_t* a, const out_desc_t* desc);
+_skcc_str_t out_zig(_skcc_arena_t* a, const out_desc_t* desc);

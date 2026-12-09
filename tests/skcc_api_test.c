@@ -1,0 +1,309 @@
+// LLM maintained
+// tests of the public skcc.h API (skcc_setup, skcc_compile, skcc_shader,
+// skcc_shader_desc with SKCC_SOKOL_GLUE)
+#include "test.h"
+#include <stdlib.h>
+
+static const char* api_src =
+    "@module mod\n"
+    "@vs vs\n"
+    "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
+    "layout(binding=1) uniform vs_extra { vec4 offset; vec2 scale; int flag; };\n"
+    "in vec4 pos;\n"
+    "in vec2 texcoord0;\n"
+    "out vec2 uv;\n"
+    "void main() { gl_Position = mvp * pos + offset; uv = texcoord0 * scale * float(flag); }\n"
+    "@end\n"
+    "@fs fs\n"
+    "layout(binding=0) uniform texture2D tex;\n"
+    "layout(binding=0) uniform sampler smp;\n"
+    "in vec2 uv;\n"
+    "out vec4 frag_color;\n"
+    "void main() {\n"
+    "#ifdef RED\n"
+    "    frag_color = vec4(1.0, 0.0, 0.0, 1.0);\n"
+    "#else\n"
+    "    frag_color = texture(sampler2D(tex, smp), uv);\n"
+    "#endif\n"
+    "}\n"
+    "@end\n"
+    "@program texcube vs fs\n";
+
+static int api_num_logged_errors;
+static int api_num_allocs;
+static int api_num_frees;
+
+static void api_log(const char* tag, uint32_t log_level, uint32_t log_item_id, const char* message_or_null, uint32_t line_nr, const char* filename_or_null, void* user_data) {
+    (void)tag;
+    (void)message_or_null;
+    (void)line_nr;
+    (void)filename_or_null;
+    (void)user_data;
+    if ((log_level == 1) && (log_item_id == SKCC_LOGITEM_COMPILE_ERROR)) {
+        api_num_logged_errors++;
+    }
+}
+
+static void* api_alloc(size_t size, void* user_data) {
+    (void)user_data;
+    api_num_allocs++;
+    return malloc(size);
+}
+
+static void api_free(void* ptr, void* user_data) {
+    (void)user_data;
+    api_num_frees++;
+    free(ptr);
+}
+
+// setup with the test logger (shuts down the default setup of main.c)
+static void api_setup(void) {
+    if (skcc_isvalid()) {
+        skcc_shutdown();
+    }
+    api_num_logged_errors = 0;
+    skcc_setup(&(skcc_desc_t){ .logger.func = api_log });
+}
+
+static bool api_has(const char* s, const char* text) {
+    return s && strstr(s, text);
+}
+
+TEST(api_compile_glsl) {
+    api_setup();
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410 }));
+    T_EQ_INT(skcc_num_messages(), 0);
+    T_EQ_INT(skcc_num_programs(), 1);
+    T_EQ_CSTR(_skcc_str_from_cstr(skcc_program_name(0)), "texcube");
+    T_ASSERT(!skcc_program_name(1));
+    skcc_shader_t s = skcc_shader("texcube", SKCC_SLANG_GLSL410);
+    T_ASSERT(s.valid);
+    T_ASSERT(api_has(s.vertex_func.source, "#version 410"));
+    T_ASSERT(api_has(s.fragment_func.source, "#version 410"));
+    T_ASSERT(!s.compute_func.source);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.vertex_func.entry), "main");
+    T_ASSERT(!s.vertex_func.d3d11_target);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.label), "mod_texcube_shader");
+    // vertex attributes
+    T_EQ_CSTR(_skcc_str_from_cstr(s.attrs[0].name), "pos");
+    T_EQ_CSTR(_skcc_str_from_cstr(s.attrs[0].glsl_name), "pos");
+    T_EQ_INT(s.attrs[0].base_type, SKCC_ATTRBASETYPE_FLOAT);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.attrs[1].name), "texcoord0");
+    T_ASSERT(!s.attrs[2].name);
+    // uniform blocks: flattened and not flattened
+    T_EQ_INT(s.uniform_blocks[0].stage, SKCC_SHADERSTAGE_VERTEX);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.uniform_blocks[0].name), "vs_params");
+    T_EQ_INT(s.uniform_blocks[0].size, 64);
+    T_EQ_INT(s.uniform_blocks[0].glsl_uniforms[0].type, SKCC_UNIFORMTYPE_FLOAT4);
+    T_EQ_INT(s.uniform_blocks[0].glsl_uniforms[0].array_count, 4);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.uniform_blocks[0].glsl_uniforms[0].glsl_name), "vs_params");
+    T_EQ_INT(s.uniform_blocks[1].size, 32);
+    T_EQ_INT(s.uniform_blocks[2].stage, SKCC_SHADERSTAGE_NONE);
+    // texture, sampler, pair
+    T_EQ_INT(s.views[0].texture.stage, SKCC_SHADERSTAGE_FRAGMENT);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.views[0].texture.name), "tex");
+    T_EQ_INT(s.views[0].texture.image_type, SKCC_IMAGETYPE_2D);
+    T_EQ_INT(s.views[0].texture.sample_type, SKCC_IMAGESAMPLETYPE_FLOAT);
+    T_EQ_INT(s.views[0].storage_buffer.stage, SKCC_SHADERSTAGE_NONE);
+    T_EQ_INT(s.samplers[0].stage, SKCC_SHADERSTAGE_FRAGMENT);
+    T_EQ_INT(s.samplers[0].sampler_type, SKCC_SAMPLERTYPE_FILTERING);
+    T_EQ_INT(s.texture_sampler_pairs[0].stage, SKCC_SHADERSTAGE_FRAGMENT);
+    T_EQ_INT(s.texture_sampler_pairs[0].view_slot, 0);
+    T_EQ_INT(s.texture_sampler_pairs[0].sampler_slot, 0);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.texture_sampler_pairs[0].glsl_name), "tex_smp");
+    // not compiled, not found
+    T_ASSERT(!skcc_shader("texcube", SKCC_SLANG_HLSL5).valid);
+    T_ASSERT(!skcc_shader("other", SKCC_SLANG_GLSL410).valid);
+    T_ASSERT(!skcc_shader(0, SKCC_SLANG_GLSL410).valid);
+}
+
+TEST(api_compile_all_families) {
+    api_setup();
+    uint32_t slangs = SKCC_SLANG_GLSL430 | SKCC_SLANG_HLSL5 | SKCC_SLANG_METAL_MACOS | SKCC_SLANG_WGSL | SKCC_SLANG_SPIRV_VK;
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = slangs }));
+    skcc_shader_t hlsl = skcc_shader("texcube", SKCC_SLANG_HLSL5);
+    T_ASSERT(hlsl.valid);
+    T_EQ_CSTR(_skcc_str_from_cstr(hlsl.vertex_func.d3d11_target), "vs_5_0");
+    T_EQ_CSTR(_skcc_str_from_cstr(hlsl.fragment_func.d3d11_target), "ps_5_0");
+    T_EQ_CSTR(_skcc_str_from_cstr(hlsl.attrs[1].hlsl_sem_name), "TEXCOORD");
+    T_EQ_INT(hlsl.attrs[1].hlsl_sem_index, 1);
+    T_ASSERT(!hlsl.attrs[1].glsl_name);
+    T_EQ_INT(hlsl.uniform_blocks[1].hlsl_register_b_n, 1);
+    T_ASSERT(!hlsl.uniform_blocks[0].glsl_uniforms[0].glsl_name);
+    skcc_shader_t msl = skcc_shader("texcube", SKCC_SLANG_METAL_MACOS);
+    T_ASSERT(api_has(msl.vertex_func.source, "#include <metal_stdlib>"));
+    T_EQ_CSTR(_skcc_str_from_cstr(msl.vertex_func.entry), "main0");
+    skcc_shader_t wgsl = skcc_shader("texcube", SKCC_SLANG_WGSL);
+    T_ASSERT(api_has(wgsl.fragment_func.source, "@fragment"));
+    T_EQ_INT(wgsl.views[0].texture.wgsl_group1_binding_n, 0);
+    T_EQ_INT(wgsl.samplers[0].wgsl_group1_binding_n, 32);
+    skcc_shader_t spv = skcc_shader("texcube", SKCC_SLANG_SPIRV_VK);
+    T_ASSERT(!spv.vertex_func.source);
+    T_ASSERT(spv.vertex_func.bytecode.size > 20);
+    T_EQ_INT(((const uint32_t*)spv.vertex_func.bytecode.ptr)[0], 0x07230203);
+    // the GLSL uniform names of a not flattened block
+    skcc_shader_t glsl = skcc_shader("texcube", SKCC_SLANG_GLSL430);
+    T_EQ_INT(glsl.uniform_blocks[1].glsl_uniforms[0].type, SKCC_UNIFORMTYPE_FLOAT4);
+    T_EQ_INT(glsl.uniform_blocks[1].glsl_uniforms[1].type, SKCC_UNIFORMTYPE_FLOAT2);
+    T_EQ_INT(glsl.uniform_blocks[1].glsl_uniforms[2].type, SKCC_UNIFORMTYPE_INT);
+    T_EQ_INT(glsl.uniform_blocks[1].glsl_uniforms[3].type, SKCC_UNIFORMTYPE_INVALID);
+    T_ASSERT(api_has(glsl.uniform_blocks[1].glsl_uniforms[1].glsl_name, ".scale"));
+}
+
+TEST(api_defines_and_no_opt) {
+    api_setup();
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410, .defines = { "RED" } }));
+    skcc_shader_t s = skcc_shader("texcube", SKCC_SLANG_GLSL410);
+    T_ASSERT(api_has(s.fragment_func.source, "vec4(1.0, 0.0, 0.0, 1.0)"));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410, .no_opt = true }));
+    T_EQ_INT(skcc_num_programs(), 1);
+}
+
+TEST(api_errors) {
+    api_setup();
+    const char* bad = "@vs vs\nvoid main() { gl_Position = foo; }\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n";
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = bad, .source_path = "dir/bad.glsl", .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(skcc_num_messages() >= 1);
+    skcc_message_t m = skcc_message(0);
+    T_EQ_INT(m.type, SKCC_MESSAGETYPE_ERROR);
+    T_EQ_CSTR(_skcc_str_from_cstr(m.path), "dir/bad.glsl");
+    T_EQ_INT(m.line, 2);
+    T_ASSERT(m.column > 0);
+    T_ASSERT(api_has(m.text, "foo"));
+    T_EQ_INT(api_num_logged_errors, skcc_num_messages());
+    T_ASSERT(!skcc_message(-1).text);
+    T_ASSERT(!skcc_message(skcc_num_messages()).text);
+    // no results after a failed compile
+    T_EQ_INT(skcc_num_programs(), 0);
+    T_ASSERT(!skcc_shader("p", SKCC_SLANG_GLSL410).valid);
+    // no target language
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = api_src }));
+    T_ASSERT(api_has(skcc_message(0).text, "no target shader language"));
+    // no source
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(skcc_num_messages() >= 1);
+}
+
+static const char* api_include_cb(const char* path, void* user_data) {
+    if (0 != strcmp((const char*)user_data, "user")) {
+        test_failf(__FILE__, __LINE__, "include: wrong user_data");
+        return 0;
+    }
+    if (0 == strcmp(path, "shaders/common.glsl")) {
+        return "@block common\nvec4 tint() { return vec4(0.5); }\n@end\n";
+    }
+    return 0;
+}
+
+TEST(api_include) {
+    api_setup();
+    const char* src =
+        "@include common.glsl\n"
+        "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+        "@fs fs\n@include_block common\nout vec4 c;\nvoid main() { c = tint(); }\n@end\n"
+        "@program p vs fs\n";
+    skcc_compile_desc_t desc = {
+        .source = src,
+        .source_path = "shaders/main.glsl",
+        .slangs = SKCC_SLANG_GLSL410,
+        .include = { .func = api_include_cb, .user_data = (void*)"user" },
+    };
+    T_ASSERT(skcc_compile(&desc));
+    T_ASSERT(api_has(skcc_shader("p", SKCC_SLANG_GLSL410).fragment_func.source, "0.5"));
+    // without the callback @include is an error
+    desc.include.func = 0;
+    T_ASSERT(!skcc_compile(&desc));
+    T_ASSERT(skcc_num_messages() >= 1);
+}
+
+TEST(api_allocator) {
+    if (skcc_isvalid()) {
+        skcc_shutdown();
+    }
+    api_num_allocs = 0;
+    api_num_frees = 0;
+    skcc_setup(&(skcc_desc_t){ .allocator = { .alloc_fn = api_alloc, .free_fn = api_free } });
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_METAL_MACOS }));
+    skcc_shutdown();
+    T_ASSERT(api_num_allocs > 0);
+    T_EQ_INT(api_num_frees, api_num_allocs);
+}
+
+#if defined(SKCC_SOKOL_GLUE)
+TEST(api_sokol_glue) {
+    api_setup();
+    uint32_t slangs = SKCC_SLANG_GLSL410 | SKCC_SLANG_GLSL430 | SKCC_SLANG_METAL_MACOS | SKCC_SLANG_SPIRV_VK;
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = slangs }));
+    // GLCORE: the first slang (as the sokol-shdc header)
+    const sg_shader_desc* gl = skcc_shader_desc("texcube", SG_BACKEND_GLCORE);
+    T_ASSERT(gl);
+    T_ASSERT(api_has(gl->vertex_func.source, "#version 410"));
+    T_ASSERT(gl == skcc_shader_desc("texcube", SG_BACKEND_GLCORE));
+    T_EQ_CSTR(_skcc_str_from_cstr(gl->label), "mod_texcube_shader");
+    T_EQ_INT(gl->attrs[0].base_type, SG_SHADERATTRBASETYPE_FLOAT);
+    T_EQ_CSTR(_skcc_str_from_cstr(gl->attrs[1].glsl_name), "texcoord0");
+    T_EQ_INT(gl->uniform_blocks[0].stage, SG_SHADERSTAGE_VERTEX);
+    T_EQ_INT(gl->uniform_blocks[0].layout, SG_UNIFORMLAYOUT_STD140);
+    T_EQ_INT(gl->uniform_blocks[0].size, 64);
+    T_EQ_INT(gl->uniform_blocks[0].glsl_uniforms[0].type, SG_UNIFORMTYPE_FLOAT4);
+    T_EQ_INT(gl->views[0].texture.stage, SG_SHADERSTAGE_FRAGMENT);
+    T_EQ_INT(gl->views[0].texture.image_type, SG_IMAGETYPE_2D);
+    T_EQ_INT(gl->views[0].texture.sample_type, SG_IMAGESAMPLETYPE_FLOAT);
+    T_EQ_INT(gl->samplers[0].sampler_type, SG_SAMPLERTYPE_FILTERING);
+    T_EQ_CSTR(_skcc_str_from_cstr(gl->texture_sampler_pairs[0].glsl_name), "tex_smp");
+    const sg_shader_desc* mtl = skcc_shader_desc("texcube", SG_BACKEND_METAL_MACOS);
+    T_ASSERT(mtl);
+    T_EQ_CSTR(_skcc_str_from_cstr(mtl->fragment_func.entry), "main0");
+    const sg_shader_desc* vk = skcc_shader_desc("texcube", SG_BACKEND_VULKAN);
+    T_ASSERT(vk && vk->vertex_func.bytecode.ptr && (vk->vertex_func.bytecode.size > 20));
+    // not compiled, not found
+    T_ASSERT(!skcc_shader_desc("texcube", SG_BACKEND_D3D11));
+    T_ASSERT(!skcc_shader_desc("texcube", SG_BACKEND_METAL_IOS));
+    T_ASSERT(!skcc_shader_desc("other", SG_BACKEND_GLCORE));
+}
+
+TEST(api_sokol_storage) {
+    api_setup();
+    const char* src =
+        "@cs cs\n"
+        "layout(local_size_x=64) in;\n"
+        "struct particle { vec4 pos; };\n"
+        "layout(binding=0) buffer cs_ssbo { particle prt[]; };\n"
+        "layout(binding=1, rgba8) uniform writeonly image2D img;\n"
+        "void main() { uint i = gl_GlobalInvocationID.x; prt[i].pos += vec4(1.0); imageStore(img, ivec2(0), vec4(1.0)); }\n"
+        "@end\n"
+        "@program sim cs\n";
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = SKCC_SLANG_METAL_MACOS | SKCC_SLANG_GLSL430 }));
+    const sg_shader_desc* d = skcc_shader_desc("sim", SG_BACKEND_METAL_MACOS);
+    T_ASSERT(d && d->compute_func.source);
+    T_EQ_INT(d->mtl_threads_per_threadgroup.x, 64);
+    T_EQ_INT(d->views[0].storage_buffer.stage, SG_SHADERSTAGE_COMPUTE);
+    T_ASSERT(!d->views[0].storage_buffer.readonly);
+    T_EQ_INT(d->views[1].storage_image.stage, SG_SHADERSTAGE_COMPUTE);
+    T_EQ_INT(d->views[1].storage_image.access_format, SG_PIXELFORMAT_RGBA8);
+    T_ASSERT(d->views[1].storage_image.writeonly);
+    const sg_shader_desc* gl = skcc_shader_desc("sim", SG_BACKEND_GLCORE);
+    T_ASSERT(gl);
+    T_EQ_INT(gl->views[0].storage_buffer.glsl_binding_n, 0);
+    T_EQ_INT(gl->mtl_threads_per_threadgroup.x, 0);
+}
+#endif
+
+void suite_skcc_api(void) {
+    RUN(api_compile_glsl);
+    RUN(api_compile_all_families);
+    RUN(api_defines_and_no_opt);
+    RUN(api_errors);
+    RUN(api_include);
+    RUN(api_allocator);
+#if defined(SKCC_SOKOL_GLUE)
+    RUN(api_sokol_glue);
+    RUN(api_sokol_storage);
+#endif
+    // back to the default setup of main.c
+    if (skcc_isvalid()) {
+        skcc_shutdown();
+    }
+    test_skcc_setup();
+}

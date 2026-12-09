@@ -11,9 +11,13 @@ without dependencies. It is a minimal alternative to
 [sokol-shdc](https://github.com/floooh/sokol-tools), not a replacement, and
 reads the sokol-shdc input files and command line options.
 
+The compiler is a single-file library, [skcc.h](skcc.h), that you can embed
+in your own program (for example to compile shaders at runtime). The
+`skcc` command line tool is built on top of it.
+
 Instead of glslang, SPIRV-Tools, SPIRV-Cross and Tint, skcc has its own GLSL
 front end, a small SPIR-V optimizer and one code writer per target language
-(about 26k lines of code).
+(about 25k lines of code in `skcc.h`, 3k in the command line tool).
 
 ## Status
 
@@ -69,11 +73,36 @@ To work in VSCode (needs the CMake Tools, C/C++ and CodeLLDB extensions):
 
 ## Usage
 
+Command line tool:
+
 ```
 skcc -i shader.glsl -o shader.glsl.h -l glsl410:metal_macos:hlsl5:wgsl
 ```
 
 All sokol-shdc options work, see `skcc --help`.
+
+Library (see the comment at the top of `skcc.h`):
+
+```c
+#include "sokol_gfx.h"
+#define SKCC_SOKOL_GLUE
+#define SKCC_IMPL
+#include "skcc.h"
+
+skcc_setup(&(skcc_desc_t){ .logger.func = slog_func });
+if (skcc_compile(&(skcc_compile_desc_t){
+    .source = glsl_source,
+    .slangs = SKCC_SLANG_METAL_MACOS,
+})) {
+    sg_shader shd = sg_make_shader(skcc_shader_desc("prog", sg_query_backend()));
+}
+skcc_shutdown();
+```
+
+Without `SKCC_SOKOL_GLUE`, `skcc_shader()` returns the same data in skcc's
+own structs. The library does no file I/O: `@include` files come from a
+callback. It does not have the output formats of the command line tool
+(C header, Zig, bare, YAML) or `--bytecode`.
 
 ## Tests
 
@@ -91,13 +120,12 @@ glslangValidator and spirv-val from the sokol-tools sources into
 ## Code
 
 ```
-src/base    arena, strings, files, diagnostics
-src/front   input tags, preprocessor, lexer, parser, type checker
-src/spirv   SPIR-V module, GLSL to SPIR-V, reflection, bind slots
-src/opt     inlining, constant folding, dead code removal
-src/back    GLSL, HLSL, MSL, WGSL and SPIR-V writers, bytecode
+skcc.h      the compiler: input tags, preprocessor, lexer, parser, type
+            checker, GLSL to SPIR-V, optimizer, reflection, bind slots,
+            GLSL/HLSL/MSL/WGSL/SPIR-V writers, public API
+src/driver  command line, pipeline run, files, bytecode tools
 src/out     C header, Zig module, bare files, YAML
-src/driver  command line and pipeline
+src/app     main(), unity build
 ```
 
 The design documents are in `doc/spec/`.

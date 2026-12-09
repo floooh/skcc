@@ -2,6 +2,10 @@
 
 LLM maintained.
 
+The output writers are part of the command line tool, not of `skcc.h`
+(`src/out/`, compiled in the unity build of `src/app/main.c`). `skcc.h`
+gives the same shader desc data as structs (`12-api.md`).
+
 Module group `out/`: one `.c` file per output writer, each with its own
 header (`out/clang.h`, `out/zig.h`, `out/bare.h`, `out/yaml.h`). `out/out.h`
 has the shared `out_desc_t`. `out/out.c` holds the parts the
@@ -11,6 +15,9 @@ listing is made here), `out_bytes()` (byte rows) and `out_next_line()`.
 `out/common.c` (`out/common.h`) holds what the C and Zig writers share, as
 the sokol-shdc generator base class: the line writer (`out_gen_t`), the
 comment header, the shader arrays, the shader desc fields and the names.
+The helpers that `skcc.h` also needs (`hlsl_target()`, `entry_name()`,
+`ub_inst_name()`, `view_slot()`, `sampler_slot()`) are in section `api` of
+`skcc.h`.
 Enum values are made as C names and `out_enum()` gives the Zig form
 (`SG_IMAGETYPE_2D` -> `._2D`). Writers only add their language syntax. Reference: `sokol-tools/src/shdc/generators/*.cc`.
 Golden reference: sokol-shdc output for the same input (see `10-testing.md`).

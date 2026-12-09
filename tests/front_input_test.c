@@ -1,6 +1,5 @@
 // LLM maintained
 #include "test.h"
-#include "front/input.h"
 
 // in-memory files for the reader callback
 typedef struct {
@@ -10,27 +9,26 @@ typedef struct {
 
 static const mem_file_t* mem_files;
 
-static bool mem_read(void* user, arena_t* a, str_t path, str_t* out) {
+static bool mem_read(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out) {
     (void)user;
     for (int i = 0; mem_files[i].path; i++) {
-        if (str_eq_cstr(path, mem_files[i].path)) {
-            *out = str_dup(a, str_from_cstr(mem_files[i].text));
+        if (_skcc_str_eq_cstr(path, mem_files[i].path)) {
+            *out = _skcc_str_dup(a, _skcc_str_from_cstr(mem_files[i].text));
             return true;
         }
     }
     return false;
 }
 
-static diag_t diag;
 
-static bool parse(input_t* inp, const mem_file_t* files) {
+static bool input_parse(_skcc_input_t* inp, const mem_file_t* files) {
     mem_files = files;
-    diag_init(&diag, t_arena());
-    return input_parse(inp, t_arena(), &diag, str_from_cstr(files[0].path), mem_read, 0);
+    _skcc_diag_init(&diag, t_arena());
+    return _skcc_input_parse(inp, t_arena(), &diag, _skcc_str_from_cstr(files[0].path), mem_read, 0);
 }
 
-static str_t first_error(void) {
-    return (diag.msgs.len > 0) ? diag_format(&diag, &diag.msgs.items[0], t_arena()) : STR("");
+static _skcc_str_t input_first_error(void) {
+    return (diag.msgs.len > 0) ? _skcc_diag_format(&diag, &diag.msgs.items[0], t_arena()) : _SKCC_STR("");
 }
 
 TEST(input_basic) {
@@ -51,25 +49,25 @@ TEST(input_basic) {
           "@program prog vs fs\n" },
         { 0, 0 },
     };
-    input_t inp;
-    T_ASSERT(parse(&inp, files));
+    _skcc_input_t inp;
+    T_ASSERT(input_parse(&inp, files));
     T_EQ_CSTR(inp.module, "bla");
     T_EQ_INT(inp.ctypes.len, 1);
     T_EQ_CSTR(inp.ctypes.items[0].c_type, "hmm_mat4");
     T_EQ_INT(inp.headers.len, 1);
     T_EQ_CSTR(inp.headers.items[0], "#include \"x.h\"");
     T_EQ_INT(inp.snippets.len, 2);
-    T_EQ_INT(inp.snippets.items[0].kind, SNIPPET_VS);
+    T_EQ_INT(inp.snippets.items[0].kind, _SKCC_SNIPPET_VS);
     T_EQ_INT(inp.snippets.items[0].lines.len, 2);
-    T_EQ_INT(inp.snippets.items[0].opts[OPTS_GLSL], INPUT_OPT_FLIP_VERT_Y | INPUT_OPT_FIXUP_CLIPSPACE);
-    T_EQ_INT(inp.snippets.items[0].opts[OPTS_HLSL], 0);
+    T_EQ_INT(inp.snippets.items[0].opts[_SKCC_OPTS_GLSL], _SKCC_INPUT_OPT_FLIP_VERT_Y | _SKCC_INPUT_OPT_FIXUP_CLIPSPACE);
+    T_EQ_INT(inp.snippets.items[0].opts[_SKCC_OPTS_HLSL], 0);
     T_EQ_INT(inp.programs.len, 1);
     T_EQ_INT(inp.programs.items[0].vs, 0);
     T_EQ_INT(inp.programs.items[0].fs, 1);
     T_EQ_INT(inp.programs.items[0].cs, -1);
     // comment removed, origin kept
-    const input_line_t* l = &inp.lines.items[inp.snippets.items[0].lines.items[0]];
-    T_EQ_CSTR(str_trim(l->text), "in vec4 pos;");
+    const _skcc_input_line_t* l = &inp.lines.items[inp.snippets.items[0].lines.items[0]];
+    T_EQ_CSTR(_skcc_str_trim(l->text), "in vec4 pos;");
     T_EQ_INT(l->loc.line, 6);
 }
 
@@ -92,16 +90,16 @@ TEST(input_include_and_block) {
           "@end\n" },
         { 0, 0 },
     };
-    input_t inp;
-    T_ASSERT(parse(&inp, files));
-    int vs = input_find_snippet(&inp, STR("vs"));
+    _skcc_input_t inp;
+    T_ASSERT(input_parse(&inp, files));
+    int vs = _skcc_input_find_snippet(&inp, _SKCC_STR("vs"));
     T_ASSERT(vs >= 0);
     T_EQ_INT(inp.snippets.items[vs].lines.len, 2);
-    const input_line_t* l = &inp.lines.items[inp.snippets.items[vs].lines.items[0]];
+    const _skcc_input_line_t* l = &inp.lines.items[inp.snippets.items[vs].lines.items[0]];
     T_EQ_CSTR(l->text, "float f() { return 1.0; }");
-    T_EQ_CSTR(diag_file_path(&diag, l->loc.file), "dir/common.glsl");
+    T_EQ_CSTR(_skcc_diag_file_path(&diag, l->loc.file), "dir/common.glsl");
     T_EQ_INT(l->loc.line, 2);
-    int fs = input_find_snippet(&inp, STR("fs"));
+    int fs = _skcc_input_find_snippet(&inp, _SKCC_STR("fs"));
     T_EQ_INT(inp.snippets.items[fs].lines.len, 2);
 }
 
@@ -119,14 +117,14 @@ TEST(input_compute_and_types) {
           "@program p cs\n" },
         { 0, 0 },
     };
-    input_t inp;
-    T_ASSERT(parse(&inp, files));
+    _skcc_input_t inp;
+    T_ASSERT(input_parse(&inp, files));
     T_EQ_INT(inp.consts.len, 3);
     T_EQ_INT(inp.consts.items[0].value, 16);
-    T_EQ_INT(inp.consts.items[1].type, CONST_TYPE_UINT);
+    T_EQ_INT(inp.consts.items[1].type, _SKCC_CONST_TYPE_UINT);
     T_EQ_INT(inp.consts.items[2].value, 1);
-    T_EQ_INT(inp.image_sample_types.items[0].type, SAMPLE_TYPE_UNFILTERABLE_FLOAT);
-    T_EQ_INT(inp.sampler_types.items[0].type, SAMPLER_TYPE_NONFILTERING);
+    T_EQ_INT(inp.image_sample_types.items[0].type, _SKCC_SAMPLE_TYPE_UNFILTERABLE_FLOAT);
+    T_EQ_INT(inp.sampler_types.items[0].type, _SKCC_SAMPLER_TYPE_NONFILTERING);
     T_EQ_INT(inp.programs.items[0].cs, 0);
 }
 
@@ -143,32 +141,32 @@ TEST(input_assemble_source) {
           "@program p vs fs\n" },
         { 0, 0 },
     };
-    input_t inp;
-    T_ASSERT(parse(&inp, files));
-    input_source_t src;
-    str_t defs[] = { STR("MY_DEF") };
-    input_assemble(&inp, 0, FAMILY_HLSL, defs, 1, t_arena(), &src);
+    _skcc_input_t inp;
+    T_ASSERT(input_parse(&inp, files));
+    _skcc_input_source_t src;
+    _skcc_str_t defs[] = { _SKCC_STR("MY_DEF") };
+    _skcc_input_assemble(&inp, 0, _SKCC_FAMILY_HLSL, defs, 1, t_arena(), &src);
     T_EQ_CSTR(src.text, "#define SOKOL_HLSL (1)\n#define MY_DEF (1)\nconst int N = 4;\nvoid main() {}\n");
     T_EQ_INT(src.line_locs.len, 4);
-    T_EQ_INT(src.line_locs.items[0].file, DIAG_FILE_SKCC);
+    T_EQ_INT(src.line_locs.items[0].file, _SKCC_DIAG_FILE_SKCC);
     T_EQ_INT(src.line_locs.items[2].line, 1);
     T_EQ_INT(src.line_locs.items[3].line, 3);
-    input_assemble(&inp, 0, FAMILY_SPIRV, 0, 0, t_arena(), &src);
+    _skcc_input_assemble(&inp, 0, _SKCC_FAMILY_SPIRV, 0, 0, t_arena(), &src);
     T_EQ_CSTR(src.text, "const int N = 4;\nvoid main() {}\n");
 }
 
 TEST(input_comments_removed) {
-    str_t s = input_strip_comments(t_arena(), STR("a // b\nc /* d\ne */ f"));
+    _skcc_str_t s = _skcc_input_strip_comments(t_arena(), _SKCC_STR("a // b\nc /* d\ne */ f"));
     T_EQ_CSTR(s, "a     \nc     \n     f");
 }
 
 typedef struct {
     const char* src;
     const char* error;
-} err_case_t;
+} input_err_case_t;
 
 TEST(input_errors) {
-    static const err_case_t cases[] = {
+    static const input_err_case_t cases[] = {
         { "@vs vs\nvoid main() {}\n", "x.glsl:2:0: error: final @end missing." },
         { "@vs\n", "x.glsl:1:0: error: @vs tag must have exactly one arg (@vs name)." },
         { "@vs a\n@fs b\n", "x.glsl:2:0: error: @fs tag cannot be inside other tag block (missing @end?)." },
@@ -185,11 +183,11 @@ TEST(input_errors) {
         { "@include missing.glsl\n", "x.glsl:1:10: error: Failed to open @include file 'missing.glsl'" },
         { "@vs a\n@end\n", "x.glsl:0:0: error: no @program tag found (at least one is required)." },
     };
-    for (int i = 0; i < SKCC_COUNTOF(cases); i++) {
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
         const mem_file_t files[] = { { "x.glsl", cases[i].src }, { 0, 0 } };
-        input_t inp;
-        T_ASSERT(!parse(&inp, files));
-        T_EQ_CSTR(first_error(), cases[i].error);
+        _skcc_input_t inp;
+        T_ASSERT(!input_parse(&inp, files));
+        T_EQ_CSTR(input_first_error(), cases[i].error);
     }
 }
 
@@ -199,9 +197,9 @@ TEST(input_include_cycle) {
         { "b.glsl", "\n@include a.glsl\n" },
         { 0, 0 },
     };
-    input_t inp;
-    T_ASSERT(!parse(&inp, files));
-    T_EQ_CSTR(first_error(), "b.glsl:2:10: error: Detected @include file cycle: 'a.glsl'");
+    _skcc_input_t inp;
+    T_ASSERT(!input_parse(&inp, files));
+    T_EQ_CSTR(input_first_error(), "b.glsl:2:10: error: Detected @include file cycle: 'a.glsl'");
 }
 
 void suite_front_input(void) {

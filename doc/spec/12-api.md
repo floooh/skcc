@@ -1,0 +1,114 @@
+# Public API of skcc.h
+
+LLM maintained.
+
+`skcc.h` is a single-file C library in sokol/stb style. The declarations
+are always visible; the implementation is compiled where `SKCC_IMPL` is
+defined before the include. Section `api` of `skcc.h`, tests in
+`tests/skcc_api_test.c`.
+
+## Configuration defines
+
+| Define | Meaning |
+|--------|---------|
+| `SKCC_IMPL` | compile the implementation in this translation unit |
+| `SKCC_ASSERT(c)` | own assert macro; default: an always-on check that logs (panic) and calls `abort()` |
+| `SKCC_SOKOL_GLUE` | add `skcc_shader_desc()`; `sokol_gfx.h` must be included before `skcc.h`, else `#error` |
+
+## Functions
+
+```c
+void skcc_setup(const skcc_desc_t* desc);
+void skcc_shutdown(void);
+bool skcc_isvalid(void);
+bool skcc_compile(const skcc_compile_desc_t* desc);
+int skcc_num_messages(void);
+skcc_message_t skcc_message(int index);
+int skcc_num_programs(void);
+const char* skcc_program_name(int index);
+skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang);
+const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend);  // SKCC_SOKOL_GLUE
+```
+
+- Global state, as the sokol headers. Not thread-safe.
+- `skcc_setup()`: allocator and logger (`skcc_desc_t`). Zero means
+  default: `malloc()`/`free()`, no logging.
+- `skcc_compile()`: discards the previous result, then compiles. Returns
+  false when there are errors. The messages (errors and warnings, in the
+  order of the command line tool) stay until the next compile. After a
+  failed compile there are no programs.
+- All strings and pointers of a result live in the compile arena: valid
+  until the next `skcc_compile()` or `skcc_shutdown()`.
+- `skcc_shader()`: the result of one program for one shader language (one
+  `SKCC_SLANG_*` bit). `valid` is false when the program is not found or
+  the language was not compiled.
+- `skcc_shader_desc()`: the same data as an `sg_shader_desc`, made on the
+  first call and cached per program and language. The shader language of
+  a backend is the first compiled language that maps to it (as the
+  sokol-shdc header: `glsl410` before `glsl430`, `glsl300es` before
+  `glsl310es`, `hlsl4` before `hlsl5`). NULL when there is none.
+
+## skcc_compile_desc_t
+
+| Field | Meaning |
+|-------|---------|
+| `source` | annotated GLSL, null-terminated; NULL is an empty source |
+| `source_path` | path in messages and base directory of `@include`, default `"shader.glsl"` |
+| `slangs` | `SKCC_SLANG_*` bits; 0 is an error ("no target shader language") |
+| `defines[SKCC_MAX_DEFINES]` | extra preprocessor defines (names, defined as `(1)`), as `--defines` |
+| `no_opt` | skip the optimizer, as `--x-no-opt` |
+| `include.func`, `include.user_data` | `@include` callback |
+
+The include callback gets the joined path (`source_path` directory and the
+`@include` path, as `02-input-format.md`) and returns the null-terminated
+file text or NULL (error "can't read file"). skcc copies the text. The
+text must stay valid until `skcc_compile()` returns. skcc also copies
+`source`.
+
+## Results
+
+`skcc_message_t`: `type` (error or warning), `path`, `line` and `column`
+(1-based, 0: unknown), `text` (message without location).
+
+`skcc_shader_t` has the layout of `sg_shader_desc` (sokol_gfx.h, views
+version) with skcc types, plus `valid` and the resource names:
+
+- `vertex_func`, `fragment_func`, `compute_func`: `source`
+  (null-terminated, NULL for SPIR-V), `bytecode` (SPIR-V of `spirv_vk`),
+  `entry` (`main`, or `main0` for MSL), `d3d11_target` (`vs_5_0` etc., HLSL only).
+- `attrs[]`: index = location; `name` NULL when unused; `glsl_name` (GLSL),
+  `hlsl_sem_name` `TEXCOORD` and `hlsl_sem_index` = location (HLSL).
+- `uniform_blocks[]`: index = bind slot; `stage` NONE when unused; `name`,
+  `size` (rounded up to 16), the backend bind slot of the language's family,
+  `glsl_uniforms[]` (GLSL: a flattened block is one `FLOAT4`/`INT4` array
+  named after the block, else one entry per member named
+  `<instance>.<member>`). The layout is always std140.
+- `views[]`: index = view bind slot; one of `texture`, `storage_buffer`,
+  `storage_image` has a stage.
+- `samplers[]`, `texture_sampler_pairs[]` (pairs: `glsl_name` for GLSL),
+  `mtl_threads_per_threadgroup` (MSL compute), `label`
+  (`<module>_<program>_shader`).
+
+The values are the ones that the `-f sokol` header writes into its
+`sg_shader_desc` (`08-output-formats.md`); the enums have the order of the
+sokol_gfx enums. `skcc_pixel_format_t` has only the storage image access
+formats.
+
+## Logging
+
+`skcc_logger_t.func` has the signature of `slog_func()` (sokol_log.h), tag
+`"skcc"`:
+
+| Level | Item | When |
+|-------|------|------|
+| 0 (panic) | `SKCC_LOGITEM_ASSERT_FAILED` | internal error, then `abort()` |
+| 0 (panic) | `SKCC_LOGITEM_OUT_OF_MEMORY` | allocation failed, then `abort()` |
+| 1 (error) | `SKCC_LOGITEM_COMPILE_ERROR` | each error message of `skcc_compile()`, text `<path>:<line>:<col>: error: <text>` |
+| 2 (warning) | `SKCC_LOGITEM_COMPILE_WARNING` | each warning message |
+
+## Not in skcc.h
+
+File access, the output formats (`08-output-formats.md`) and `--bytecode`
+are in the command line tool. The tool uses the private pipeline
+(`_skcc_job_t`: input, front end, reflection, backends, with
+`--x-stop-after` dumps) directly.

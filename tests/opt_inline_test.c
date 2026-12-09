@@ -7,21 +7,20 @@
 #include <stdio.h>
 #include <string.h>
 
-static pipe_t p;
 
 #define VS "@vs vs\nflat out int mode;\nvoid main() { gl_Position = vec4(0.0); mode = gl_VertexIndex; }\n@end\n"
 
 // fragment shader with 'mode' input and 'c' output; funcs before main
-static str_t run(const char* funcs, const char* body) {
+static _skcc_str_t inline_run(const char* funcs, const char* body) {
     char buf[4096];
     snprintf(buf, sizeof(buf), VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n%s}\n@end\n@program p vs fs\n", funcs, body);
-    char* src = (char*)arena_alloc(t_arena(), strlen(buf) + 1);
+    char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
     memcpy(src, buf, strlen(buf) + 1);
-    p.no_opt = false;
-    return pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410) | SLANG_BIT(SLANG_GLSL300ES), PIPE_BACKEND);
+    tp.no_opt = false;
+    return pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL300ES), PIPE_BACKEND);
 }
 
-static bool has(str_t s, const char* text) {
+static bool inline_has(_skcc_str_t s, const char* text) {
     size_t n = strlen(text);
     for (int i = 0; i + (int)n <= s.len; i++) {
         if (memcmp(s.ptr + i, text, n) == 0) {
@@ -32,22 +31,22 @@ static bool has(str_t s, const char* text) {
 }
 
 #define T_HAS(text) do { \
-    str_t s_ = pipe_source(&p, SLANG_GLSL410, "fs"); \
+    _skcc_str_t s_ = pipe_source(&tp, _SKCC_SLANG_GLSL410, "fs"); \
     test_state.num_checks++; \
-    if (!has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, STR_ARG(s_)); return; } \
+    if (!inline_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, _SKCC_STR_ARG(s_)); return; } \
 } while (0)
 
 // no error, one function, valid SPIR-V and GLSL
 #define T_OK(funcs, body) do { \
-    T_EQ_CSTR(run(funcs, body), ""); \
-    spv_module_t* m_ = pipe_module(&p, "fs"); \
+    T_EQ_CSTR(inline_run(funcs, body), ""); \
+    _skcc_spv_module_t* m_ = pipe_module(&tp, "fs"); \
     T_EQ_INT(pipe_count_funcs(m_), 1); \
-    T_EQ_INT(pipe_count_op(m_, SPV_OP_FUNCTION_CALL), 0); \
+    T_EQ_INT(pipe_count_op(m_, _SKCC_SPV_OP_FUNCTION_CALL), 0); \
     T_ASSERT(pipe_spirv_valid(m_)); \
-    T_ASSERT(pipe_src_valid(&p)); \
+    T_ASSERT(pipe_src_valid(&tp)); \
 } while (0)
 
-#define FS_LOOPS() pipe_count_op(pipe_module(&p, "fs"), SPV_OP_LOOP_MERGE)
+#define FS_LOOPS() pipe_count_op(pipe_module(&tp, "fs"), _SKCC_SPV_OP_LOOP_MERGE)
 
 TEST(inline_single_block) {
     // spliced into the call block: no new blocks, no loop
@@ -78,7 +77,7 @@ TEST(inline_return_in_loop) {
     T_OK("float find(int n) { for (int i = 0; i < 8; i++) { if (i * i > n) { return float(i); } } return -1.0; }\n",
         "    c = vec4(find(mode));\n");
     T_EQ_INT(FS_LOOPS(), 2);
-    T_ASSERT(pipe_count_op(pipe_module(&p, "fs"), SPV_OP_TYPE_BOOL) >= 1);
+    T_ASSERT(pipe_count_op(pipe_module(&tp, "fs"), _SKCC_SPV_OP_TYPE_BOOL) >= 1);
 }
 
 TEST(inline_return_in_nested_loops) {
@@ -115,16 +114,16 @@ TEST(inline_out_params) {
 }
 
 TEST(inline_opaque_params) {
-    T_EQ_CSTR(pipe_run(&p,
+    T_EQ_CSTR(pipe_run(&tp,
         VS
         "@fs fs\n"
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
         "flat in int mode;\nout vec4 c;\n"
         "vec4 get(texture2D t, sampler s, vec2 uv) { return texture(sampler2D(t, s), uv); }\n"
         "void main() { c = get(tex, smp, vec2(float(mode))); }\n"
-        "@end\n@program p vs fs\n", SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND), "");
-    T_ASSERT(pipe_spirv_valid(pipe_module(&p, "fs")));
-    T_ASSERT(pipe_src_valid(&p));
+        "@end\n@program p vs fs\n", _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+    T_ASSERT(pipe_spirv_valid(pipe_module(&tp, "fs")));
+    T_ASSERT(pipe_src_valid(&tp));
     T_HAS("texture(tex_smp, ");
 }
 
@@ -183,12 +182,12 @@ TEST(inline_one_check_per_merge) {
         "}\n",
         "    c = vec4(g(mode));\n");
     // two user 'if' and two checks
-    T_EQ_INT(pipe_count_op(pipe_module(&p, "fs"), SPV_OP_SELECTION_MERGE), 4);
+    T_EQ_INT(pipe_count_op(pipe_module(&tp, "fs"), _SKCC_SPV_OP_SELECTION_MERGE), 4);
 }
 
 TEST(inline_big_switch) {
     // more cases than the old fixed successor buffers
-    char* funcs = (char*)arena_alloc(t_arena(), 32 * 1024);
+    char* funcs = (char*)_skcc_arena_alloc(t_arena(), 32 * 1024);
     int n = snprintf(funcs, 32 * 1024, "float big(int x) {\n    switch (x) {\n");
     for (int i = 0; i < 600; i++) {
         n += snprintf(funcs + n, (size_t)(32 * 1024 - n), "    case %d: return %d.0;\n", i, i % 7);
@@ -196,11 +195,11 @@ TEST(inline_big_switch) {
     snprintf(funcs + n, (size_t)(32 * 1024 - n), "    default: break;\n    }\n    return -1.0;\n}\n");
     char buf[40000];
     snprintf(buf, sizeof(buf), VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n    c = vec4(big(mode));\n}\n@end\n@program p vs fs\n", funcs);
-    char* src = (char*)arena_alloc(t_arena(), strlen(buf) + 1);
+    char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
     memcpy(src, buf, strlen(buf) + 1);
-    p.no_opt = false;
-    T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_GLSL410), PIPE_BACKEND), "");
-    T_ASSERT(pipe_spirv_valid(pipe_module(&p, "fs")));
+    tp.no_opt = false;
+    T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+    T_ASSERT(pipe_spirv_valid(pipe_module(&tp, "fs")));
     T_HAS("case 599:");
 }
 
@@ -222,3 +221,9 @@ void suite_opt_inline(void) {
     RUN(inline_one_check_per_merge);
     RUN(inline_big_switch);
 }
+
+// unity build: macros are local to this file
+#undef VS
+#undef T_HAS
+#undef T_OK
+#undef FS_LOOPS

@@ -3,19 +3,18 @@
 #include "test.h"
 #include "pipe.h"
 
-static pipe_t p;
 
-#define W SLANG_WGSL
+#define W _SKCC_SLANG_WGSL
 #define PROG_TAIL "@program p vs fs\n"
 #define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
 #define TRIVIAL_FS "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
 
-static str_t gen(const char* src) {
-    return pipe_run(&p, src, SLANG_BIT(W), PIPE_BACKEND);
+static _skcc_str_t wgsl_gen(const char* src) {
+    return pipe_run(&tp, src, _SKCC_SLANG_BIT(W), PIPE_BACKEND);
 }
 
 TEST(wgsl_texcube) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         "@vs vs\n"
         "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
         "in vec4 pos;\nin vec4 color0;\nin vec2 texcoord0;\nout vec4 color;\nout vec2 uv;\n"
@@ -38,11 +37,11 @@ TEST(wgsl_texcube) {
     T_SRC_HAS(W, "fs", "@group(1) @binding(0) var tex : texture_2d<f32>;\n");
     T_SRC_HAS(W, "fs", "@group(1) @binding(32) var smp : sampler;\n");
     T_SRC_HAS(W, "fs", "textureSample(tex, smp, stage_in.uv) * stage_in.color;\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_operators) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(binding=0) uniform params { ivec4 iv; vec4 fv; };\nout vec4 c;\n"
         "void main() {\n"
@@ -63,11 +62,11 @@ TEST(wgsl_operators) {
     T_SRC_HAS(W, "fs", "0u - ");
     T_SRC_HAS(W, "fs", " >> 2u");
     T_SRC_HAS_NOT(W, "fs", " ? ");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_storage_and_atomics) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         "@cs cs\n"
         "layout(local_size_x=64) in;\n"
         "struct particle { vec3 pos; float size; uint count; int flags; };\n"
@@ -102,11 +101,11 @@ TEST(wgsl_storage_and_atomics) {
     T_SRC_HAS(W, "cs", "atomicAdd(&");
     T_SRC_HAS(W, "cs", "atomicCompareExchangeWeak(&");
     T_SRC_HAS(W, "cs", "atomicStore(&");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_arrays_and_structs) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         "@vs vs\n"
         "struct s_t { float a[3]; vec2 b; };\n"
         "const vec2 pos[3] = vec2[](vec2(0.0, 0.5), vec2(0.5, -0.5), vec2(-0.5, -0.5));\n"
@@ -126,11 +125,11 @@ TEST(wgsl_arrays_and_structs) {
     T_SRC_HAS(W, "vs", "i32(stage_in.gl_VertexIndex)");
     T_SRC_HAS(W, "vs", "modf(");
     T_SRC_HAS(W, "vs", "frexp(");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_fragment_io) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         "@vs vs\nflat out int id;\nnoperspective out vec2 uv;\nout uvec2 ids;\n"
         "void main() { gl_Position = vec4(0.0); gl_PointSize = 2.0; id = gl_InstanceIndex; uv = vec2(0.0); ids = uvec2(1u); }\n@end\n"
         "@fs fs\nflat in int id;\nnoperspective in vec2 uv;\nflat in uvec2 ids;\nout vec4 c;\n"
@@ -153,11 +152,11 @@ TEST(wgsl_fragment_io) {
     T_SRC_HAS(W, "fs", "var gl_SampleMaskIn = array<i32, 1>(bitcast<i32>(stage_in.gl_SampleMaskIn));\n");
     T_SRC_HAS(W, "fs", "discard;\n");
     T_SRC_HAS(W, "fs", "stage_out.gl_SampleMask = u32(gl_SampleMask[0]);\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_textures) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         TRIVIAL_VS
         "@fs fs\n"
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
@@ -190,11 +189,11 @@ TEST(wgsl_textures) {
     T_SRC_HAS(W, "fs", "textureSample(img, pnt, vec2f(0.5f, 0.5f), vec2i(1i, 2i))");
     T_SRC_HAS(W, "fs", "textureSampleBias(vol, pnt, ");
     T_SRC_HAS(W, "fs", "i32(textureNumLevels(img))");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_storage_images) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         "@cs cs\n"
         "layout(local_size_x=8, local_size_y=8) in;\n"
         "layout(binding=0, rgba8) uniform image2D src;\n"
@@ -210,11 +209,11 @@ TEST(wgsl_storage_images) {
     T_SRC_HAS(W, "cs", "textureStore(dst, ");
     T_SRC_HAS(W, "cs", "textureLoad(src, ");
     T_SRC_HAS(W, "cs", "vec2i(textureDimensions(src))");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_functions) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(binding=0) uniform params { ivec4 iv; vec4 fv; };\nout vec4 c;\n"
         "void main() {\n"
@@ -243,32 +242,32 @@ TEST(wgsl_functions) {
     T_SRC_HAS(W, "fs", "dpdyFine(");
     T_SRC_HAS(W, "fs", "atan2(");
     T_SRC_HAS(W, "fs", "default");
-    T_ASSERT(pipe_src_valid(&p));
-    T_ASSERT(pipe_has(gen(
+    T_ASSERT(pipe_src_valid(&tp));
+    T_ASSERT(pipe_has(wgsl_gen(
         TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { mat4 m; };\nout vec4 c;\nvoid main() { c = inverse(m)[0]; }\n@end\n" PROG_TAIL),
         "inverse is not supported by wgsl"));
 }
 
 TEST(wgsl_dual_source) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(location=0, index=0) out vec4 c0;\nlayout(location=0, index=1) out vec4 c1;\n"
         "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL), "");
     T_SRC_HAS(W, "fs", "enable dual_source_blending;\n");
     T_SRC_HAS(W, "fs", "    @location(0) @blend_src(0) c0 : vec4f,\n    @location(0) @blend_src(1) c1 : vec4f,\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(wgsl_dual_source_implicit_index) {
     // no explicit index 0: both outputs still need @blend_src
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(location=0) out vec4 c0;\nlayout(location=0, index=1) out vec4 c1;\n"
         "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL), "");
     T_SRC_HAS(W, "fs", "    @location(0) @blend_src(0) c0 : vec4f,\n    @location(0) @blend_src(1) c1 : vec4f,\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
     // index 0 alone is no dual-source blending
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(wgsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(location=0, index=0) out vec4 c0;\nvoid main() { c0 = vec4(1.0); }\n@end\n" PROG_TAIL), "");
     T_SRC_HAS_NOT(W, "fs", "dual_source_blending");
@@ -276,10 +275,10 @@ TEST(wgsl_dual_source_implicit_index) {
 }
 
 TEST(wgsl_discard_return) {
-    T_EQ_CSTR(gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+    T_EQ_CSTR(wgsl_gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
         "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL), "");
     T_SRC_HAS(W, "fs", "discard;\n    return stage_out;\n}\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 void suite_back_wgsl(void) {
@@ -295,3 +294,9 @@ void suite_back_wgsl(void) {
     RUN(wgsl_dual_source_implicit_index);
     RUN(wgsl_discard_return);
 }
+
+// unity build: macros are local to this file
+#undef W
+#undef PROG_TAIL
+#undef TRIVIAL_VS
+#undef TRIVIAL_FS

@@ -3,18 +3,17 @@
 #include "test.h"
 #include "pipe.h"
 
-static pipe_t p;
 
-#define H5 SLANG_HLSL5
+#define H5 _SKCC_SLANG_HLSL5
 #define PROG_TAIL "@program p vs fs\n"
 #define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
 
-static str_t gen(const char* src, uint32_t slangs) {
-    return pipe_run(&p, src, slangs, PIPE_BACKEND);
+static _skcc_str_t hlsl_gen(const char* src, uint32_t slangs) {
+    return pipe_run(&tp, src, slangs, PIPE_BACKEND);
 }
 
 TEST(hlsl_texcube) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         "@vs vs\n"
         "layout(binding=0) uniform vs_params { mat4 mvp; };\n"
         "in vec4 pos;\nin vec4 color0;\nin vec2 texcoord0;\nout vec4 color;\nout vec2 uv;\n"
@@ -24,7 +23,7 @@ TEST(hlsl_texcube) {
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
         "in vec4 color;\nin vec2 uv;\nout vec4 frag_color;\n"
         "void main() { frag_color = texture(sampler2D(tex, smp), uv) * color; }\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(SLANG_HLSL4) | SLANG_BIT(H5)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4) | _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "vs", "cbuffer vs_params : register(b0)\n{\n    row_major float4x4 ");
     T_SRC_HAS(H5, "vs", "_mvp : packoffset(c0);\n");
     T_SRC_HAS(H5, "vs", "    float4 pos : TEXCOORD0;\n    float4 color0 : TEXCOORD1;\n    float2 texcoord0 : TEXCOORD2;\n");
@@ -35,29 +34,29 @@ TEST(hlsl_texcube) {
     T_SRC_HAS(H5, "fs", "Texture2D<float4> tex : register(t0);\nSamplerState smp : register(s0);\n");
     T_SRC_HAS(H5, "fs", "    float4 frag_color : SV_Target0;\n");
     T_SRC_HAS(H5, "fs", "tex.Sample(smp, stage_input.uv) * stage_input.color;\n");
-    T_SRC_HAS(SLANG_HLSL4, "fs", "tex.Sample(smp, stage_input.uv)");
-    T_ASSERT(pipe_src_valid(&p));
+    T_SRC_HAS(_SKCC_SLANG_HLSL4, "fs", "tex.Sample(smp, stage_input.uv)");
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_cbuffer_offsets) {
     // std140 offsets as packoffset: a 0, b 16, c 28, d 32, e 48
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         "@vs vs\n"
         "layout(binding=1) uniform params { float a; vec3 b; float c; vec2 d; vec4 e[2]; };\n"
         "void main() { gl_Position = vec4(b, a + c) + vec4(d, d) + e[1]; }\n"
         "@end\n"
-        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "vs", "cbuffer params : register(b1)\n");
     T_SRC_HAS(H5, "vs", "_a : packoffset(c0);\n");
     T_SRC_HAS(H5, "vs", "_b : packoffset(c1);\n");
     T_SRC_HAS(H5, "vs", "_c : packoffset(c1.w);\n");
     T_SRC_HAS(H5, "vs", "_d : packoffset(c2);\n");
     T_SRC_HAS(H5, "vs", "_e[2] : packoffset(c3);\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_storage_buffers) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         "@cs cs\n"
         "layout(local_size_x=64) in;\n"
         "struct particle { vec2 pos; vec2 vel; };\n"
@@ -71,7 +70,7 @@ TEST(hlsl_storage_buffers) {
         "    prt_out[i].vel.y = float(prt_in.length());\n"
         "}\n"
         "@end\n"
-        "@program p cs\n", SLANG_BIT(H5)), "");
+        "@program p cs\n", _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "cs", "ByteAddressBuffer ");
     T_SRC_HAS(H5, "cs", "RWByteAddressBuffer ");
     T_SRC_HAS(H5, "cs", " : register(u0);\n");
@@ -81,33 +80,33 @@ TEST(hlsl_storage_buffers) {
     T_SRC_HAS(H5, "cs", ".Load2(");
     T_SRC_HAS(H5, "cs", ".Store2(");
     T_SRC_HAS(H5, "cs", ".GetDimensions(");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
     // hlsl4 has no compute shaders: a warning, the code is written (as sokol-shdc)
-    T_EQ_CSTR(gen("@cs cs\nlayout(local_size_x=64) in;\nvoid main() {}\n@end\n@program p cs\n", SLANG_BIT(SLANG_HLSL4)), "");
-    T_ASSERT(pipe_has_warning(&p, "compute shaders is not supported by hlsl4"));
-    T_SRC_HAS(SLANG_HLSL4, "cs", "[numthreads(64, 1, 1)]");
+    T_EQ_CSTR(hlsl_gen("@cs cs\nlayout(local_size_x=64) in;\nvoid main() {}\n@end\n@program p cs\n", _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4)), "");
+    T_ASSERT(pipe_has_warning(&tp, "compute shaders is not supported by hlsl4"));
+    T_SRC_HAS(_SKCC_SLANG_HLSL4, "cs", "[numthreads(64, 1, 1)]");
 }
 
 TEST(hlsl_vertex_pull) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         "@vs vs\n"
         "struct vtx { vec4 pos; vec4 color; };\n"
         "layout(binding=0) readonly buffer ssbo { vtx v[]; };\n"
         "out vec4 color;\n"
         "void main() { gl_Position = v[gl_VertexIndex].pos; color = v[gl_VertexIndex].color; }\n"
         "@end\n"
-        "@fs fs\nin vec4 color;\nout vec4 c;\nvoid main() { c = color; }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@fs fs\nin vec4 color;\nout vec4 c;\nvoid main() { c = color; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "vs", "    uint gl_VertexIndex : SV_VertexID;\n");
     T_SRC_HAS(H5, "vs", ".Load4(int(stage_input.gl_VertexIndex) * 32 + 16)");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_fragment_builtins) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         TRIVIAL_VS
         "@fs fs\nout vec4 c;\n"
         "void main() { c = gl_FragCoord * float(gl_SampleMaskIn[0]); gl_SampleMask[0] = 1; gl_FragDepth = 0.5; }\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "fs", "    float4 gl_FragCoord : SV_Position;\n");
     T_SRC_HAS(H5, "fs", "    uint gl_SampleMaskIn : SV_Coverage;\n");
     T_SRC_HAS(H5, "fs", "    uint gl_SampleMask : SV_Coverage;\n");
@@ -115,19 +114,19 @@ TEST(hlsl_fragment_builtins) {
     T_SRC_HAS(H5, "fs", "stage_input.gl_FragCoord.w = 1.0 / stage_input.gl_FragCoord.w;\n");
     T_SRC_HAS(H5, "fs", "int gl_SampleMaskIn[1] = { int(stage_input.gl_SampleMaskIn) };\n");
     T_SRC_HAS(H5, "fs", "stage_output.gl_SampleMask = uint(gl_SampleMask[0]);\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_vertex_options) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         "@vs vs\n@hlsl_options flip_vert_y fixup_clipspace\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
-        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "vs", "stage_output.gl_Position.z = (stage_output.gl_Position.z + stage_output.gl_Position.w) * 0.5;\n");
     T_SRC_HAS(H5, "vs", "stage_output.gl_Position.y = -stage_output.gl_Position.y;\n    return stage_output;\n");
 }
 
 TEST(hlsl_shadow_and_queries) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         TRIVIAL_VS
         "@fs fs\n"
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
@@ -138,18 +137,18 @@ TEST(hlsl_shadow_and_queries) {
         "    ivec2 sz = textureSize(sampler2D(img, pnt), 0);\n"
         "    c = vec4(s) + texelFetch(sampler2D(img, pnt), sz / 2, 0) + textureLod(sampler2D(img, pnt), vec2(0.5), 1.0);\n"
         "}\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "fs", "SamplerComparisonState smp : register(s0);\n");
     T_SRC_HAS(H5, "fs", "tex.SampleCmp(smp, ");
     T_SRC_HAS(H5, "fs", "img.GetDimensions(0, _w, _h, _n);");
     T_SRC_HAS(H5, "fs", "img.Load(int3(");
     T_SRC_HAS(H5, "fs", "img.SampleLevel(pnt, ");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_names_and_math) {
     // keywords as names, GLSL mod(), sign(), packing, matrix times vector
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         TRIVIAL_VS
         "@fs fs\n"
         "layout(binding=0) uniform params { vec4 v; mat3 m; int packed; };\n"
@@ -160,43 +159,43 @@ TEST(hlsl_names_and_math) {
         "    float point = mod(v.x, v.y);\n"
         "    c = vec4(m * v.xyz, point + s.texture + s.line.y) + sign(v) + unpackUnorm4x8(uint(packed));\n"
         "}\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "fs", "    float _texture;\n    float2 line_;\n");
     T_SRC_HAS(H5, "fs", "floor(");
     T_SRC_HAS(H5, "fs", "float4(sign(");
     T_SRC_HAS(H5, "fs", "mul(");
     T_SRC_HAS(H5, "fs", "/ 255.0");
     T_SRC_HAS_NOT(H5, "fs", "float point ");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_dual_source) {
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(location=0, index=0) out vec4 c0;\nlayout(location=0, index=1) out vec4 c1;\n"
-        "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "void main() { c0 = vec4(1.0); c1 = vec4(0.5); }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "fs", "    float4 c0 : SV_Target0;\n    float4 c1 : SV_Target1;\n");
 }
 
 TEST(hlsl_discard_return) {
     // each path of an entry point with an output struct returns it
-    T_EQ_CSTR(gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
-        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+    T_EQ_CSTR(hlsl_gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { if (v.x > 0.5) { c = v; return; } discard; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "fs", "discard;\n    return stage_output;\n}\n");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 TEST(hlsl_cbuffer_member_names) {
     // a global named like a flat cbuffer member gets another name
-    T_EQ_CSTR(gen(
+    T_EQ_CSTR(hlsl_gen(
         TRIVIAL_VS
         "@fs fs\nlayout(binding=0) uniform fs_params { vec4 color; int n; } p;\nout vec4 c;\nvec4 p_color;\n"
         "void main() { p_color = vec4(0.0); for (int i = 0; i < p.n; i++) { p_color += p.color; } c = p_color; }\n"
-        "@end\n" PROG_TAIL, SLANG_BIT(H5)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "fs", "    float4 p_color : packoffset(c0);\n");
     T_SRC_HAS_NOT(H5, "fs", "static float4 p_color;");
     T_SRC_HAS_NOT(H5, "fs", "p_color + p_color;");
-    T_ASSERT(pipe_src_valid(&p));
+    T_ASSERT(pipe_src_valid(&tp));
 }
 
 void suite_back_hlsl(void) {
@@ -212,3 +211,8 @@ void suite_back_hlsl(void) {
     RUN(hlsl_discard_return);
     RUN(hlsl_cbuffer_member_names);
 }
+
+// unity build: macros are local to this file
+#undef H5
+#undef PROG_TAIL
+#undef TRIVIAL_VS

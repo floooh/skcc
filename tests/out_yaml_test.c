@@ -3,13 +3,11 @@
 #include "test.h"
 #include "pipe.h"
 #include "out/yaml.h"
-#include "base/fs.h"
 
-static pipe_t p;
 
 #define YAML_OUT SKCC_TEST_DIR "/../.fibs/skcc-yaml-test"
 
-static const char* src =
+static const char* yaml_src =
     "@module tc\n"
     "@const int num 3\n"
     "@vs vs\n"
@@ -27,12 +25,12 @@ static const char* src =
 #define T_YAML_HAS(s, text) T_ASSERT(pipe_has(s, text))
 
 TEST(yaml_keys) {
-    const uint32_t slangs = SLANG_BIT(SLANG_GLSL430) | SLANG_BIT(SLANG_HLSL5) | SLANG_BIT(SLANG_METAL_MACOS);
-    T_EQ_CSTR(pipe_run(&p, src, slangs, PIPE_BACKEND), "");
-    out_desc_t d = pipe_out_desc(&p, slangs, "x");
+    const uint32_t slangs = _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL430) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5) | _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_MACOS);
+    T_EQ_CSTR(pipe_run(&tp, yaml_src, slangs, PIPE_BACKEND), "");
+    out_desc_t d = pipe_out_desc(&tp, slangs, "x");
     d.reflection = true;
-    str_t y = out_yaml(t_arena(), &d);
-    T_ASSERT(str_starts_with(y, STR("shaders:\n  -\n    slang: glsl430\n    programs:\n      -\n        name: texcube\n")));
+    _skcc_str_t y = out_yaml(t_arena(), &d);
+    T_ASSERT(_skcc_str_starts_with(y, _SKCC_STR("shaders:\n  -\n    slang: glsl430\n    programs:\n      -\n        name: texcube\n")));
     T_YAML_HAS(y, "        vertex_func:\n          path: x_tc_texcube_glsl430_vertex.glsl\n          is_binary: false\n          entry_point: main\n");
     T_YAML_HAS(y, "          entry_point: main0\n");
     T_YAML_HAS(y, "          d3d11_target: ps_5_0\n");
@@ -53,25 +51,25 @@ TEST(yaml_keys) {
 
 // --x-stop-after reflect: no sources and no stage reflection
 TEST(yaml_no_sources) {
-    T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_SPIRV_VK), PIPE_REFLECT), "");
-    out_desc_t d = pipe_out_desc(&p, SLANG_BIT(SLANG_SPIRV_VK), "out");
+    T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_REFLECT), "");
+    out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), "out");
     d.sources = 0;
     d.stages = 0;
     d.num_snippets = 0;
-    str_t y = out_yaml(t_arena(), &d);
+    _skcc_str_t y = out_yaml(t_arena(), &d);
     T_YAML_HAS(y, "          path: out_tc_texcube_spirv_vk_vertex\n          is_binary: true\n");
 }
 
 TEST(yaml_files) {
-    T_EQ_CSTR(pipe_run(&p, src, SLANG_BIT(SLANG_SPIRV_VK), PIPE_BACKEND), "");
-    out_desc_t d = pipe_out_desc(&p, SLANG_BIT(SLANG_SPIRV_VK), YAML_OUT);
-    T_ASSERT(out_bare_yaml(t_arena(), &p.diag, &d));
-    str_t text;
-    T_ASSERT(fs_read_file(t_arena(), STR(YAML_OUT "_tc_reflection.yaml"), &text));
+    T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_BACKEND), "");
+    out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), YAML_OUT);
+    T_ASSERT(out_bare_yaml(t_arena(), &tp.diag, &d));
+    _skcc_str_t text;
+    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_reflection.yaml"), &text));
     T_YAML_HAS(text, "_tc_texcube_spirv_vk_fragment\n          is_binary: true\n");
     T_YAML_HAS(text, "spirv_set0_binding_n: 0\n");
     T_ASSERT(!pipe_has(text, "members:"));
-    T_ASSERT(fs_read_file(t_arena(), STR(YAML_OUT "_tc_texcube_spirv_vk_vertex"), &text));
+    T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_texcube_spirv_vk_vertex"), &text));
     T_ASSERT((text.len > 4) && ((uint8_t)text.ptr[0] == 0x03) && ((uint8_t)text.ptr[3] == 0x07));
 }
 
@@ -80,3 +78,7 @@ void suite_out_yaml(void) {
     RUN(yaml_no_sources);
     RUN(yaml_files);
 }
+
+// unity build: macros are local to this file
+#undef YAML_OUT
+#undef T_YAML_HAS

@@ -5,6 +5,6 @@
 #include "out/out.h"
 
 // the reflection YAML text (as sokol-shdc -f bare_yaml), stages may be NULL
-str_t out_yaml(arena_t* a, const out_desc_t* desc);
+_skcc_str_t out_yaml(_skcc_arena_t* a, const out_desc_t* desc);
 // bare files and "<output>_<module_>reflection.yaml", false on a write error
-bool out_bare_yaml(arena_t* a, diag_t* d, const out_desc_t* desc);
+bool out_bare_yaml(_skcc_arena_t* a, _skcc_diag_t* d, const out_desc_t* desc);

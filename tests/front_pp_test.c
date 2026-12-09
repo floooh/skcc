@@ -1,24 +1,22 @@
 // LLM maintained
 #include "test.h"
-#include "front/pp.h"
 
-static diag_t diag;
 
 // preprocess, return the output as text (one line per source line)
-static str_t pp(const char* src, bool* ok) {
-    diag_init(&diag, t_arena());
-    token_arr_t raw = { 0 };
-    token_arr_t out = { 0 };
-    *ok = lex_run(t_arena(), &diag, str_from_cstr(src), 0, 0, &raw);
-    *ok = *ok && pp_run(t_arena(), &diag, &raw, &out);
-    strbuf_t sb;
-    sb_init(&sb, t_arena());
-    lex_dump_text(&out, &sb);
-    return str_trim(sb_str(&sb));
+static _skcc_str_t pp(const char* src, bool* ok) {
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_token_arr_t raw = { 0 };
+    _skcc_token_arr_t out = { 0 };
+    *ok = _skcc_lex_run(t_arena(), &diag, _skcc_str_from_cstr(src), 0, 0, &raw);
+    *ok = *ok && _skcc_pp_run(t_arena(), &diag, &raw, &out);
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_lex_dump_text(&out, &sb);
+    return _skcc_str_trim(_skcc_sb_str(&sb));
 }
 
-static str_t first_error(void) {
-    return (diag.msgs.len > 0) ? diag.msgs.items[0].msg : STR("");
+static _skcc_str_t pp_first_error(void) {
+    return (diag.msgs.len > 0) ? diag.msgs.items[0].msg : _SKCC_STR("");
 }
 
 TEST(pp_object_macro) {
@@ -78,7 +76,7 @@ TEST(pp_undef_and_redefine) {
     T_ASSERT(ok);
     pp("#define X 1\n#define X 2\n", &ok);
     T_ASSERT(!ok);
-    T_EQ_CSTR(first_error(), "macro 'X' redefined");
+    T_EQ_CSTR(pp_first_error(), "macro 'X' redefined");
 }
 
 TEST(pp_directive_after_expansion) {
@@ -88,16 +86,16 @@ TEST(pp_directive_after_expansion) {
 }
 
 TEST(pp_line_macro_and_locs) {
-    diag_init(&diag, t_arena());
-    token_arr_t raw = { 0 };
-    token_arr_t out = { 0 };
-    T_ASSERT(lex_run(t_arena(), &diag, STR("#define N 4\n\nx N __LINE__\n"), 0, 0, &raw));
-    T_ASSERT(pp_run(t_arena(), &diag, &raw, &out));
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_token_arr_t raw = { 0 };
+    _skcc_token_arr_t out = { 0 };
+    T_ASSERT(_skcc_lex_run(t_arena(), &diag, _SKCC_STR("#define N 4\n\nx N __LINE__\n"), 0, 0, &raw));
+    T_ASSERT(_skcc_pp_run(t_arena(), &diag, &raw, &out));
     T_EQ_INT(out.len, 4);
     T_EQ_CSTR(out.items[1].text, "4");
     T_EQ_INT(out.items[1].loc.line, 3);
     T_EQ_CSTR(out.items[2].text, "3");
-    T_EQ_INT(out.items[3].kind, TOK_EOF);
+    T_EQ_INT(out.items[3].kind, _SKCC_TOK_EOF);
 }
 
 TEST(pp_errors) {
@@ -125,11 +123,11 @@ TEST(pp_errors) {
         { "#if 1 / 0\n#endif\n", "division by zero in #if" },
         { "#undef __VERSION__\n", "predefined macro '__VERSION__' can't be changed" },
     };
-    for (int i = 0; i < SKCC_COUNTOF(cases); i++) {
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
         bool ok;
         pp(cases[i].src, &ok);
         T_ASSERT(!ok);
-        T_EQ_CSTR(first_error(), cases[i].error);
+        T_EQ_CSTR(pp_first_error(), cases[i].error);
     }
 }
 
@@ -151,11 +149,11 @@ TEST(pp_token_pasting) {
 }
 
 TEST(pp_line_directive) {
-    diag_init(&diag, t_arena());
-    token_arr_t raw = { 0 };
-    token_arr_t out = { 0 };
-    T_ASSERT(lex_run(t_arena(), &diag, STR("a\n#line 100 5\nb __LINE__ __FILE__\nc\n"), 0, 0, &raw));
-    T_ASSERT(pp_run(t_arena(), &diag, &raw, &out));
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_token_arr_t raw = { 0 };
+    _skcc_token_arr_t out = { 0 };
+    T_ASSERT(_skcc_lex_run(t_arena(), &diag, _SKCC_STR("a\n#line 100 5\nb __LINE__ __FILE__\nc\n"), 0, 0, &raw));
+    T_ASSERT(_skcc_pp_run(t_arena(), &diag, &raw, &out));
     T_EQ_INT(out.items[0].loc.line, 1);
     T_EQ_CSTR(out.items[1].text, "b");
     T_EQ_INT(out.items[1].loc.line, 100);
@@ -163,11 +161,11 @@ TEST(pp_line_directive) {
     T_EQ_CSTR(out.items[3].text, "5");
     T_EQ_INT(out.items[4].loc.line, 101);
     // errors after #line use the new numbers
-    diag_init(&diag, t_arena());
+    _skcc_diag_init(&diag, t_arena());
     raw.len = 0;
     out.len = 0;
-    T_ASSERT(lex_run(t_arena(), &diag, STR("#line 50\n#error x\n"), 0, 0, &raw));
-    T_ASSERT(!pp_run(t_arena(), &diag, &raw, &out));
+    T_ASSERT(_skcc_lex_run(t_arena(), &diag, _SKCC_STR("#line 50\n#error x\n"), 0, 0, &raw));
+    T_ASSERT(!_skcc_pp_run(t_arena(), &diag, &raw, &out));
     T_EQ_INT(diag.msgs.items[0].loc.line, 50);
 }
 
@@ -179,7 +177,7 @@ TEST(pp_extensions) {
     T_EQ_CSTR(pp("#extension GL_EXT_foo : enable\nx\n", &ok), "x");
     T_ASSERT(ok);
     T_EQ_INT(diag.msgs.len, 1);
-    T_EQ_INT(diag.msgs.items[0].kind, DIAG_WARNING);
+    T_EQ_INT(diag.msgs.items[0].kind, _SKCC_DIAG_WARNING);
     T_EQ_CSTR(pp("#ifdef GL_ARB_gpu_shader5\nyes\n#endif\n#if VULKAN == 100 && GL_core_profile\nvk\n#endif\n", &ok), "yes\nvk");
 }
 

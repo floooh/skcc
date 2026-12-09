@@ -2,210 +2,206 @@
 // Semantic analysis tests: one test per rule area of
 // doc/spec/03-glsl-language.md (Semantic analysis).
 #include "test.h"
-#include "front/sema.h"
-#include "front/parse.h"
-#include "front/pp.h"
 
-static diag_t diag;
-static sema_t sema;
+static _skcc_sema_t sema_sema;
 
 // first error message, or "" when there is none
-static str_t first_error(void) {
+static _skcc_str_t sema_first_error(void) {
     for (int i = 0; i < diag.msgs.len; i++) {
-        if (diag.msgs.items[i].kind == DIAG_ERROR) {
+        if (diag.msgs.items[i].kind == _SKCC_DIAG_ERROR) {
             return diag.msgs.items[i].msg;
         }
     }
-    return STR("");
+    return _SKCC_STR("");
 }
 
 // lex + pp + parse + sema for a stage, returns the first error or ""
-static str_t compile(stage_t stage, const char* src) {
-    diag_init(&diag, t_arena());
-    token_arr_t raw = { 0 };
-    token_arr_t toks = { 0 };
-    lex_run(t_arena(), &diag, str_from_cstr(src), 0, 0, &raw);
-    pp_run(t_arena(), &diag, &raw, &toks);
-    lex_classify_keywords(&toks);
-    ast_node_t* root = parse_run(t_arena(), &diag, &toks);
+static _skcc_str_t compile(_skcc_stage_t stage, const char* src) {
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_token_arr_t raw = { 0 };
+    _skcc_token_arr_t toks = { 0 };
+    _skcc_lex_run(t_arena(), &diag, _skcc_str_from_cstr(src), 0, 0, &raw);
+    _skcc_pp_run(t_arena(), &diag, &raw, &toks);
+    _skcc_lex_classify_keywords(&toks);
+    _skcc_ast_node_t* root = _skcc_parse_run(t_arena(), &diag, &toks);
     if (diag.num_errors > 0) {
-        return str_fmt(t_arena(), "parse: %.*s", STR_ARG(first_error()));
+        return _skcc_str_fmt(t_arena(), "parse: %.*s", _SKCC_STR_ARG(sema_first_error()));
     }
-    sema_run(&sema, t_arena(), &diag, root, stage);
-    return first_error();
+    _skcc_sema_run(&sema_sema, t_arena(), &diag, root, stage);
+    return sema_first_error();
 }
 
-static str_t fs(const char* src) {
-    return compile(STAGE_FS, src);
+static _skcc_str_t fs(const char* src) {
+    return compile(_SKCC_STAGE_FS, src);
 }
 
-static str_t vs(const char* src) {
-    return compile(STAGE_VS, src);
+static _skcc_str_t vs(const char* src) {
+    return compile(_SKCC_STAGE_VS, src);
 }
 
-static str_t cs(const char* src) {
-    return compile(STAGE_CS, src);
+static _skcc_str_t cs(const char* src) {
+    return compile(_SKCC_STAGE_CS, src);
 }
 
 // type of the last expression statement in main(), with its folded value:
 // "int = 3", "vec4", or "error: <message>"
-static str_t expr_in(stage_t stage, const char* decls, const char* expr) {
-    str_t src = str_fmt(t_arena(), "%s\nvoid main() {\n%s;\n}\n", decls, expr);
-    str_t err = compile(stage, src.ptr);
+static _skcc_str_t expr_in(_skcc_stage_t stage, const char* decls, const char* sema_expr) {
+    _skcc_str_t src = _skcc_str_fmt(t_arena(), "%s\nvoid main() {\n%s;\n}\n", decls, sema_expr);
+    _skcc_str_t err = compile(stage, src.ptr);
     if (err.len > 0) {
-        return str_fmt(t_arena(), "error: %.*s", STR_ARG(err));
+        return _skcc_str_fmt(t_arena(), "error: %.*s", _SKCC_STR_ARG(err));
     }
-    const ast_node_t* body = 0;
-    for (int i = 0; i < sema.root->list.len; i++) {
-        const ast_node_t* n = sema.root->list.items[i];
-        if ((n->kind == AST_FUNC) && str_eq_cstr(n->name, "main") && n->b) {
+    const _skcc_ast_node_t* body = 0;
+    for (int i = 0; i < sema_sema.root->list.len; i++) {
+        const _skcc_ast_node_t* n = sema_sema.root->list.items[i];
+        if ((n->kind == _SKCC_AST_FUNC) && _skcc_str_eq_cstr(n->name, "main") && n->b) {
             body = n->b;
         }
     }
     SKCC_ASSERT(body);
-    const ast_node_t* e = arr_last(&body->list)->a;
-    strbuf_t sb;
-    sb_init(&sb, t_arena());
-    types_put_name(&sb, e->ty);
+    const _skcc_ast_node_t* e = _skcc_arr_last(&body->list)->a;
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_types_put_name(&sb, e->ty);
     if (e->cval) {
-        sb_puts(&sb, " = ");
-        types_put_const(&sb, e->cval);
+        _skcc_sb_puts(&sb, " = ");
+        _skcc_types_put_const(&sb, e->cval);
     }
-    return sb_str(&sb);
+    return _skcc_sb_str(&sb);
 }
 
-static str_t expr(const char* decls, const char* e) {
-    return expr_in(STAGE_FS, decls, e);
+static _skcc_str_t sema_expr(const char* decls, const char* e) {
+    return expr_in(_SKCC_STAGE_FS, decls, e);
 }
 
 // member offsets of the first block global: "a=0 b=16 ..."
-static str_t block_offsets(void) {
-    strbuf_t sb;
-    sb_init(&sb, t_arena());
-    for (int i = 0; i < sema.globals.len; i++) {
-        const type_t* t = sema.globals.items[i]->type;
+static _skcc_str_t block_offsets(void) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (int i = 0; i < sema_sema.globals.len; i++) {
+        const _skcc_type_t* t = sema_sema.globals.items[i]->type;
         if (t->is_block) {
             for (int m = 0; m < t->num_members; m++) {
-                sb_printf(&sb, "%s%.*s=%d", (m > 0) ? " " : "", STR_ARG(t->members[m].name), t->members[m].offset);
+                _skcc_sb_printf(&sb, "%s%.*s=%d", (m > 0) ? " " : "", _SKCC_STR_ARG(t->members[m].name), t->members[m].offset);
             }
             break;
         }
     }
-    return sb_str(&sb);
+    return _skcc_sb_str(&sb);
 }
 
-static const sym_t* global_sym(const char* name) {
-    for (int i = 0; i < sema.globals.len; i++) {
-        if (str_eq_cstr(sema.globals.items[i]->name, name)) {
-            return sema.globals.items[i];
+static const _skcc_sym_t* global_sym(const char* name) {
+    for (int i = 0; i < sema_sema.globals.len; i++) {
+        if (_skcc_str_eq_cstr(sema_sema.globals.items[i]->name, name)) {
+            return sema_sema.globals.items[i];
         }
     }
     return 0;
 }
 
-static str_t global_type(const char* name) {
-    const sym_t* sym = global_sym(name);
-    return sym ? types_name(t_arena(), sym->type) : STR("<none>");
+static _skcc_str_t global_type(const char* name) {
+    const _skcc_sym_t* sym = global_sym(name);
+    return sym ? _skcc_types_name(t_arena(), sym->type) : _SKCC_STR("<none>");
 }
 
 TEST(sema_literals) {
-    T_EQ_CSTR(expr("", "1"), "int = 1");
-    T_EQ_CSTR(expr("", "1u"), "uint = 1u");
-    T_EQ_CSTR(expr("", "1.5"), "float = 1.5");
-    T_EQ_CSTR(expr("", "2.0lf"), "double = 2.0lf");
-    T_EQ_CSTR(expr("", "0x10"), "int = 16");
-    T_EQ_CSTR(expr("", "010"), "int = 8");
-    T_EQ_CSTR(expr("", "0xFFFFFFFF"), "int = -1");
-    T_EQ_CSTR(expr("", "true"), "bool = true");
-    T_EQ_CSTR(expr("", "0x100000000"), "error: integer literal '0x100000000' does not fit in 32 bits");
+    T_EQ_CSTR(sema_expr("", "1"), "int = 1");
+    T_EQ_CSTR(sema_expr("", "1u"), "uint = 1u");
+    T_EQ_CSTR(sema_expr("", "1.5"), "float = 1.5");
+    T_EQ_CSTR(sema_expr("", "2.0lf"), "double = 2.0lf");
+    T_EQ_CSTR(sema_expr("", "0x10"), "int = 16");
+    T_EQ_CSTR(sema_expr("", "010"), "int = 8");
+    T_EQ_CSTR(sema_expr("", "0xFFFFFFFF"), "int = -1");
+    T_EQ_CSTR(sema_expr("", "true"), "bool = true");
+    T_EQ_CSTR(sema_expr("", "0x100000000"), "error: integer literal '0x100000000' does not fit in 32 bits");
 }
 
 TEST(sema_operators) {
-    T_EQ_CSTR(expr("", "1 + 2.0"), "float = 3.0");
-    T_EQ_CSTR(expr("", "7 / 2"), "int = 3");
-    T_EQ_CSTR(expr("", "-7 % 3"), "int = -1");
-    T_EQ_CSTR(expr("", "1u + 1"), "uint = 2u");
-    T_EQ_CSTR(expr("", "1 << 3u"), "int = 8");
-    T_EQ_CSTR(expr("", "-8 >> 1"), "int = -4");
-    T_EQ_CSTR(expr("", "5 & 3"), "int = 1");
-    T_EQ_CSTR(expr("", "~0u"), "uint = 4294967295u");
-    T_EQ_CSTR(expr("", "ivec2(1) + uvec2(1)"), "uvec2 = uvec2(2u, 2u)");
-    T_EQ_CSTR(expr("", "vec3(1.0) * 2"), "vec3 = vec3(2.0, 2.0, 2.0)");
-    T_EQ_CSTR(expr("", "-ivec2(1, 2)"), "ivec2 = ivec2(-1, -2)");
-    T_EQ_CSTR(expr("", "1 < 2.0"), "bool = true");
-    T_EQ_CSTR(expr("", "vec2(1) == vec2(1.0)"), "bool = true");
-    T_EQ_CSTR(expr("", "true ^^ false"), "bool = true");
-    T_EQ_CSTR(expr("", "!true"), "bool = false");
-    T_EQ_CSTR(expr("", "1 / 0"), "int = 2147483647");
-    T_EQ_CSTR(expr("", "true ? 1 : 2.0"), "float = 1.0");
-    T_EQ_CSTR(expr("float a; float b;", "a = b, 2"), "int");
+    T_EQ_CSTR(sema_expr("", "1 + 2.0"), "float = 3.0");
+    T_EQ_CSTR(sema_expr("", "7 / 2"), "int = 3");
+    T_EQ_CSTR(sema_expr("", "-7 % 3"), "int = -1");
+    T_EQ_CSTR(sema_expr("", "1u + 1"), "uint = 2u");
+    T_EQ_CSTR(sema_expr("", "1 << 3u"), "int = 8");
+    T_EQ_CSTR(sema_expr("", "-8 >> 1"), "int = -4");
+    T_EQ_CSTR(sema_expr("", "5 & 3"), "int = 1");
+    T_EQ_CSTR(sema_expr("", "~0u"), "uint = 4294967295u");
+    T_EQ_CSTR(sema_expr("", "ivec2(1) + uvec2(1)"), "uvec2 = uvec2(2u, 2u)");
+    T_EQ_CSTR(sema_expr("", "vec3(1.0) * 2"), "vec3 = vec3(2.0, 2.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "-ivec2(1, 2)"), "ivec2 = ivec2(-1, -2)");
+    T_EQ_CSTR(sema_expr("", "1 < 2.0"), "bool = true");
+    T_EQ_CSTR(sema_expr("", "vec2(1) == vec2(1.0)"), "bool = true");
+    T_EQ_CSTR(sema_expr("", "true ^^ false"), "bool = true");
+    T_EQ_CSTR(sema_expr("", "!true"), "bool = false");
+    T_EQ_CSTR(sema_expr("", "1 / 0"), "int = 2147483647");
+    T_EQ_CSTR(sema_expr("", "true ? 1 : 2.0"), "float = 1.0");
+    T_EQ_CSTR(sema_expr("float a; float b;", "a = b, 2"), "int");
     // matrices
-    T_EQ_CSTR(expr("", "mat2(1.0) * vec2(1, 2)"), "vec2 = vec2(1.0, 2.0)");
-    T_EQ_CSTR(expr("", "vec2(1, 2) * mat2(2.0)"), "vec2 = vec2(2.0, 4.0)");
-    T_EQ_CSTR(expr("", "mat2(1, 2, 3, 4) * mat2(5, 6, 7, 8)"), "mat2 = mat2(23.0, 34.0, 31.0, 46.0)");
-    T_EQ_CSTR(expr("mat2x3 a; mat4x2 b;", "a * b"), "mat4x3");
-    T_EQ_CSTR(expr("mat3 m;", "m + 1.0"), "mat3");
+    T_EQ_CSTR(sema_expr("", "mat2(1.0) * vec2(1, 2)"), "vec2 = vec2(1.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "vec2(1, 2) * mat2(2.0)"), "vec2 = vec2(2.0, 4.0)");
+    T_EQ_CSTR(sema_expr("", "mat2(1, 2, 3, 4) * mat2(5, 6, 7, 8)"), "mat2 = mat2(23.0, 34.0, 31.0, 46.0)");
+    T_EQ_CSTR(sema_expr("mat2x3 a; mat4x2 b;", "a * b"), "mat4x3");
+    T_EQ_CSTR(sema_expr("mat3 m;", "m + 1.0"), "mat3");
     // errors
-    T_EQ_CSTR(expr("", "vec2(1) + vec3(1)"), "error: invalid operands to '+': 'vec2' and 'vec3'");
-    T_EQ_CSTR(expr("", "1.0 % 2.0"), "error: invalid operands to '%': 'float' and 'float'");
-    T_EQ_CSTR(expr("", "true + 1"), "error: invalid operands to '+': 'bool' and 'int'");
-    T_EQ_CSTR(expr("", "1 && true"), "error: invalid operands to '&&': 'int' and 'bool'");
-    T_EQ_CSTR(expr("mat2 m; vec3 v;", "m * v"), "error: invalid operands to '*': 'mat2' and 'vec3'");
-    T_EQ_CSTR(expr("", "1 ? 1 : 2"), "error: condition of '?:' must be a bool, not 'int'");
-    T_EQ_CSTR(expr("", "-true"), "error: invalid operand to '-': 'bool'");
+    T_EQ_CSTR(sema_expr("", "vec2(1) + vec3(1)"), "error: invalid operands to '+': 'vec2' and 'vec3'");
+    T_EQ_CSTR(sema_expr("", "1.0 % 2.0"), "error: invalid operands to '%': 'float' and 'float'");
+    T_EQ_CSTR(sema_expr("", "true + 1"), "error: invalid operands to '+': 'bool' and 'int'");
+    T_EQ_CSTR(sema_expr("", "1 && true"), "error: invalid operands to '&&': 'int' and 'bool'");
+    T_EQ_CSTR(sema_expr("mat2 m; vec3 v;", "m * v"), "error: invalid operands to '*': 'mat2' and 'vec3'");
+    T_EQ_CSTR(sema_expr("", "1 ? 1 : 2"), "error: condition of '?:' must be a bool, not 'int'");
+    T_EQ_CSTR(sema_expr("", "-true"), "error: invalid operand to '-': 'bool'");
 }
 
 TEST(sema_assignment) {
-    T_EQ_CSTR(expr("float f;", "f = 1"), "float");
-    T_EQ_CSTR(expr("vec3 v;", "v *= mat3(1.0)"), "vec3");
-    T_EQ_CSTR(expr("vec3 v;", "v *= 2"), "vec3");
-    T_EQ_CSTR(expr("int i;", "i = 1.0"), "error: can't convert 'float' to 'int' in assignment");
-    T_EQ_CSTR(expr("float f;", "f += vec2(1)"), "error: invalid operands to '+=': 'float' and 'vec2'");
-    T_EQ_CSTR(expr("int i;", "i += 1.0"), "error: invalid operands to '+=': 'int' and 'float'");
-    T_EQ_CSTR(expr("const int c = 1;", "c = 2"), "error: assignment: can't write to const variable 'c'");
-    T_EQ_CSTR(expr("in vec4 p;", "p = vec4(1)"), "error: assignment: can't write to input 'p'");
-    T_EQ_CSTR(expr("vec2 v;", "v.xx = vec2(1)"), "error: assignment: swizzle with repeated components is not an l-value");
-    T_EQ_CSTR(expr("vec2 v;", "v.yx = vec2(1)"), "vec2");
-    T_EQ_CSTR(expr("", "1 = 2"), "error: assignment needs an l-value");
-    T_EQ_CSTR(expr("int i;", "i++"), "int");
-    T_EQ_CSTR(expr("", "++1"), "error: '++' needs an l-value");
-    T_EQ_CSTR(expr("layout(binding=0) uniform U { float a; } u;", "u.a = 1.0"), "error: assignment: can't write to uniform 'u'");
-    T_EQ_CSTR(expr("layout(binding=0) buffer B { readonly float a; float b; } bb;", "bb.a = 1.0"), "error: assignment: member 'a' is readonly");
-    T_EQ_CSTR(expr("layout(binding=0) buffer B { readonly float a; float b; } bb;", "bb.b = 1.0"), "float");
-    T_EQ_CSTR(expr("layout(binding=0) readonly buffer B { float a; };", "a = 1.0"), "error: assignment: can't write to readonly variable 'a'");
+    T_EQ_CSTR(sema_expr("float f;", "f = 1"), "float");
+    T_EQ_CSTR(sema_expr("vec3 v;", "v *= mat3(1.0)"), "vec3");
+    T_EQ_CSTR(sema_expr("vec3 v;", "v *= 2"), "vec3");
+    T_EQ_CSTR(sema_expr("int i;", "i = 1.0"), "error: can't convert 'float' to 'int' in assignment");
+    T_EQ_CSTR(sema_expr("float f;", "f += vec2(1)"), "error: invalid operands to '+=': 'float' and 'vec2'");
+    T_EQ_CSTR(sema_expr("int i;", "i += 1.0"), "error: invalid operands to '+=': 'int' and 'float'");
+    T_EQ_CSTR(sema_expr("const int c = 1;", "c = 2"), "error: assignment: can't write to const variable 'c'");
+    T_EQ_CSTR(sema_expr("in vec4 p;", "p = vec4(1)"), "error: assignment: can't write to input 'p'");
+    T_EQ_CSTR(sema_expr("vec2 v;", "v.xx = vec2(1)"), "error: assignment: swizzle with repeated components is not an l-value");
+    T_EQ_CSTR(sema_expr("vec2 v;", "v.yx = vec2(1)"), "vec2");
+    T_EQ_CSTR(sema_expr("", "1 = 2"), "error: assignment needs an l-value");
+    T_EQ_CSTR(sema_expr("int i;", "i++"), "int");
+    T_EQ_CSTR(sema_expr("", "++1"), "error: '++' needs an l-value");
+    T_EQ_CSTR(sema_expr("layout(binding=0) uniform U { float a; } u;", "u.a = 1.0"), "error: assignment: can't write to uniform 'u'");
+    T_EQ_CSTR(sema_expr("layout(binding=0) buffer B { readonly float a; float b; } bb;", "bb.a = 1.0"), "error: assignment: member 'a' is readonly");
+    T_EQ_CSTR(sema_expr("layout(binding=0) buffer B { readonly float a; float b; } bb;", "bb.b = 1.0"), "float");
+    T_EQ_CSTR(sema_expr("layout(binding=0) readonly buffer B { float a; };", "a = 1.0"), "error: assignment: can't write to readonly variable 'a'");
 }
 
 TEST(sema_constructors) {
-    T_EQ_CSTR(expr("", "vec4(1)"), "vec4 = vec4(1.0, 1.0, 1.0, 1.0)");
-    T_EQ_CSTR(expr("", "vec3(vec2(1, 2), 3)"), "vec3 = vec3(1.0, 2.0, 3.0)");
-    T_EQ_CSTR(expr("", "vec2(vec4(1, 2, 3, 4))"), "vec2 = vec2(1.0, 2.0)");
-    T_EQ_CSTR(expr("", "mat2(1, 2, 3, 4)"), "mat2 = mat2(1.0, 2.0, 3.0, 4.0)");
-    T_EQ_CSTR(expr("", "mat2(vec4(1, 2, 3, 4))"), "mat2 = mat2(1.0, 2.0, 3.0, 4.0)");
-    T_EQ_CSTR(expr("", "mat3(mat2(2.0))"), "mat3 = mat3(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0)");
-    T_EQ_CSTR(expr("", "mat2(mat3(5.0))"), "mat2 = mat2(5.0, 0.0, 0.0, 5.0)");
-    T_EQ_CSTR(expr("", "float(ivec2(3, 4))"), "float = 3.0");
-    T_EQ_CSTR(expr("", "bool(2)"), "bool = true");
-    T_EQ_CSTR(expr("", "int(2.9)"), "int = 2");
-    T_EQ_CSTR(expr("", "uint(-1)"), "uint = 4294967295u");
-    T_EQ_CSTR(expr("", "ivec2(vec2(1.5, -1.5))"), "ivec2 = ivec2(1, -1)");
-    T_EQ_CSTR(expr("", "float[](1, 2)"), "float[2] = float[2](1.0, 2.0)");
-    T_EQ_CSTR(expr("", "float[2][2](float[2](1, 2), float[2](3, 4))"), "float[2][2] = float[2][2](float[2](1.0, 2.0), float[2](3.0, 4.0))");
-    T_EQ_CSTR(expr("struct S { float a; vec2 b; };", "S(1, vec2(2))"), "S = S(1.0, vec2(2.0, 2.0))");
-    T_EQ_CSTR(expr("float f;", "vec2(f, 1)"), "vec2");
-    T_EQ_CSTR(expr("", "vec3(1, 2)"), "error: not enough components for constructor 'vec3' (2 of 3)");
-    T_EQ_CSTR(expr("", "vec2(1, 2, 3)"), "error: too many arguments to constructor 'vec2'");
-    T_EQ_CSTR(expr("", "mat2(mat2(1.0), 1.0)"), "error: a matrix argument to a matrix constructor must be the only argument");
-    T_EQ_CSTR(expr("", "float(1, 2)"), "error: constructor 'float' takes one argument");
-    T_EQ_CSTR(expr("", "float[3](1, 2)"), "error: constructor 'float[3]' needs 3 arguments, not 2");
-    T_EQ_CSTR(expr("struct S { float a; };", "S(1, 2)"), "error: constructor 'S' needs 1 arguments, not 2");
-    T_EQ_CSTR(expr("struct S { int a; };", "S(1.5)"), "error: can't convert 'float' to 'int' in struct constructor");
-    T_EQ_CSTR(expr("", "vec2(float[2](1, 2))"), "error: constructor 'vec2' can't take 'float[2]'");
+    T_EQ_CSTR(sema_expr("", "vec4(1)"), "vec4 = vec4(1.0, 1.0, 1.0, 1.0)");
+    T_EQ_CSTR(sema_expr("", "vec3(vec2(1, 2), 3)"), "vec3 = vec3(1.0, 2.0, 3.0)");
+    T_EQ_CSTR(sema_expr("", "vec2(vec4(1, 2, 3, 4))"), "vec2 = vec2(1.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "mat2(1, 2, 3, 4)"), "mat2 = mat2(1.0, 2.0, 3.0, 4.0)");
+    T_EQ_CSTR(sema_expr("", "mat2(vec4(1, 2, 3, 4))"), "mat2 = mat2(1.0, 2.0, 3.0, 4.0)");
+    T_EQ_CSTR(sema_expr("", "mat3(mat2(2.0))"), "mat3 = mat3(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0)");
+    T_EQ_CSTR(sema_expr("", "mat2(mat3(5.0))"), "mat2 = mat2(5.0, 0.0, 0.0, 5.0)");
+    T_EQ_CSTR(sema_expr("", "float(ivec2(3, 4))"), "float = 3.0");
+    T_EQ_CSTR(sema_expr("", "bool(2)"), "bool = true");
+    T_EQ_CSTR(sema_expr("", "int(2.9)"), "int = 2");
+    T_EQ_CSTR(sema_expr("", "uint(-1)"), "uint = 4294967295u");
+    T_EQ_CSTR(sema_expr("", "ivec2(vec2(1.5, -1.5))"), "ivec2 = ivec2(1, -1)");
+    T_EQ_CSTR(sema_expr("", "float[](1, 2)"), "float[2] = float[2](1.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "float[2][2](float[2](1, 2), float[2](3, 4))"), "float[2][2] = float[2][2](float[2](1.0, 2.0), float[2](3.0, 4.0))");
+    T_EQ_CSTR(sema_expr("struct S { float a; vec2 b; };", "S(1, vec2(2))"), "S = S(1.0, vec2(2.0, 2.0))");
+    T_EQ_CSTR(sema_expr("float f;", "vec2(f, 1)"), "vec2");
+    T_EQ_CSTR(sema_expr("", "vec3(1, 2)"), "error: not enough components for constructor 'vec3' (2 of 3)");
+    T_EQ_CSTR(sema_expr("", "vec2(1, 2, 3)"), "error: too many arguments to constructor 'vec2'");
+    T_EQ_CSTR(sema_expr("", "mat2(mat2(1.0), 1.0)"), "error: a matrix argument to a matrix constructor must be the only argument");
+    T_EQ_CSTR(sema_expr("", "float(1, 2)"), "error: constructor 'float' takes one argument");
+    T_EQ_CSTR(sema_expr("", "float[3](1, 2)"), "error: constructor 'float[3]' needs 3 arguments, not 2");
+    T_EQ_CSTR(sema_expr("struct S { float a; };", "S(1, 2)"), "error: constructor 'S' needs 1 arguments, not 2");
+    T_EQ_CSTR(sema_expr("struct S { int a; };", "S(1.5)"), "error: can't convert 'float' to 'int' in struct constructor");
+    T_EQ_CSTR(sema_expr("", "vec2(float[2](1, 2))"), "error: constructor 'vec2' can't take 'float[2]'");
     // sampler constructors
     const char* res = "layout(binding=0) uniform texture2D t; layout(binding=1) uniform sampler s; layout(binding=2) uniform samplerShadow ss;";
-    T_EQ_CSTR(expr(res, "sampler2D(t, s)"), "sampler2D");
-    T_EQ_CSTR(expr(res, "sampler2DShadow(t, ss)"), "sampler2DShadow");
-    T_EQ_CSTR(expr(res, "sampler3D(t, s)"), "error: constructor 'sampler3D' needs a matching texture and a sampler");
-    T_EQ_CSTR(expr(res, "texture2D(t)"), "error: can't construct 'texture2D'");
+    T_EQ_CSTR(sema_expr(res, "sampler2D(t, s)"), "sampler2D");
+    T_EQ_CSTR(sema_expr(res, "sampler2DShadow(t, ss)"), "sampler2DShadow");
+    T_EQ_CSTR(sema_expr(res, "sampler3D(t, s)"), "error: constructor 'sampler3D' needs a matching texture and a sampler");
+    T_EQ_CSTR(sema_expr(res, "texture2D(t)"), "error: can't construct 'texture2D'");
 }
 
 TEST(sema_init_lists) {
@@ -220,39 +216,39 @@ TEST(sema_init_lists) {
 }
 
 TEST(sema_access) {
-    T_EQ_CSTR(expr("", "vec4(1, 2, 3, 4).wzy"), "vec3 = vec3(4.0, 3.0, 2.0)");
-    T_EQ_CSTR(expr("", "vec4(1, 2, 3, 4).g"), "float = 2.0");
-    T_EQ_CSTR(expr("float f;", "f.xxx"), "vec3");
-    T_EQ_CSTR(expr("vec2 v;", "v.xr"), "error: swizzle 'xr' mixes component sets");
-    T_EQ_CSTR(expr("vec2 v;", "v.z"), "error: swizzle 'z' is out of range for 'vec2'");
-    T_EQ_CSTR(expr("vec4 v;", "v.xyzwx"), "error: swizzle 'xyzwx' has more than 4 components");
-    T_EQ_CSTR(expr("struct S { float a; ivec2 b; }; const S s = S(1.0, ivec2(2, 3));", "s.b"), "ivec2 = ivec2(2, 3)");
-    T_EQ_CSTR(expr("struct S { float a; }; S s;", "s.c"), "error: 'S' has no member 'c'");
-    T_EQ_CSTR(expr("mat2 m;", "m.x"), "error: '.x' needs a struct or a vector, not 'mat2'");
-    T_EQ_CSTR(expr("const float a[3] = float[3](1.0, 2.0, 3.0);", "a[1]"), "float = 2.0");
-    T_EQ_CSTR(expr("float a[3];", "a[3]"), "error: index 3 is out of range (size 3)");
-    T_EQ_CSTR(expr("float a[3];", "a[-1]"), "error: index -1 is negative");
-    T_EQ_CSTR(expr("float a[3];", "a[1.0]"), "error: index must be an int or uint scalar, not 'float'");
-    T_EQ_CSTR(expr("", "mat3(1.0)[2]"), "vec3 = vec3(0.0, 0.0, 1.0)");
-    T_EQ_CSTR(expr("vec3 v; int i;", "v[i]"), "float");
-    T_EQ_CSTR(expr("float f;", "f[0]"), "error: '[]' needs an array, vector or matrix, not 'float'");
-    T_EQ_CSTR(expr("float a[3];", "a.length()"), "int = 3");
-    T_EQ_CSTR(expr("mat2x3 m;", "m.length()"), "int = 2");
-    T_EQ_CSTR(expr("layout(binding=0) buffer B { float x[]; } b;", "b.x.length()"), "int");
-    T_EQ_CSTR(expr("float a[3];", "a.size()"), "error: unknown method 'size' (only length() exists)");
+    T_EQ_CSTR(sema_expr("", "vec4(1, 2, 3, 4).wzy"), "vec3 = vec3(4.0, 3.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "vec4(1, 2, 3, 4).g"), "float = 2.0");
+    T_EQ_CSTR(sema_expr("float f;", "f.xxx"), "vec3");
+    T_EQ_CSTR(sema_expr("vec2 v;", "v.xr"), "error: swizzle 'xr' mixes component sets");
+    T_EQ_CSTR(sema_expr("vec2 v;", "v.z"), "error: swizzle 'z' is out of range for 'vec2'");
+    T_EQ_CSTR(sema_expr("vec4 v;", "v.xyzwx"), "error: swizzle 'xyzwx' has more than 4 components");
+    T_EQ_CSTR(sema_expr("struct S { float a; ivec2 b; }; const S s = S(1.0, ivec2(2, 3));", "s.b"), "ivec2 = ivec2(2, 3)");
+    T_EQ_CSTR(sema_expr("struct S { float a; }; S s;", "s.c"), "error: 'S' has no member 'c'");
+    T_EQ_CSTR(sema_expr("mat2 m;", "m.x"), "error: '.x' needs a struct or a vector, not 'mat2'");
+    T_EQ_CSTR(sema_expr("const float a[3] = float[3](1.0, 2.0, 3.0);", "a[1]"), "float = 2.0");
+    T_EQ_CSTR(sema_expr("float a[3];", "a[3]"), "error: index 3 is out of range (size 3)");
+    T_EQ_CSTR(sema_expr("float a[3];", "a[-1]"), "error: index -1 is negative");
+    T_EQ_CSTR(sema_expr("float a[3];", "a[1.0]"), "error: index must be an int or uint scalar, not 'float'");
+    T_EQ_CSTR(sema_expr("", "mat3(1.0)[2]"), "vec3 = vec3(0.0, 0.0, 1.0)");
+    T_EQ_CSTR(sema_expr("vec3 v; int i;", "v[i]"), "float");
+    T_EQ_CSTR(sema_expr("float f;", "f[0]"), "error: '[]' needs an array, vector or matrix, not 'float'");
+    T_EQ_CSTR(sema_expr("float a[3];", "a.length()"), "int = 3");
+    T_EQ_CSTR(sema_expr("mat2x3 m;", "m.length()"), "int = 2");
+    T_EQ_CSTR(sema_expr("layout(binding=0) buffer B { float x[]; } b;", "b.x.length()"), "int");
+    T_EQ_CSTR(sema_expr("float a[3];", "a.size()"), "error: unknown method 'size' (only length() exists)");
 }
 
 TEST(sema_constants) {
-    T_EQ_CSTR(expr("const int N = 3 * 4;", "N + 1"), "int = 13");
-    T_EQ_CSTR(expr("const vec2 V = vec2(1, 2);", "V.yx * 2.0"), "vec2 = vec2(4.0, 2.0)");
-    T_EQ_CSTR(expr("", "max(1.0, 2.0)"), "float = 2.0");
-    T_EQ_CSTR(expr("", "clamp(5, 0, 3)"), "int = 3");
-    T_EQ_CSTR(expr("", "dot(vec2(1, 2), vec2(3, 4))"), "float = 11.0");
-    T_EQ_CSTR(expr("", "sqrt(vec2(16.0, 4.0))"), "vec2 = vec2(4.0, 2.0)");
-    T_EQ_CSTR(expr("", "cross(vec3(1, 0, 0), vec3(0, 1, 0))"), "vec3 = vec3(0.0, 0.0, 1.0)");
-    T_EQ_CSTR(expr("", "mod(7.0, 4.0)"), "float = 3.0");
+    T_EQ_CSTR(sema_expr("const int N = 3 * 4;", "N + 1"), "int = 13");
+    T_EQ_CSTR(sema_expr("const vec2 V = vec2(1, 2);", "V.yx * 2.0"), "vec2 = vec2(4.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "max(1.0, 2.0)"), "float = 2.0");
+    T_EQ_CSTR(sema_expr("", "clamp(5, 0, 3)"), "int = 3");
+    T_EQ_CSTR(sema_expr("", "dot(vec2(1, 2), vec2(3, 4))"), "float = 11.0");
+    T_EQ_CSTR(sema_expr("", "sqrt(vec2(16.0, 4.0))"), "vec2 = vec2(4.0, 2.0)");
+    T_EQ_CSTR(sema_expr("", "cross(vec3(1, 0, 0), vec3(0, 1, 0))"), "vec3 = vec3(0.0, 0.0, 1.0)");
+    T_EQ_CSTR(sema_expr("", "mod(7.0, 4.0)"), "float = 3.0");
     // constant, but not folded
-    T_EQ_CSTR(expr("", "transpose(mat2(1.0))"), "mat2");
+    T_EQ_CSTR(sema_expr("", "transpose(mat2(1.0))"), "mat2");
     T_EQ_CSTR(fs("const float x = sin(1.0); const mat2 m = inverse(mat2(2.0)); void main() {}"), "");
     // non-constant global const initializer
     T_EQ_CSTR(fs("float g = 1.0; const float c = g; void main() {}"), "initializer of global const 'c' must be a constant expression");
@@ -272,65 +268,65 @@ TEST(sema_constants) {
 
 TEST(sema_calls) {
     const char* fns = "float f(float x) { return x; } int f(int x) { return x; }";
-    T_EQ_CSTR(expr(fns, "f(1)"), "int");
-    T_EQ_CSTR(expr(fns, "f(1u)"), "float");
-    T_EQ_CSTR(expr(fns, "f(true)"), "error: no matching overload for 'f(bool)'");
-    T_EQ_CSTR(expr("void g(float a, int b) {} void g(int a, float b) {}", "g(1, 1)"), "error: ambiguous call to 'g(int, int)'");
+    T_EQ_CSTR(sema_expr(fns, "f(1)"), "int");
+    T_EQ_CSTR(sema_expr(fns, "f(1u)"), "float");
+    T_EQ_CSTR(sema_expr(fns, "f(true)"), "error: no matching overload for 'f(bool)'");
+    T_EQ_CSTR(sema_expr("void g(float a, int b) {} void g(int a, float b) {}", "g(1, 1)"), "error: ambiguous call to 'g(int, int)'");
     // int to float is better than int to double
-    T_EQ_CSTR(expr("double h(double x) { return x; } float h(float x) { return x; }", "h(1)"), "float");
+    T_EQ_CSTR(sema_expr("double h(double x) { return x; } float h(float x) { return x; }", "h(1)"), "float");
     // float to double is better than any other conversion
-    T_EQ_CSTR(expr("double h(double x) { return x; } int h(uint x) { return 0; }", "h(1.0)"), "double");
+    T_EQ_CSTR(sema_expr("double h(double x) { return x; } int h(uint x) { return 0; }", "h(1.0)"), "double");
     // exact uint beats a conversion, int to uint and int to float are equal
-    T_EQ_CSTR(expr("", "min(1u, 2)"), "uint = 1u");
-    T_EQ_CSTR(expr("", "foo(1)"), "error: no function 'foo'");
-    T_EQ_CSTR(expr("float k;", "k(1)"), "error: 'k' is not a function");
-    T_EQ_CSTR(expr("void f() {}", "f"), "error: 'f' is a function, not a variable");
-    T_EQ_CSTR(expr("void f(out float x) { x = 1.0; }", "f(2.0)"), "error: out argument needs an l-value");
-    T_EQ_CSTR(expr("void f(out float x) { x = 1.0; } int i;", "f(i)"), "error: no matching overload for 'f(int)'");
-    T_EQ_CSTR(expr("void f(out int x) { x = 1; } float v;", "f(v)"), "void");
-    T_EQ_CSTR(expr("void f(inout float x) {} int i;", "f(i)"), "error: no matching overload for 'f(int)'");
-    T_EQ_CSTR(expr("float m;", "modf(1.5, m)"), "float");
-    T_EQ_CSTR(expr("", "modf(1.0, 2.0)"), "error: out argument needs an l-value");
-    T_EQ_CSTR(expr("void f() {}", "f() + 1"), "error: invalid operands to '+': 'void' and 'int'");
-    T_EQ_CSTR(expr("void f(float x) {}", "f(f(1.0))"), "error: void value as function argument");
+    T_EQ_CSTR(sema_expr("", "min(1u, 2)"), "uint = 1u");
+    T_EQ_CSTR(sema_expr("", "foo(1)"), "error: no function 'foo'");
+    T_EQ_CSTR(sema_expr("float k;", "k(1)"), "error: 'k' is not a function");
+    T_EQ_CSTR(sema_expr("void f() {}", "f"), "error: 'f' is a function, not a variable");
+    T_EQ_CSTR(sema_expr("void f(out float x) { x = 1.0; }", "f(2.0)"), "error: out argument needs an l-value");
+    T_EQ_CSTR(sema_expr("void f(out float x) { x = 1.0; } int i;", "f(i)"), "error: no matching overload for 'f(int)'");
+    T_EQ_CSTR(sema_expr("void f(out int x) { x = 1; } float v;", "f(v)"), "void");
+    T_EQ_CSTR(sema_expr("void f(inout float x) {} int i;", "f(i)"), "error: no matching overload for 'f(int)'");
+    T_EQ_CSTR(sema_expr("float m;", "modf(1.5, m)"), "float");
+    T_EQ_CSTR(sema_expr("", "modf(1.0, 2.0)"), "error: out argument needs an l-value");
+    T_EQ_CSTR(sema_expr("void f() {}", "f() + 1"), "error: invalid operands to '+': 'void' and 'int'");
+    T_EQ_CSTR(sema_expr("void f(float x) {}", "f(f(1.0))"), "error: void value as function argument");
     // opaque arguments of user functions
     const char* ts = "layout(binding=0) uniform texture2D t; layout(binding=0) uniform sampler s;"
                      " layout(binding=1) uniform sampler2D c; void f(sampler2D x) {}";
-    T_EQ_CSTR(expr(ts, "f(c)"), "void");
-    T_EQ_CSTR(expr(ts, "f(sampler2D(t, s))"), "error: sampler constructor must appear at point of use");
+    T_EQ_CSTR(sema_expr(ts, "f(c)"), "void");
+    T_EQ_CSTR(sema_expr(ts, "f(sampler2D(t, s))"), "error: sampler constructor must appear at point of use");
     const char* imgs = "layout(binding=0, r32f) uniform image2D a; layout(binding=1) uniform writeonly image2D b[2];"
                        " void f(writeonly image2D x) {}";
-    T_EQ_CSTR(expr(imgs, "f(b[1])"), "void");
-    T_EQ_CSTR(expr(imgs, "f(a)"), "error: image with a format qualifier can't be a function argument");
+    T_EQ_CSTR(sema_expr(imgs, "f(b[1])"), "void");
+    T_EQ_CSTR(sema_expr(imgs, "f(a)"), "error: image with a format qualifier can't be a function argument");
     const char* arrs = "layout(binding=0, r32f) uniform image2D a[2]; layout(binding=2) uniform writeonly image2D b[2];"
                        " void f(writeonly image2D x[2]) {}";
-    T_EQ_CSTR(expr(arrs, "f(b)"), "void");
-    T_EQ_CSTR(expr(arrs, "f(a)"), "error: image with a format qualifier can't be a function argument");
+    T_EQ_CSTR(sema_expr(arrs, "f(b)"), "void");
+    T_EQ_CSTR(sema_expr(arrs, "f(a)"), "error: image with a format qualifier can't be a function argument");
 }
 
 TEST(sema_builtin_calls) {
     const char* res = "layout(binding=0) uniform sampler2D tex; layout(binding=1) uniform texture2D t; layout(binding=2) uniform sampler s; ivec2 o;";
-    T_EQ_CSTR(expr(res, "texture(tex, vec2(0))"), "vec4");
-    T_EQ_CSTR(expr(res, "texture(sampler2D(t, s), vec2(0), 1.0)"), "vec4");
-    T_EQ_CSTR(expr(res, "texture(tex, vec3(0))"), "error: no matching overload for 'texture(sampler2D, vec3)'");
-    T_EQ_CSTR(expr(res, "texture(t, vec2(0))"), "error: no matching overload for 'texture(texture2D, vec2)'");
-    T_EQ_CSTR(expr_in(STAGE_VS, res, "texture(tex, vec2(0), 1.0)"), "error: 'texture(sampler2D, vec2, float)' is not available in vertex shaders");
-    T_EQ_CSTR(expr_in(STAGE_VS, res, "textureLod(tex, vec2(0), 1.0)"), "vec4");
-    T_EQ_CSTR(expr_in(STAGE_VS, "float x;", "dFdx(x)"), "error: 'dFdx(float)' is not available in vertex shaders");
-    T_EQ_CSTR(expr(res, "textureOffset(tex, vec2(0), ivec2(1))"), "vec4");
-    T_EQ_CSTR(expr(res, "textureOffset(tex, vec2(0), o)"), "error: argument 3 of 'textureOffset' must be a constant expression");
-    T_EQ_CSTR(expr(res, "textureGather(tex, vec2(0), 4)"), "error: component argument of 'textureGather' must be 0, 1, 2 or 3");
-    T_EQ_CSTR(expr(res, "textureSize(tex, 0)"), "ivec2");
-    T_EQ_CSTR(expr("layout(binding=0, rgba8) uniform image2D img;", "imageLoad(img, ivec2(0))"), "vec4");
-    T_EQ_CSTR(expr("layout(binding=0, r32ui) uniform uimage2D img;", "imageAtomicAdd(img, ivec2(0), 1u)"), "uint");
-    T_EQ_CSTR(expr("layout(binding=0, r32ui) uniform uimage2D img;", "imageAtomicAdd(img, ivec2(0), 1)"), "uint");
-    T_EQ_CSTR(expr_in(STAGE_CS, "shared uint s;", "atomicAdd(s, 1u)"), "uint");
-    T_EQ_CSTR(expr_in(STAGE_CS, "layout(binding=0) buffer B { int v[]; } b;", "atomicMax(b.v[2], 1)"), "int");
-    T_EQ_CSTR(expr_in(STAGE_CS, "uint g;", "atomicAdd(g, 1u)"), "error: first argument of 'atomicAdd' must be a buffer or shared variable");
-    T_EQ_CSTR(expr("in vec4 c;", "interpolateAtCentroid(c)"), "vec4");
-    T_EQ_CSTR(expr("vec4 c;", "interpolateAtSample(c, 0)"), "error: first argument of 'interpolateAtSample' must be a fragment shader input");
-    T_EQ_CSTR(expr_in(STAGE_CS, "", "barrier()"), "void");
-    T_EQ_CSTR(expr("layout(input_attachment_index=0, binding=0) uniform subpassInput sp;", "subpassLoad(sp)"), "vec4");
+    T_EQ_CSTR(sema_expr(res, "texture(tex, vec2(0))"), "vec4");
+    T_EQ_CSTR(sema_expr(res, "texture(sampler2D(t, s), vec2(0), 1.0)"), "vec4");
+    T_EQ_CSTR(sema_expr(res, "texture(tex, vec3(0))"), "error: no matching overload for 'texture(sampler2D, vec3)'");
+    T_EQ_CSTR(sema_expr(res, "texture(t, vec2(0))"), "error: no matching overload for 'texture(texture2D, vec2)'");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_VS, res, "texture(tex, vec2(0), 1.0)"), "error: 'texture(sampler2D, vec2, float)' is not available in vertex shaders");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_VS, res, "textureLod(tex, vec2(0), 1.0)"), "vec4");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_VS, "float x;", "dFdx(x)"), "error: 'dFdx(float)' is not available in vertex shaders");
+    T_EQ_CSTR(sema_expr(res, "textureOffset(tex, vec2(0), ivec2(1))"), "vec4");
+    T_EQ_CSTR(sema_expr(res, "textureOffset(tex, vec2(0), o)"), "error: argument 3 of 'textureOffset' must be a constant expression");
+    T_EQ_CSTR(sema_expr(res, "textureGather(tex, vec2(0), 4)"), "error: component argument of 'textureGather' must be 0, 1, 2 or 3");
+    T_EQ_CSTR(sema_expr(res, "textureSize(tex, 0)"), "ivec2");
+    T_EQ_CSTR(sema_expr("layout(binding=0, rgba8) uniform image2D img;", "imageLoad(img, ivec2(0))"), "vec4");
+    T_EQ_CSTR(sema_expr("layout(binding=0, r32ui) uniform uimage2D img;", "imageAtomicAdd(img, ivec2(0), 1u)"), "uint");
+    T_EQ_CSTR(sema_expr("layout(binding=0, r32ui) uniform uimage2D img;", "imageAtomicAdd(img, ivec2(0), 1)"), "uint");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_CS, "shared uint s;", "atomicAdd(s, 1u)"), "uint");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_CS, "layout(binding=0) buffer B { int v[]; } b;", "atomicMax(b.v[2], 1)"), "int");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_CS, "uint g;", "atomicAdd(g, 1u)"), "error: first argument of 'atomicAdd' must be a buffer or shared variable");
+    T_EQ_CSTR(sema_expr("in vec4 c;", "interpolateAtCentroid(c)"), "vec4");
+    T_EQ_CSTR(sema_expr("vec4 c;", "interpolateAtSample(c, 0)"), "error: first argument of 'interpolateAtSample' must be a fragment shader input");
+    T_EQ_CSTR(expr_in(_SKCC_STAGE_CS, "", "barrier()"), "void");
+    T_EQ_CSTR(sema_expr("layout(input_attachment_index=0, binding=0) uniform subpassInput sp;", "subpassLoad(sp)"), "vec4");
 }
 
 TEST(sema_declarations) {
@@ -378,7 +374,7 @@ TEST(sema_functions) {
     // functions called by global initializers count as calls from main
     T_EQ_CSTR(fs("float h(); float g = h(); void main() {}"), "function 'h' is called but not defined");
     T_EQ_CSTR(fs("float h() { return 1.0; } float g = h(); void main() {}"), "");
-    T_ASSERT((sema.main->calls.len == 1) && str_eq_cstr(sema.main->calls.items[0]->name, "h"));
+    T_ASSERT((sema_sema.main->calls.len == 1) && _skcc_str_eq_cstr(sema_sema.main->calls.items[0]->name, "h"));
     T_EQ_CSTR(fs("float h(); float g = h(); void main() {} float h() { return g; }"), "");
     T_EQ_CSTR(fs("int f(int x) { return g(x); } void main() {}"), "no function 'g'");
     T_EQ_CSTR(fs("int g(int x); int f(int x) { return g(x); } int g(int x) { return f(x); } void main() { f(1); }"),
@@ -447,7 +443,7 @@ TEST(sema_stage_io) {
     T_EQ_CSTR(global_type("gl_ClipDistance"), "float[4]");
     T_EQ_CSTR(vs("out gl_PerVertex { vec4 gl_Position; }; void main() { gl_Position = vec4(1); }"), "");
     T_EQ_CSTR(fs("layout(depth_greater) out float gl_FragDepth; void main() {}"), "");
-    T_ASSERT(sema.depth_layout == DEPTH_LAYOUT_GREATER);
+    T_ASSERT(sema_sema.depth_layout == _SKCC_DEPTH_LAYOUT_GREATER);
     T_EQ_CSTR(vs("out vec4 gl_Foo; void main() {}"), "identifiers starting with 'gl_' are reserved ('gl_Foo')");
     T_EQ_CSTR(vs("in int gl_VertexIndex; void main() {}"), "invalid redeclaration of built-in 'gl_VertexIndex'");
     // io blocks
@@ -518,34 +514,34 @@ TEST(sema_layouts) {
     T_EQ_CSTR(fs("layout(input_attachment_index=0, binding=0) uniform sampler2D s; void main() {}"), "input_attachment_index can only be used on subpass inputs");
     // layout defaults
     T_EQ_CSTR(fs("layout(early_fragment_tests) in; void main() {}"), "");
-    T_ASSERT(sema.early_fragment_tests);
+    T_ASSERT(sema_sema.early_fragment_tests);
     T_EQ_CSTR(vs("layout(early_fragment_tests) in; void main() {}"), "invalid layout default declaration for vertex shaders");
     T_EQ_CSTR(fs("layout(local_size_x=1) in; void main() {}"), "layout qualifier 'local_size_x' can't be used on fragment shader 'in' defaults");
 }
 
 TEST(sema_compute) {
     T_EQ_CSTR(cs("layout(local_size_x=8, local_size_y=4) in; shared float s[gl_WorkGroupSize.x]; void main() { uvec3 n = gl_WorkGroupSize; }"), "");
-    T_EQ_INT(sema.local_size[0], 8);
-    T_EQ_INT(sema.local_size[1], 4);
-    T_EQ_INT(sema.local_size[2], 1);
+    T_EQ_INT(sema_sema.local_size[0], 8);
+    T_EQ_INT(sema_sema.local_size[1], 4);
+    T_EQ_INT(sema_sema.local_size[2], 1);
     T_EQ_CSTR(global_type("s"), "float[8]");
     T_EQ_CSTR(cs("void main() { uvec3 n = gl_WorkGroupSize; }"), "gl_WorkGroupSize can't be used before the work group size is declared");
     T_EQ_CSTR(cs("layout(local_size_x=0) in; void main() {}"), "local_size_x must be in the range 1..1024");
     T_EQ_CSTR(cs("layout(local_size_z=65) in; void main() {}"), "local_size_z must be in the range 1..64");
     T_EQ_CSTR(cs("layout(local_size_x=2) in; layout(local_size_x=4) in; void main() {}"), "local_size_x differs from an earlier declaration");
     T_EQ_CSTR(cs("layout(local_size_x_id=3) in; layout(local_size_x=16) in; void main() {}"), "");
-    T_EQ_INT(sema.local_size_id[0], 3);
-    T_EQ_INT(sema.local_size[0], 16);
+    T_EQ_INT(sema_sema.local_size_id[0], 3);
+    T_EQ_INT(sema_sema.local_size[0], 16);
     T_EQ_CSTR(cs("layout(local_size_x=4) in; void main() { gl_GlobalInvocationID.x; gl_LocalInvocationIndex; barrier(); memoryBarrierShared(); }"), "");
     T_EQ_CSTR(fs("void main() { barrier(); }"), "'barrier()' is not available in fragment shaders");
-    T_EQ_CSTR(expr("", "gl_MaxDrawBuffers"), "int = 32");
+    T_EQ_CSTR(sema_expr("", "gl_MaxDrawBuffers"), "int = 32");
 }
 
 TEST(sema_dump_globals) {
     T_EQ_CSTR(vs("layout(binding=0) uniform P { mat4 mvp; }; in vec4 pos; void main() { gl_Position = mvp * pos; }"), "");
-    strbuf_t sb;
-    sb_init(&sb, t_arena());
-    sema_dump(&sema, &sb);
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sema_dump(&sema_sema, &sb);
     const char* expected =
         "global uniform P  binding=0\n"
         "  member mat4 mvp offset=0\n"
@@ -557,7 +553,7 @@ TEST(sema_dump_globals) {
         "  var in vec4 pos\n"
         "  func void main ()\n"
         "    (= gl_Position:vec4 (* mvp:mat4 pos:vec4):vec4):vec4\n";
-    T_EQ_CSTR(sb_str(&sb), expected);
+    T_EQ_CSTR(_skcc_sb_str(&sb), expected);
 }
 
 void suite_front_sema(void) {
