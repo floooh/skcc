@@ -178,6 +178,17 @@ TEST(api_errors) {
     T_EQ_INT(api_num_logged, 0);
     T_ASSERT(!skcc_message(-1).text);
     T_ASSERT(!skcc_message(skcc_num_messages()).text);
+    // an error is reported once, not once per language family (as sokol-shdc)
+    const skcc_slangs_t all = { .glsl430 = true, .hlsl5 = true, .metal_macos = true, .wgsl = true, .spirv_vk = true };
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = bad, .slangs = all }));
+    T_EQ_INT(skcc_num_messages(), 1);
+    // an error in one family only is still reported
+    const char* bad_msl = "@vs vs\nvoid main() {\n#if defined(SOKOL_MSL)\n gl_Position = foo;\n#else\n gl_Position = vec4(0.0);\n#endif\n}\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n";
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = bad_msl, .slangs = all }));
+    T_EQ_INT(skcc_num_messages(), 1);
+    T_EQ_INT(skcc_message(0).line, 4);
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = bad_msl, .slangs = { .glsl430 = true, .hlsl5 = true } }));
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = bad, .source_path = "dir/bad.glsl", .slangs = { .glsl410 = true } }));
     // no results after a failed compile
     T_EQ_INT(skcc_num_programs(), 0);
     T_ASSERT(!skcc_shader("p", SKCC_SLANG_GLSL410).valid);

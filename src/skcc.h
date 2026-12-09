@@ -25387,9 +25387,11 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             }
         }
     }
-    // all stage snippets (sokol-shdc writes them all), each family
+    // all stage snippets (sokol-shdc writes them all), each family;
+    // stop after the first family with errors, as sokol-shdc does
+    // (the other families would report the same errors again)
     bool ok = true;
-    for (int f = 0; f < _SKCC_FAMILY_NUM; f++) {
+    for (int f = 0; (f < _SKCC_FAMILY_NUM) && ok; f++) {
         if (!families[f]) {
             continue;
         }

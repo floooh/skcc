@@ -76,7 +76,10 @@ The section `job` of `skcc.h` runs the pipeline up to the backends (for
 `skcc_compile()` and the command line tool).
 
 The preprocessor runs once per target language family, because the input
-can test `SOKOL_GLSL`, `SOKOL_HLSL`, `SOKOL_MSL` and `SOKOL_WGSL`.
+can test `SOKOL_GLSL`, `SOKOL_HLSL`, `SOKOL_MSL` and `SOKOL_WGSL`. The
+families run in a fixed order, and the job stops after the first family
+with errors, as sokol-shdc does: an error in the common code is reported
+once, not once per family.
 
 ## Spec files
 
