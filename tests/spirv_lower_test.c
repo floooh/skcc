@@ -541,6 +541,91 @@ TEST(lower_instruction_size) {
     T_EQ_INT(diag.num_errors, 1);
 }
 
+// front end only (the call graph for lower_collect_funcs()), returns the first error or ""
+static _skcc_str_t lower_front(_skcc_stage_t stage, const char* src) {
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_token_arr_t raw = { 0 };
+    _skcc_token_arr_t toks = { 0 };
+    _skcc_lex_run(t_arena(), &diag, _skcc_str_from_cstr(src), 0, 0, &raw);
+    _skcc_pp_run(t_arena(), &diag, &raw, &toks);
+    _skcc_lex_classify_keywords(&toks);
+    _skcc_ast_node_t* root = _skcc_parse_run(t_arena(), &diag, &toks);
+    if (diag.num_errors == 0) {
+        _skcc_sema_run(&lower_sema, t_arena(), &diag, root, stage);
+    }
+    return lower_first_error();
+}
+
+// the recursive pre-order walk that _skcc_lower_collect_funcs() replaces
+static void ref_collect(const _skcc_sym_t* f, bool* seen, _skcc_strbuf_t* sb) {
+    if (seen[f->fn.index]) {
+        return;
+    }
+    seen[f->fn.index] = true;
+    _skcc_sb_printf(sb, "%s%.*s", (sb->len > 0) ? " " : "", _SKCC_STR_ARG(f->name));
+    for (int i = 0; i < f->fn.calls.len; i++) {
+        ref_collect(f->fn.calls.items[i], seen, sb);
+    }
+}
+
+// names of the functions that lower_collect_funcs() gives for main;
+// "MISMATCH" when the recursive walk gives another order
+static _skcc_str_t collect_order(void) {
+    _skcc_sym_list_t l = _skcc_lower_collect_funcs(t_arena(), &lower_sema, lower_sema.main);
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (int i = 0; i < l.len; i++) {
+        _skcc_sb_printf(&sb, "%s%.*s", i ? " " : "", _SKCC_STR_ARG(l.items[i]->name));
+    }
+    _skcc_strbuf_t ref;
+    _skcc_sb_init(&ref, t_arena());
+    bool* seen = _SKCC_ARENA_NEW_N(t_arena(), bool, lower_sema.funcs.len);
+    ref_collect(lower_sema.main, seen, &ref);
+    if (!_skcc_str_eq(_skcc_sb_str(&sb), _skcc_sb_str(&ref))) {
+        return _SKCC_STR("MISMATCH");
+    }
+    return _skcc_sb_str(&sb);
+}
+
+// functions to lower: pre-order from main (depth first, calls in order,
+// each function once), as the recursive walk
+TEST(lower_collect_funcs) {
+    // diamond
+    T_EQ_CSTR(lower_front(_SKCC_STAGE_VS, "float d(float x) { return x; }\nfloat b(float x) { return d(x); }\nfloat c(float x) { return d(x) + 1.0; }\n"
+                          "void main() { gl_Position = vec4(b(1.0) * c(2.0)); }"), "");
+    T_EQ_CSTR(collect_order(), "main b d c");
+    // shared callees, called more than once
+    T_EQ_CSTR(lower_front(_SKCC_STAGE_VS, "float s(float x) { return sin(x); }\nfloat t(float x) { return s(x) + s(x * 2.0); }\n"
+                          "float u(float x) { return t(x) + s(x); }\nfloat w(float x) { return u(x) * t(x); }\n"
+                          "void main() { gl_Position = vec4(w(1.0), s(1.0), u(1.0), t(1.0)); }"), "");
+    T_EQ_CSTR(collect_order(), "main w u t s");
+    // prototypes before the definitions; unused functions are not lowered (module order)
+    LOWER(_SKCC_STAGE_VS, "float p3(float x);\nfloat p1(float x);\nfloat p2(float x);\nfloat n(float x) { return p3(x); }\n"
+                          "void main() { gl_Position = vec4(p2(1.0) + p1(1.0)); }\n"
+                          "float p1(float x) { return p3(x) + 1.0; }\nfloat p2(float x) { return p3(x) * p1(x); }\nfloat p3(float x) { return x; }");
+    T_EQ_CSTR(collect_order(), "main p2 p3 p1");
+    T_EQ_INT(count_op(_SKCC_SPV_OP_FUNCTION), 4);
+    // calls of global initializers come after the calls of main
+    T_EQ_CSTR(lower_front(_SKCC_STAGE_VS, "float h(float x) { return x * 4.0; }\nfloat k() { return h(2.0); }\nfloat g = k();\n"
+                          "void main() { gl_Position = vec4(g + h(1.0)); }"), "");
+    T_EQ_CSTR(collect_order(), "main h k");
+    // a long chain: no recursion per call level
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "float f0(float x) { return x * 1.5; }\n");
+    for (int i = 1; i < 2000; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { return f%d(x) + 1.0; }\n", i, i - 1);
+    }
+    _skcc_sb_puts(&sb, "void main() { gl_Position = vec4(f1999(1.0)); }\n");
+    T_EQ_CSTR(lower_front(_SKCC_STAGE_VS, _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "");
+    _skcc_sym_list_t l = _skcc_lower_collect_funcs(t_arena(), &lower_sema, lower_sema.main);
+    T_EQ_INT(l.len, 2001);
+    T_ASSERT(l.items[0] == lower_sema.main);
+    T_EQ_CSTR(l.items[1]->name, "f1999");
+    T_EQ_CSTR(l.items[2000]->name, "f0");
+    T_ASSERT(!_skcc_str_eq_cstr(collect_order(), "MISMATCH"));
+}
+
 void suite_spirv_lower(void) {
     RUN(lower_entry_point);
     RUN(lower_workgroup_size_spec);
@@ -560,6 +645,7 @@ void suite_spirv_lower(void) {
     RUN(lower_lvalues);
     RUN(lower_capabilities);
     RUN(lower_instruction_size);
+    RUN(lower_collect_funcs);
 }
 
 // unity build: macros are local to this file

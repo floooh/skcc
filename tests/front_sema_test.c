@@ -796,6 +796,61 @@ TEST(sema_call_chain) {
     T_EQ_CSTR(vs(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "function 'f0' is recursive (recursion is not allowed)");
 }
 
+// first error as "line:col: message", "" when there is none
+static _skcc_str_t sema_first_error_at(void) {
+    for (int i = 0; i < diag.msgs.len; i++) {
+        const _skcc_diag_msg_t* d = &diag.msgs.items[i];
+        if (d->kind == _SKCC_DIAG_ERROR) {
+            return _skcc_str_fmt(t_arena(), "%d:%d: %.*s", d->loc.line, d->loc.col, _SKCC_STR_ARG(d->msg));
+        }
+    }
+    return _SKCC_STR("");
+}
+
+// the recursion check walks the call graph depth first from each function
+// in declaration order, calls in order; the error names the first called
+// function that is on the walk stack, at its declaration, once
+TEST(sema_recursion_walk) {
+    // direct
+    vs("float f(float x) { return f(x); }\nvoid main() {}");
+    T_EQ_CSTR(sema_first_error_at(), "1:7: function 'f' is recursive (recursion is not allowed)");
+    // indirect: the walk starts at g (declared first, by its prototype)
+    vs("float g(float x);\nfloat f(float x) { return g(x); }\nfloat g(float x) { return f(x); }\nvoid main() { f(1.0); }");
+    T_EQ_CSTR(sema_first_error_at(), "1:7: function 'g' is recursive (recursion is not allowed)");
+    // late: the acyclic a1, a2 first, then r2 -> r3 -> r1 -> (a2 done) -> r2
+    vs("float a1(float x) { return x; }\nfloat a2(float x) { return a1(x); }\nfloat r2(float x);\n"
+       "float r1(float x) { return a2(x) + r2(x); }\nfloat r3(float x) { return r1(x); }\n"
+       "float r2(float x) { return r3(x); }\nvoid main() { r1(1.0); }");
+    T_EQ_CSTR(sema_first_error_at(), "3:7: function 'r2' is recursive (recursion is not allowed)");
+    // two cycles: the one found first in call order, one error only
+    vs("float y(float x);\nfloat z(float x);\nfloat x1(float x) { return z(x) + y(x); }\n"
+       "float y(float x) { return x1(x); }\nfloat z(float x) { return z(x); }\nvoid main() { x1(1.0); }");
+    T_EQ_CSTR(sema_first_error_at(), "2:7: function 'z' is recursive (recursion is not allowed)");
+    T_EQ_INT(diag.num_errors, 1);
+    // functions that main does not call are checked too
+    vs("float q(float x);\nfloat p(float x) { return q(x); }\nfloat q(float x) { return p(x); }\nvoid main() {}");
+    T_EQ_CSTR(sema_first_error_at(), "1:7: function 'q' is recursive (recursion is not allowed)");
+    // a shared callee (diamond) is no recursion
+    T_EQ_CSTR(vs("float d(float x) { return x; }\nfloat b(float x) { return d(x); }\nfloat c(float x) { return d(x) + b(x); }\n"
+       "void main() { gl_Position = vec4(b(1.0) + c(2.0)); }"), "");
+    // a cycle deep in a long chain: f1000 (first in declaration order) is on
+    // the stack, 990 calls down, when f10 calls it
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "float f1000(float x);\nfloat f0(float x) { return x; }\n");
+    for (int i = 1; i < 2000; i++) {
+        if (i == 10) {
+            _skcc_sb_printf(&sb, "float f%d(float x) { return f%d(x) + f1000(x); }\n", i, i - 1);
+        } else {
+            _skcc_sb_printf(&sb, "float f%d(float x) { return f%d(x) + 1.0; }\n", i, i - 1);
+        }
+    }
+    _skcc_sb_puts(&sb, "void main() { gl_Position = vec4(f1999(1.0)); }\n");
+    vs(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb)));
+    T_EQ_CSTR(sema_first_error_at(), "1:7: function 'f1000' is recursive (recursion is not allowed)");
+    T_EQ_INT(diag.num_errors, 1);
+}
+
 TEST(sema_dump_globals) {
     T_EQ_CSTR(vs("layout(binding=0) uniform P { mat4 mvp; }; in vec4 pos; void main() { gl_Position = mvp * pos; }"), "");
     _skcc_strbuf_t sb;
@@ -832,6 +887,7 @@ void suite_front_sema(void) {
     RUN(sema_scopes);
     RUN(sema_scope_chain);
     RUN(sema_call_chain);
+    RUN(sema_recursion_walk);
     RUN(sema_stage_io);
     RUN(sema_blocks);
     RUN(sema_layouts);

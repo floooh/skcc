@@ -126,12 +126,94 @@ TEST(dce_many_blocks) {
     T_ASSERT(pipe_spirv_valid(m));
 }
 
+// lowered module of a source (no optimizer), "" on success
+static _skcc_str_t lower_src(const char* src) {
+    tp.no_opt = true;
+    _skcc_str_t err = pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT);
+    tp.no_opt = false;
+    return err;
+}
+
+// OpName of a function without the signature ("f(f1;" -> "f")
+static _skcc_str_t func_name(const _skcc_spv_module_t* m, const _skcc_spv_func_t* f) {
+    for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
+        if ((i->op == _SKCC_SPV_OP_NAME) && (i->ops[0] == f->def->id)) {
+            _skcc_str_t s = _skcc_spv_get_str(t_arena(), i->ops, i->num_ops, 1);
+            int n = 0;
+            while ((n < s.len) && (s.ptr[n] != '(')) {
+                n++;
+            }
+            return (_skcc_str_t){ .ptr = s.ptr, .len = n };
+        }
+    }
+    return _SKCC_STR("?");
+}
+
+// names of the functions in module order
+static _skcc_str_t func_names(const _skcc_spv_module_t* m) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (const _skcc_spv_func_t* f = m->first_func; f; f = f->next) {
+        _skcc_str_t s = func_name(m, f);
+        _skcc_sb_printf(&sb, "%s%.*s", (f == m->first_func) ? "" : " ", _SKCC_STR_ARG(s));
+    }
+    return _skcc_sb_str(&sb);
+}
+
+// makes the function with a name the entry point (to test the live set)
+static void set_entry(_skcc_spv_module_t* m, const char* name) {
+    for (const _skcc_spv_func_t* f = m->first_func; f; f = f->next) {
+        if (_skcc_str_eq_cstr(func_name(m, f), name)) {
+            m->sections[_SKCC_SPV_SEC_ENTRY_POINT].first->ops[1] = f->def->id;
+            return;
+        }
+    }
+    SKCC_ASSERT(false);
+}
+
+TEST(dce_live_functions) {
+    // the functions that the entry point reaches stay: shared callees once,
+    // the others go, the order stays
+    T_EQ_CSTR(lower_fs(
+        "float s(float x) { return x + 0.5; }\n"
+        "float t(float x) { return x * 3.0; }\n"
+        "float a(float x) { return s(x) + t(x); }\n"
+        "float b(float x) { return s(x) * s(x + 1.0); }\n",
+        "    c = vec4(a(float(mode)) + b(1.0));\n"), "");
+    _skcc_spv_module_t* m = pipe_module(&tp, "fs");
+    T_EQ_CSTR(func_names(m), "main a s t b");
+    _skcc_dce_run(m);
+    T_EQ_CSTR(func_names(m), "main a s t b");
+    set_entry(m, "b");
+    T_ASSERT(_skcc_dce_run(m));
+    T_EQ_CSTR(func_names(m), "s b");
+    // a long chain: no search per call, no recursion per call level
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, VS "@fs fs\nflat in int mode;\nout vec4 c;\nfloat f0(float x) { return x * 1.5; }\n");
+    for (int i = 1; i < 1000; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { return f%d(x) + 1.0; }\n", i, i - 1);
+    }
+    _skcc_sb_puts(&sb, "void main() { c = vec4(f999(float(mode))); }\n@end\n@program p vs fs\n");
+    T_EQ_CSTR(lower_src(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "");
+    m = pipe_module(&tp, "fs");
+    T_EQ_INT(pipe_count_funcs(m), 1001);
+    _skcc_dce_run(m);
+    T_EQ_INT(pipe_count_funcs(m), 1001);
+    set_entry(m, "f500");
+    T_ASSERT(_skcc_dce_run(m));
+    T_EQ_INT(pipe_count_funcs(m), 501);
+    T_EQ_CSTR(func_name(m, m->first_func), "f500");
+    T_EQ_CSTR(func_name(m, m->last_func), "f0");
+}
+
 void suite_opt_dce(void) {
     RUN(dce_dead_values);
     RUN(dce_functions);
     RUN(dce_globals);
     RUN(dce_unreachable_blocks);
     RUN(dce_many_blocks);
+    RUN(dce_live_functions);
 }
 
 // unity build: macros are local to this file

@@ -143,6 +143,14 @@ stack (about 0.5 MB at the limit in a debug build, the expression
 writers of the text backends use the most). After this error the parser
 skips the rest of the snippet without more errors.
 
+Known gap: the text backends forward single-use values into one
+expression, so the expression writer recurses once per forwarded value,
+not once per AST level. A long chain of non-constant values (e.g. 20000
+statements `v += 1.0;`, or a long call chain on a non-constant input after
+inlining) gives a deep expression and can overflow the C stack in the
+GLSL, HLSL and MSL backends (WGSL at a larger size). SPIR-V output is not
+affected.
+
 Qualifiers: all storage, auxiliary (`centroid`, `sample`, `patch`),
 interpolation, parameter, precision, variance (`invariant`), `precise` and
 memory qualifiers. All layout qualifiers of section 4.4 for the supported
@@ -218,7 +226,8 @@ come from the chain of the name, only global entries, in declaration
 order. Each function symbol has its index in `sema.funcs` (`fn.index`)
 for the recursion check and the call graph walk of `spirv/lower`. So
 long programs (many functions, long call chains) do not take quadratic
-time.
+time. The call graph walks use an explicit stack in arena memory, not C
+recursion, so a long call chain does not overflow the C stack.
 
 Rules:
 
@@ -331,7 +340,11 @@ Rules:
 - Calls in global initializers count as calls from `main` (the
   initializers run at the start of `main`).
 - Final checks: `void main()` exists, called functions are defined, no
-  recursion, implicitly sized arrays have a size.
+  recursion, implicitly sized arrays have a size. The recursion check is
+  a depth-first search from each function in declaration order (calls
+  in order). The first call of a function that is on the search stack
+  is the error, at the declaration of that function; the check stops
+  there (one error).
 
 Not checked in `front/sema`:
 

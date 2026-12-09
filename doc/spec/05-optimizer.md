@@ -107,6 +107,9 @@ take quadratic time or memory:
   come from the unique map of the module (`spirv/spv`), not from a search
   over all globals.
 - dce: a label to block table per function for the reachability walk.
+  The live functions come from a worklist from the entry point and a
+  function id to function table, made once per run (no search per call,
+  no C recursion per call level).
 
 The callee analysis (dominators, constructs) is done per call; its cost
 depends on the size of the callee only.

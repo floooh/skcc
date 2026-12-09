@@ -11883,24 +11883,47 @@ _SKCC_PRIVATE void _skcc_sema_check_global(_skcc_sema_ctx_t* c, _skcc_ast_node_t
 
 // --- final checks ---
 
-// color per function (index in sema_t.funcs): 0 white, 1 on the stack, 2 done
-_SKCC_PRIVATE bool _skcc_sema_find_recursion(_skcc_sema_ctx_t* c, _skcc_sym_t* f, uint8_t* color) {
-    int i = f->fn.index;
-    SKCC_ASSERT((i >= 0) && (i < c->s->funcs.len) && (c->s->funcs.items[i] == f));
-    if (color[i] == 1) {
-        _skcc_sema_error(c, f->loc, "function '%s' is recursive (recursion is not allowed)", _skcc_sema_cname(c, f->name));
-        return true;
-    }
-    if (color[i] == 2) {
+// a function on the stack of the recursion check, with the next call to visit
+typedef struct {
+    _skcc_sym_t* f;
+    int next;
+} _skcc_sema_frame_t;
+
+// depth-first search from root, with an explicit stack (a long call chain
+// would overflow the C stack). color per function (index in sema_t.funcs):
+// 0 white, 1 on the stack, 2 done. stack: sema_t.funcs.len items. Error at
+// the first called function that is on the stack, returns true then.
+_SKCC_PRIVATE bool _skcc_sema_find_recursion(_skcc_sema_ctx_t* c, _skcc_sym_t* root, uint8_t* color, _skcc_sema_frame_t* stack) {
+    int num = c->s->funcs.len;
+    int r = root->fn.index;
+    SKCC_ASSERT((r >= 0) && (r < num) && (c->s->funcs.items[r] == root) && (color[r] != 1));
+    if (color[r] == 2) {
         return false;
     }
-    color[i] = 1;
-    for (int k = 0; k < f->fn.calls.len; k++) {
-        if (_skcc_sema_find_recursion(c, f->fn.calls.items[k], color)) {
+    color[r] = 1;
+    int sp = 0;
+    stack[sp++] = (_skcc_sema_frame_t){ .f = root };
+    while (sp > 0) {
+        _skcc_sema_frame_t* top = &stack[sp - 1];
+        if (top->next >= top->f->fn.calls.len) {
+            color[top->f->fn.index] = 2;
+            sp--;
+            continue;
+        }
+        _skcc_sym_t* g = top->f->fn.calls.items[top->next++];
+        int i = g->fn.index;
+        SKCC_ASSERT((i >= 0) && (i < num) && (c->s->funcs.items[i] == g));
+        if (color[i] == 1) {
+            _skcc_sema_error(c, g->loc, "function '%s' is recursive (recursion is not allowed)", _skcc_sema_cname(c, g->name));
             return true;
         }
+        if (color[i] == 0) {
+            // each function is on the stack at most once
+            SKCC_ASSERT(sp < num);
+            color[i] = 1;
+            stack[sp++] = (_skcc_sema_frame_t){ .f = g };
+        }
     }
-    color[i] = 2;
     return false;
 }
 
@@ -11937,8 +11960,9 @@ _SKCC_PRIVATE void _skcc_sema_final_checks(_skcc_sema_ctx_t* c) {
         }
     }
     uint8_t* color = _SKCC_ARENA_NEW_N(c->a, uint8_t, s->funcs.len);
+    _skcc_sema_frame_t* stack = _SKCC_ARENA_NEW_N(c->a, _skcc_sema_frame_t, _SKCC_MAX(s->funcs.len, 1));
     for (int i = 0; i < s->funcs.len; i++) {
-        if (_skcc_sema_find_recursion(c, s->funcs.items[i], color)) {
+        if (_skcc_sema_find_recursion(c, s->funcs.items[i], color, stack)) {
             break;
         }
     }
@@ -15644,19 +15668,45 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
     }
 }
 
-// functions called from main, main first; seen: per function (index in
-// sema_t.funcs), true when it is in out
-_SKCC_PRIVATE void _skcc_lower_collect_funcs(_skcc_lower_lw_t* l, _skcc_sym_t* f, bool* seen, _skcc_sym_list_t* out) {
-    int k = f->fn.index;
-    SKCC_ASSERT((k >= 0) && (k < l->s->funcs.len) && (l->s->funcs.items[k] == f));
-    if (seen[k]) {
-        return;
+// a function on the stack of the call graph walk, with the next call to visit
+typedef struct {
+    _skcc_sym_t* f;
+    int next;
+} _skcc_lower_frame_t;
+
+// root and the functions it calls, in pre-order (depth first, calls in
+// order, each function once). An explicit stack: a long call chain would
+// overflow the C stack.
+_SKCC_PRIVATE _skcc_sym_list_t _skcc_lower_collect_funcs(_skcc_arena_t* a, const _skcc_sema_t* s, _skcc_sym_t* root) {
+    int num = s->funcs.len;
+    _skcc_sym_list_t out = {0};
+    bool* seen = _SKCC_ARENA_NEW_N(a, bool, _SKCC_MAX(num, 1));   // per function (index in sema_t.funcs)
+    _skcc_lower_frame_t* stack = _SKCC_ARENA_NEW_N(a, _skcc_lower_frame_t, _SKCC_MAX(num, 1));
+    int r = root->fn.index;
+    SKCC_ASSERT((r >= 0) && (r < num) && (s->funcs.items[r] == root));
+    seen[r] = true;
+    _skcc_arr_push(a, &out, root);
+    int sp = 0;
+    stack[sp++] = (_skcc_lower_frame_t){ .f = root };
+    while (sp > 0) {
+        _skcc_lower_frame_t* top = &stack[sp - 1];
+        if (top->next >= top->f->fn.calls.len) {
+            sp--;
+            continue;
+        }
+        _skcc_sym_t* g = top->f->fn.calls.items[top->next++];
+        int k = g->fn.index;
+        SKCC_ASSERT((k >= 0) && (k < num) && (s->funcs.items[k] == g));
+        if (seen[k]) {
+            continue;
+        }
+        // each function is on the stack at most once
+        SKCC_ASSERT(sp < num);
+        seen[k] = true;
+        _skcc_arr_push(a, &out, g);
+        stack[sp++] = (_skcc_lower_frame_t){ .f = g };
     }
-    seen[k] = true;
-    _skcc_arr_push(l->a, out, f);
-    for (int i = 0; i < f->fn.calls.len; i++) {
-        _skcc_lower_collect_funcs(l, f->fn.calls.items[i], seen, out);
-    }
+    return out;
 }
 
 _SKCC_PRIVATE void _skcc_lower_workgroup_size(_skcc_lower_lw_t* l) {
@@ -15748,9 +15798,7 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
         _skcc_lower_workgroup_size(&l);
     }
     _skcc_lower_globals(&l);
-    _skcc_sym_list_t funcs = {0};
-    bool* seen = _SKCC_ARENA_NEW_N(a, bool, s->funcs.len);
-    _skcc_lower_collect_funcs(&l, s->main, seen, &funcs);
+    _skcc_sym_list_t funcs = _skcc_lower_collect_funcs(a, s, s->main);
     for (int i = 0; i < funcs.len; i++) {
         uint32_t id = _skcc_spv_new_id(m);
         _skcc_lower_var(&l, funcs.items[i])->value = id;
@@ -17086,44 +17134,52 @@ _SKCC_PRIVATE void _skcc_dce_remove_func(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     c->changed = true;
 }
 
-_SKCC_PRIVATE void _skcc_dce_mark_called(_skcc_dce_t* c, _skcc_spv_func_t* f, bool* live, int num) {
-    int n = 0;
-    for (_skcc_spv_func_t* g = c->m->first_func; g; g = g->next, n++) {
-        if (g == f) {
-            if (live[n]) {
-                return;
-            }
-            live[n] = true;
-            break;
-        }
+// removes the functions that the entry point does not reach. A worklist
+// over function numbers (list position) and a table from function id to
+// number: no search per call, no recursion per call level.
+_SKCC_PRIVATE void _skcc_dce_dead_functions(_skcc_dce_t* c) {
+    _skcc_spv_module_t* m = c->m;
+    int num = 0;
+    for (_skcc_spv_func_t* f = m->first_func; f; f = f->next) {
+        num++;
     }
-    for (_skcc_spv_block_t* b = f->first; b; b = b->next) {
-        for (_skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
-            if (i->op == _SKCC_SPV_OP_FUNCTION_CALL) {
-                _skcc_spv_func_t* g = _skcc_dce_find_func(c->m, i->ops[0]);
-                if (g) {
-                    _skcc_dce_mark_called(c, g, live, num);
+    _skcc_spv_func_t** funcs = _SKCC_ARENA_NEW_N(c->a, _skcc_spv_func_t*, _SKCC_MAX(num, 1));
+    int* num_of = _SKCC_ARENA_NEW_N(c->a, int, m->bound);   // function id -> number + 1, 0: none
+    int n = 0;
+    for (_skcc_spv_func_t* f = m->first_func; f; f = f->next, n++) {
+        SKCC_ASSERT(f->def->id < m->bound);
+        funcs[n] = f;
+        num_of[f->def->id] = n + 1;
+    }
+    bool* live = _SKCC_ARENA_NEW_N(c->a, bool, _SKCC_MAX(num, 1));
+    int* work = _SKCC_ARENA_NEW_N(c->a, int, _SKCC_MAX(num, 1));
+    int sp = 0;
+    SKCC_ASSERT(c->entry->def->id < m->bound);
+    int e = num_of[c->entry->def->id] - 1;
+    SKCC_ASSERT((e >= 0) && (funcs[e] == c->entry));
+    live[e] = true;
+    work[sp++] = e;
+    while (sp > 0) {
+        const _skcc_spv_func_t* f = funcs[work[--sp]];
+        for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+            for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+                if (i->op != _SKCC_SPV_OP_FUNCTION_CALL) {
+                    continue;
+                }
+                int k = (i->ops[0] < m->bound) ? num_of[i->ops[0]] - 1 : -1;
+                if ((k >= 0) && !live[k]) {
+                    // each function is on the worklist at most once
+                    SKCC_ASSERT(sp < num);
+                    live[k] = true;
+                    work[sp++] = k;
                 }
             }
         }
     }
-}
-
-_SKCC_PRIVATE void _skcc_dce_dead_functions(_skcc_dce_t* c) {
-    int num = 0;
-    for (_skcc_spv_func_t* f = c->m->first_func; f; f = f->next) {
-        num++;
-    }
-    bool* live = _SKCC_ARENA_NEW_N(c->a, bool, _SKCC_MAX(num, 1));
-    _skcc_dce_mark_called(c, c->entry, live, num);
-    int n = 0;
-    for (_skcc_spv_func_t* f = c->m->first_func; f;) {
-        _skcc_spv_func_t* next = f->next;
-        if (!live[n]) {
-            _skcc_dce_remove_func(c, f);
+    for (int k = 0; k < num; k++) {
+        if (!live[k]) {
+            _skcc_dce_remove_func(c, funcs[k]);
         }
-        f = next;
-        n++;
     }
 }
 

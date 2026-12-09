@@ -140,7 +140,10 @@ The front end and optimizer keep these rules. Backends assert them.
 `lower_run()` turns the checked AST of one stage (`front/sema`) into a
 `spv_module_t`. Rules:
 
-- Only `main` and the functions it reaches are lowered, `main` first.
+- Only `main` and the functions it reaches are lowered, in pre-order
+  (`main` first, depth first, calls in order, each function once;
+  `lower_collect_funcs()`, an explicit stack, see `03-glsl-language.md`).
+  This is the order of the functions in the module.
   Global initializers run at the start of `main`, in declaration order.
   A non-void function that ends without `return` returns `OpConstantNull`.
 - Types are cached per (type, layout rule, row-major, image format).
