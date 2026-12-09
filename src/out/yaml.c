@@ -142,10 +142,10 @@ static void gen_ub(yw_t* w, const out_desc_t* d, const _skcc_refl_program_t* p, 
     y(w, "struct_name: %.*s", _SKCC_STR_ARG(ub->name));
     y(w, "inst_name: %.*s", _SKCC_STR_ARG(out_ub_inst_name(d, p, ub, sl)));
     switch (fam) {
-        case _SKCC_FAMILY_HLSL: y(w, "hlsl_register_b_n: %d", ub->hlsl_b); break;
-        case _SKCC_FAMILY_MSL: y(w, "msl_buffer_n: %d", ub->msl_buffer); break;
-        case _SKCC_FAMILY_WGSL: y(w, "wgsl_group0_binding_n: %d", ub->wgsl_binding); break;
-        case _SKCC_FAMILY_SPIRV: y(w, "spirv_set0_binding_n: %d", ub->spirv_binding); break;
+        case _SKCC_FAMILY_HLSL: y(w, "hlsl_register_b_n: %d", ub->bind.hlsl_b); break;
+        case _SKCC_FAMILY_MSL: y(w, "msl_buffer_n: %d", ub->bind.msl_buffer); break;
+        case _SKCC_FAMILY_WGSL: y(w, "wgsl_group0_binding_n: %d", ub->bind.wgsl_binding); break;
+        case _SKCC_FAMILY_SPIRV: y(w, "spirv_set0_binding_n: %d", ub->bind.spirv_binding); break;
         case _SKCC_FAMILY_GLSL:
             y_open(w, "glsl_uniforms:");
             if (ub->flattened && (ub->layout.num_items > 0)) {
@@ -222,7 +222,7 @@ static void gen_views(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t fa
             y(w, "multisampled: %s", yaml_bool_str(t->multisampled));
             y(w, "type: %s", image_type_str(t->type));
             y(w, "sample_type: %s", sample_type_str(t->sample_type));
-            gen_view_binding(w, fam, t->hlsl_t, "hlsl_register_t_n", t->msl_texture, "msl_texture_n", t->wgsl_binding, t->spirv_binding, -1);
+            gen_view_binding(w, fam, t->bind.hlsl_t, "hlsl_register_t_n", t->bind.msl_texture, "msl_texture_n", t->bind.wgsl_binding, t->bind.spirv_binding, -1);
             y_close(w);
             y_close(w);
         }
@@ -243,14 +243,14 @@ static void gen_views(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t fa
             y(w, "inner_struct_name: %.*s", _SKCC_STR_ARG(inner));
             y(w, "readonly: %s", yaml_bool_str(s->readonly));
             if (fam == _SKCC_FAMILY_HLSL) {
-                if (s->hlsl_t >= 0) {
-                    y(w, "hlsl_register_t_n: %d", s->hlsl_t);
+                if (s->bind.hlsl_t >= 0) {
+                    y(w, "hlsl_register_t_n: %d", s->bind.hlsl_t);
                 }
-                if (s->hlsl_u >= 0) {
-                    y(w, "hlsl_register_u_n: %d", s->hlsl_u);
+                if (s->bind.hlsl_u >= 0) {
+                    y(w, "hlsl_register_u_n: %d", s->bind.hlsl_u);
                 }
             } else {
-                gen_view_binding(w, fam, 0, 0, s->msl_buffer, "msl_buffer_n", s->wgsl_binding, s->spirv_binding, s->glsl_binding);
+                gen_view_binding(w, fam, 0, 0, s->bind.msl_buffer, "msl_buffer_n", s->bind.wgsl_binding, s->bind.spirv_binding, s->bind.glsl_binding);
             }
             y_close(w);
             y_close(w);
@@ -268,8 +268,8 @@ static void gen_views(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t fa
             y(w, "type: %s", image_type_str(s->type));
             y(w, "access_format: %s", pixel_format_str(s->format));
             y(w, "writeonly: %s", yaml_bool_str(s->writeonly));
-            gen_view_binding(w, fam, s->hlsl_u, "hlsl_register_u_n", s->msl_texture, "msl_texture_n", s->wgsl_binding, s->spirv_binding,
-                s->glsl_binding);
+            gen_view_binding(w, fam, s->bind.hlsl_u, "hlsl_register_u_n", s->bind.msl_texture, "msl_texture_n", s->bind.wgsl_binding, s->bind.spirv_binding,
+                s->bind.glsl_binding);
             y_close(w);
             y_close(w);
         }
@@ -289,7 +289,7 @@ static void gen_samplers(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t
         y(w, "stage: %s", stage_str(s->stage));
         y(w, "name: %.*s", _SKCC_STR_ARG(s->name));
         y(w, "sampler_type: %s", sampler_type_str(s->type));
-        gen_view_binding(w, fam, s->hlsl_s, "hlsl_register_s_n", s->msl_sampler, "msl_sampler_n", s->wgsl_binding, s->spirv_binding, -1);
+        gen_view_binding(w, fam, s->bind.hlsl_s, "hlsl_register_s_n", s->bind.msl_sampler, "msl_sampler_n", s->bind.wgsl_binding, s->bind.spirv_binding, -1);
         y_close(w);
     }
     y_close(w);

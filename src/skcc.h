@@ -1820,8 +1820,10 @@ typedef struct {
     _skcc_str_t inst_name;        // instance name, "_<id>" for anonymous blocks
     bool flattened;         // GLSL: one vec4/ivec4 array
     _skcc_refl_type_t layout;     // std140 layout of the members
-    int hlsl_b, msl_buffer, wgsl_binding, spirv_binding;
-    int wgsl_group, spirv_set;              // see spirv/slots.c
+    struct {
+        int hlsl_b, msl_buffer, wgsl_binding, spirv_binding;
+        int wgsl_group, spirv_set;
+    } bind;                 // backend bind slots, see spirv/slots.c
     uint32_t var;           // variable id in the stage module
     _skcc_src_loc_t loc;          // declaration
 } _skcc_refl_ub_t;
@@ -1833,8 +1835,10 @@ typedef struct {
     _skcc_refl_image_type_t type;
     _skcc_sample_type_t sample_type;
     bool multisampled;
-    int hlsl_t, msl_texture, wgsl_binding, spirv_binding;
-    int wgsl_group, spirv_set;              // see spirv/slots.c
+    struct {
+        int hlsl_t, msl_texture, wgsl_binding, spirv_binding;
+        int wgsl_group, spirv_set;
+    } bind;                 // backend bind slots, see spirv/slots.c
     uint32_t var;
 } _skcc_refl_texture_t;
 
@@ -1843,8 +1847,10 @@ typedef struct {
     int slot;
     _skcc_str_t name;
     _skcc_sampler_type_t type;
-    int hlsl_s, msl_sampler, wgsl_binding, spirv_binding;
-    int wgsl_group, spirv_set;              // see spirv/slots.c
+    struct {
+        int hlsl_s, msl_sampler, wgsl_binding, spirv_binding;
+        int wgsl_group, spirv_set;
+    } bind;                 // backend bind slots, see spirv/slots.c
     uint32_t var;
 } _skcc_refl_sampler_t;
 
@@ -1855,8 +1861,10 @@ typedef struct {
     _skcc_str_t inst_name;
     bool readonly;
     _skcc_refl_type_t layout;     // std430 layout, one item: the runtime array of structs
-    int hlsl_t, hlsl_u, msl_buffer, wgsl_binding, spirv_binding, glsl_binding;
-    int wgsl_group, spirv_set;              // see spirv/slots.c
+    struct {
+        int hlsl_t, hlsl_u, msl_buffer, wgsl_binding, spirv_binding, glsl_binding;
+        int wgsl_group, spirv_set;
+    } bind;                 // backend bind slots, see spirv/slots.c
     uint32_t var;
 } _skcc_refl_sbuf_t;
 
@@ -1867,8 +1875,10 @@ typedef struct {
     _skcc_refl_image_type_t type;
     uint32_t format;        // SPIR-V image format
     bool writeonly;
-    int hlsl_u, msl_texture, wgsl_binding, spirv_binding, glsl_binding;
-    int wgsl_group, spirv_set;              // see spirv/slots.c
+    struct {
+        int hlsl_u, msl_texture, wgsl_binding, spirv_binding, glsl_binding;
+        int wgsl_group, spirv_set;
+    } bind;                 // backend bind slots, see spirv/slots.c
     uint32_t var;
 } _skcc_refl_simg_t;
 
@@ -1915,6 +1925,18 @@ typedef struct {
     _skcc_refl_bindings_t bindings;               // all programs
     _SKCC_ARR(_skcc_refl_type_t) sbuf_structs;          // storage buffer item structs, by name
 } _skcc_refl_t;
+
+// result of _skcc_refl_stage()
+typedef struct {
+    bool ok;                // false: errors are reported
+    _skcc_refl_stage_t stage;
+} _skcc_refl_stage_res_t;
+
+// result of _skcc_refl_programs()
+typedef struct {
+    bool ok;                // false: errors are reported
+    _skcc_refl_t refl;
+} _skcc_refl_programs_res_t;
 
 // >>> back/textgen.h
 #if defined(_SKCC_ENABLE_TEXTGEN)
@@ -14710,15 +14732,21 @@ static const struct {
     int smp_group;          // ... of samplers
     int smp_binding_base;   // WGSL and SPIR-V sampler binding: base + slot
     int msl_sbuf_base;      // MSL buffer index of the first storage buffer
-} _skcc_slots_model = { 0, 1, 1, _SKCC_REFL_MAX_VIEWS, _SKCC_REFL_MAX_UBS };
+} _skcc_slots_model = {
+    .ub_group = 0,
+    .view_group = 1,
+    .smp_group = 1,
+    .smp_binding_base = _SKCC_REFL_MAX_VIEWS,
+    .msl_sbuf_base = _SKCC_REFL_MAX_UBS,
+};
 
 // fills the backend slot fields of all resources from their sokol slots
 _SKCC_PRIVATE void _skcc_slots_allocate(_skcc_refl_stage_t* out) {
     _skcc_refl_bindings_t* b = &out->bindings;
     for (int i = 0; i < b->ubs.len; i++) {
         _skcc_refl_ub_t* ub = &b->ubs.items[i];
-        ub->hlsl_b = ub->msl_buffer = ub->wgsl_binding = ub->spirv_binding = ub->slot;
-        ub->wgsl_group = ub->spirv_set = _skcc_slots_model.ub_group;
+        ub->bind.hlsl_b = ub->bind.msl_buffer = ub->bind.wgsl_binding = ub->bind.spirv_binding = ub->slot;
+        ub->bind.wgsl_group = ub->bind.spirv_set = _skcc_slots_model.ub_group;
     }
     // views in slot order: HLSL t/u registers and MSL indices are dense;
     // HLSL u registers of fragment shaders come after the render targets
@@ -14731,42 +14759,42 @@ _SKCC_PRIVATE void _skcc_slots_allocate(_skcc_refl_stage_t* out) {
         for (int i = 0; i < b->textures.len; i++) {
             _skcc_refl_texture_t* t = &b->textures.items[i];
             if (t->slot == slot) {
-                t->wgsl_binding = t->spirv_binding = slot;
-                t->wgsl_group = t->spirv_set = _skcc_slots_model.view_group;
-                t->hlsl_t = hlsl_t++;
-                t->msl_texture = msl_texture++;
+                t->bind.wgsl_binding = t->bind.spirv_binding = slot;
+                t->bind.wgsl_group = t->bind.spirv_set = _skcc_slots_model.view_group;
+                t->bind.hlsl_t = hlsl_t++;
+                t->bind.msl_texture = msl_texture++;
             }
         }
         for (int i = 0; i < b->sbufs.len; i++) {
             _skcc_refl_sbuf_t* s = &b->sbufs.items[i];
             if (s->slot == slot) {
-                s->wgsl_binding = s->spirv_binding = s->glsl_binding = slot;
-                s->wgsl_group = s->spirv_set = _skcc_slots_model.view_group;
-                s->hlsl_t = s->hlsl_u = -1;
+                s->bind.wgsl_binding = s->bind.spirv_binding = s->bind.glsl_binding = slot;
+                s->bind.wgsl_group = s->bind.spirv_set = _skcc_slots_model.view_group;
+                s->bind.hlsl_t = s->bind.hlsl_u = -1;
                 if (s->readonly) {
-                    s->hlsl_t = hlsl_t++;
+                    s->bind.hlsl_t = hlsl_t++;
                 } else {
-                    s->hlsl_u = hlsl_u++;
+                    s->bind.hlsl_u = hlsl_u++;
                 }
-                s->msl_buffer = msl_buffer++;
+                s->bind.msl_buffer = msl_buffer++;
             }
         }
         for (int i = 0; i < b->simgs.len; i++) {
             _skcc_refl_simg_t* s = &b->simgs.items[i];
             if (s->slot == slot) {
-                s->wgsl_binding = s->spirv_binding = slot;
-                s->wgsl_group = s->spirv_set = _skcc_slots_model.view_group;
-                s->hlsl_u = hlsl_u++;
-                s->msl_texture = msl_texture++;
-                s->glsl_binding = glsl_simg++;
+                s->bind.wgsl_binding = s->bind.spirv_binding = slot;
+                s->bind.wgsl_group = s->bind.spirv_set = _skcc_slots_model.view_group;
+                s->bind.hlsl_u = hlsl_u++;
+                s->bind.msl_texture = msl_texture++;
+                s->bind.glsl_binding = glsl_simg++;
             }
         }
     }
     for (int i = 0; i < b->samplers.len; i++) {
         _skcc_refl_sampler_t* s = &b->samplers.items[i];
-        s->wgsl_binding = s->spirv_binding = s->slot + _skcc_slots_model.smp_binding_base;
-        s->wgsl_group = s->spirv_set = _skcc_slots_model.smp_group;
-        s->hlsl_s = s->msl_sampler = s->slot;
+        s->bind.wgsl_binding = s->bind.spirv_binding = s->slot + _skcc_slots_model.smp_binding_base;
+        s->bind.wgsl_group = s->bind.spirv_set = _skcc_slots_model.smp_group;
+        s->bind.hlsl_s = s->bind.msl_sampler = s->slot;
     }
 }
 
@@ -14819,38 +14847,38 @@ _SKCC_PRIVATE _skcc_str_t _skcc_reflect_member_name(const _skcc_spv_module_t* m,
     return _SKCC_STR("");
 }
 
-_SKCC_PRIVATE bool _skcc_reflect_deco(const _skcc_spv_module_t* m, uint32_t id, _skcc_spv_decoration_t d, uint32_t* val) {
+// a decoration of an id or of a struct member
+typedef struct {
+    bool ok;                // false: no such decoration
+    uint32_t val;           // the first literal, 0: none
+} _skcc_reflect_deco_t;
+
+_SKCC_PRIVATE _skcc_reflect_deco_t _skcc_reflect_deco(const _skcc_spv_module_t* m, uint32_t id, _skcc_spv_decoration_t d) {
     for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_ANNOTATION].first; i; i = i->next) {
         if ((i->op == _SKCC_SPV_OP_DECORATE) && (i->ops[0] == id) && (i->ops[1] == (uint32_t)d)) {
-            if (val) {
-                *val = (i->num_ops > 2) ? i->ops[2] : 0;
-            }
-            return true;
+            return (_skcc_reflect_deco_t){ .ok = true, .val = (i->num_ops > 2) ? i->ops[2] : 0 };
         }
     }
-    return false;
+    return (_skcc_reflect_deco_t){ .ok = false };
 }
 
-_SKCC_PRIVATE bool _skcc_reflect_mdeco(const _skcc_spv_module_t* m, uint32_t sid, int idx, _skcc_spv_decoration_t d, uint32_t* val) {
+_SKCC_PRIVATE _skcc_reflect_deco_t _skcc_reflect_mdeco(const _skcc_spv_module_t* m, uint32_t sid, int idx, _skcc_spv_decoration_t d) {
     for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_ANNOTATION].first; i; i = i->next) {
         if ((i->op == _SKCC_SPV_OP_MEMBER_DECORATE) && (i->ops[0] == sid) && (i->ops[1] == (uint32_t)idx) && (i->ops[2] == (uint32_t)d)) {
-            if (val) {
-                *val = (i->num_ops > 3) ? i->ops[3] : 0;
-            }
-            return true;
+            return (_skcc_reflect_deco_t){ .ok = true, .val = (i->num_ops > 3) ? i->ops[3] : 0 };
         }
     }
-    return false;
+    return (_skcc_reflect_deco_t){ .ok = false };
 }
 
 _SKCC_PRIVATE int _skcc_reflect_deco_val(const _skcc_spv_module_t* m, uint32_t id, _skcc_spv_decoration_t d, int def_val) {
-    uint32_t v = 0;
-    return _skcc_reflect_deco(m, id, d, &v) ? (int)v : def_val;
+    _skcc_reflect_deco_t r = _skcc_reflect_deco(m, id, d);
+    return r.ok ? (int)r.val : def_val;
 }
 
 _SKCC_PRIVATE int _skcc_reflect_mdeco_val(const _skcc_spv_module_t* m, uint32_t sid, int idx, _skcc_spv_decoration_t d) {
-    uint32_t v = 0;
-    return _skcc_reflect_mdeco(m, sid, idx, d, &v) ? (int)v : 0;
+    _skcc_reflect_deco_t r = _skcc_reflect_mdeco(m, sid, idx, d);
+    return r.ok ? (int)r.val : 0;
 }
 
 // pointee type of a variable
@@ -14899,7 +14927,7 @@ _SKCC_PRIVATE int _skcc_reflect_member_size(_skcc_reflect_rc_t* c, uint32_t sid,
     if (t->op == _SKCC_SPV_OP_TYPE_MATRIX) {
         int stride = _skcc_reflect_mdeco_val(c->m, sid, idx, _SKCC_SPV_DECO_MATRIX_STRIDE);
         int rows = (int)_skcc_reflect_def(c, t->ops[0])->ops[1];
-        return _skcc_reflect_mdeco(c->m, sid, idx, _SKCC_SPV_DECO_ROW_MAJOR, 0) ? (stride * rows) : (stride * (int)t->ops[1]);
+        return _skcc_reflect_mdeco(c->m, sid, idx, _SKCC_SPV_DECO_ROW_MAJOR).ok ? (stride * rows) : (stride * (int)t->ops[1]);
     }
     int n = 1;
     if (t->op == _SKCC_SPV_OP_TYPE_VECTOR) {
@@ -14910,110 +14938,125 @@ _SKCC_PRIVATE int _skcc_reflect_member_size(_skcc_reflect_rc_t* c, uint32_t sid,
     return n * width / 8;
 }
 
-_SKCC_PRIVATE bool _skcc_reflect_parse_item(_skcc_reflect_rc_t* c, uint32_t sid, int idx, _skcc_refl_type_t* out) {
-    memset(out, 0, sizeof(*out));
-    out->name = _skcc_reflect_member_name(c->m, sid, idx);
+// result of _skcc_reflect_parse_item() and _skcc_reflect_parse_toplevel()
+typedef struct {
+    bool ok;                // false: an error is reported
+    _skcc_refl_type_t type;
+} _skcc_reflect_type_res_t;
+
+// member idx of struct sid
+_SKCC_PRIVATE _skcc_reflect_type_res_t _skcc_reflect_parse_item(_skcc_reflect_rc_t* c, uint32_t sid, int idx) {
+    const _skcc_reflect_type_res_t fail = { .ok = false };
+    _skcc_refl_type_t out = { .name = _skcc_reflect_member_name(c->m, sid, idx) };
     uint32_t tid = _skcc_reflect_def(c, sid)->ops[idx];
     const _skcc_spv_inst_t* t = _skcc_reflect_def(c, tid);
     if ((t->op == _SKCC_SPV_OP_TYPE_ARRAY) || (t->op == _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY)) {
-        out->is_array = true;
-        out->array_count = (t->op == _SKCC_SPV_OP_TYPE_ARRAY) ? (int)_skcc_reflect_def(c, t->ops[1])->ops[0] : 0;
-        out->array_stride = _skcc_reflect_deco_val(c->m, tid, _SKCC_SPV_DECO_ARRAY_STRIDE, 0);
+        out.is_array = true;
+        out.array_count = (t->op == _SKCC_SPV_OP_TYPE_ARRAY) ? (int)_skcc_reflect_def(c, t->ops[1])->ops[0] : 0;
+        out.array_stride = _skcc_reflect_deco_val(c->m, tid, _SKCC_SPV_DECO_ARRAY_STRIDE, 0);
         tid = t->ops[0];
         t = _skcc_reflect_def(c, tid);
         if ((t->op == _SKCC_SPV_OP_TYPE_ARRAY) || (t->op == _SKCC_SPV_OP_TYPE_RUNTIME_ARRAY)) {
-            _skcc_reflect_error(c, "arrays of arrays are not supported (struct item %.*s)", _SKCC_STR_ARG(out->name));
-            return false;
+            _skcc_reflect_error(c, "arrays of arrays are not supported (struct item %.*s)", _SKCC_STR_ARG(out.name));
+            return fail;
         }
     }
     const _skcc_spv_inst_t* e = t;
-    out->cols = 1;
-    out->rows = 1;
+    out.cols = 1;
+    out.rows = 1;
     if (e->op == _SKCC_SPV_OP_TYPE_MATRIX) {
-        out->cols = (int)e->ops[1];
+        out.cols = (int)e->ops[1];
         e = _skcc_reflect_def(c, e->ops[0]);
     }
     if (e->op == _SKCC_SPV_OP_TYPE_VECTOR) {
-        out->rows = (int)e->ops[1];
+        out.rows = (int)e->ops[1];
         e = _skcc_reflect_def(c, e->ops[0]);
     }
-    bool vec = (out->cols == 1);
-    bool scalar = vec && (out->rows == 1);
+    bool vec = (out.cols == 1);
+    bool scalar = vec && (out.rows == 1);
     switch (e->op) {
         case _SKCC_SPV_OP_TYPE_BOOL:
-            out->base = vec ? _SKCC_REFL_BASE_BOOL : _SKCC_REFL_BASE_INVALID;
+            out.base = vec ? _SKCC_REFL_BASE_BOOL : _SKCC_REFL_BASE_INVALID;
             break;
         case _SKCC_SPV_OP_TYPE_INT:
             if (e->ops[0] == 32) {
-                out->base = !vec ? _SKCC_REFL_BASE_INVALID : (e->ops[1] ? _SKCC_REFL_BASE_INT : _SKCC_REFL_BASE_UINT);
+                out.base = !vec ? _SKCC_REFL_BASE_INVALID : (e->ops[1] ? _SKCC_REFL_BASE_INT : _SKCC_REFL_BASE_UINT);
             } else if (e->ops[0] == 64) {
-                out->base = !scalar ? _SKCC_REFL_BASE_INVALID : (e->ops[1] ? _SKCC_REFL_BASE_INT64 : _SKCC_REFL_BASE_UINT64);
+                out.base = !scalar ? _SKCC_REFL_BASE_INVALID : (e->ops[1] ? _SKCC_REFL_BASE_INT64 : _SKCC_REFL_BASE_UINT64);
             }
             break;
         case _SKCC_SPV_OP_TYPE_FLOAT:
-            out->base = (e->ops[0] == 32) ? _SKCC_REFL_BASE_FLOAT : _SKCC_REFL_BASE_INVALID;
+            out.base = (e->ops[0] == 32) ? _SKCC_REFL_BASE_FLOAT : _SKCC_REFL_BASE_INVALID;
             break;
         case _SKCC_SPV_OP_TYPE_STRUCT:
-            out->base = _SKCC_REFL_BASE_STRUCT;
-            out->struct_name = _skcc_reflect_name_of(c->m, tid);
+            out.base = _SKCC_REFL_BASE_STRUCT;
+            out.struct_name = _skcc_reflect_name_of(c->m, tid);
             break;
         default:
             break;
     }
-    if (out->base == _SKCC_REFL_BASE_INVALID) {
-        _skcc_reflect_error(c, "struct item %.*s has unsupported type", _SKCC_STR_ARG(out->name));
-        return false;
+    if (out.base == _SKCC_REFL_BASE_INVALID) {
+        _skcc_reflect_error(c, "struct item %.*s has unsupported type", _SKCC_STR_ARG(out.name));
+        return fail;
     }
-    if (out->base == _SKCC_REFL_BASE_STRUCT) {
-        out->size = _skcc_reflect_struct_size(c, tid, 1);
+    if (out.base == _SKCC_REFL_BASE_STRUCT) {
+        out.size = _skcc_reflect_struct_size(c, tid, 1);
     } else {
-        out->size = _skcc_reflect_member_size(c, sid, idx);
-        if ((out->base == _SKCC_REFL_BASE_INT64) || (out->base == _SKCC_REFL_BASE_UINT64)) {
-            out->align = 8;
+        out.size = _skcc_reflect_member_size(c, sid, idx);
+        if ((out.base == _SKCC_REFL_BASE_INT64) || (out.base == _SKCC_REFL_BASE_UINT64)) {
+            out.align = 8;
         } else {
-            out->align = 4 * ((out->rows == 3) ? 4 : out->rows);
+            out.align = 4 * ((out.rows == 3) ? 4 : out.rows);
         }
     }
-    if (out->cols > 1) {
-        out->matrix_stride = _skcc_reflect_mdeco_val(c->m, sid, idx, _SKCC_SPV_DECO_MATRIX_STRIDE);
+    if (out.cols > 1) {
+        out.matrix_stride = _skcc_reflect_mdeco_val(c->m, sid, idx, _SKCC_SPV_DECO_MATRIX_STRIDE);
     }
-    out->offset = _skcc_reflect_mdeco_val(c->m, sid, idx, _SKCC_SPV_DECO_OFFSET);
-    if (out->base == _SKCC_REFL_BASE_STRUCT) {
+    out.offset = _skcc_reflect_mdeco_val(c->m, sid, idx, _SKCC_SPV_DECO_OFFSET);
+    if (out.base == _SKCC_REFL_BASE_STRUCT) {
         int n = _skcc_reflect_def(c, tid)->num_ops;
-        out->items = _SKCC_ARENA_NEW_N(c->a, _skcc_refl_type_t, _SKCC_MAX(n, 1));
-        out->num_items = n;
+        out.items = _SKCC_ARENA_NEW_N(c->a, _skcc_refl_type_t, _SKCC_MAX(n, 1));
+        out.num_items = n;
         for (int i = 0; i < n; i++) {
-            if (!_skcc_reflect_parse_item(c, tid, i, &out->items[i])) {
-                return false;
+            _skcc_reflect_type_res_t item = _skcc_reflect_parse_item(c, tid, i);
+            if (!item.ok) {
+                return fail;
             }
-            out->align = _SKCC_MAX(out->align, out->items[i].align);
+            out.items[i] = item.type;
+            out.align = _SKCC_MAX(out.align, item.type.align);
         }
     }
-    return true;
+    return (_skcc_reflect_type_res_t){ .ok = true, .type = out };
 }
 
-_SKCC_PRIVATE bool _skcc_reflect_parse_toplevel(_skcc_reflect_rc_t* c, uint32_t sid, _skcc_refl_type_t* out) {
-    memset(out, 0, sizeof(*out));
-    out->name = _skcc_reflect_name_of(c->m, sid);
-    out->base = _SKCC_REFL_BASE_STRUCT;
-    out->struct_name = out->name;
-    out->cols = 1;
-    out->rows = 1;
-    out->size = _skcc_reflect_struct_size(c, sid, 1);
+// struct sid of a uniform block or a storage buffer
+_SKCC_PRIVATE _skcc_reflect_type_res_t _skcc_reflect_parse_toplevel(_skcc_reflect_rc_t* c, uint32_t sid) {
+    const _skcc_reflect_type_res_t fail = { .ok = false };
+    _skcc_str_t name = _skcc_reflect_name_of(c->m, sid);
     int n = _skcc_reflect_def(c, sid)->num_ops;
-    out->items = _SKCC_ARENA_NEW_N(c->a, _skcc_refl_type_t, _SKCC_MAX(n, 1));
-    out->num_items = n;
+    _skcc_refl_type_t out = {
+        .name = name,
+        .base = _SKCC_REFL_BASE_STRUCT,
+        .cols = 1,
+        .rows = 1,
+        .struct_name = name,
+        .size = _skcc_reflect_struct_size(c, sid, 1),
+        .items = _SKCC_ARENA_NEW_N(c->a, _skcc_refl_type_t, _SKCC_MAX(n, 1)),
+        .num_items = n,
+    };
     for (int i = 0; i < n; i++) {
-        if (!_skcc_reflect_parse_item(c, sid, i, &out->items[i])) {
-            return false;
+        _skcc_reflect_type_res_t item = _skcc_reflect_parse_item(c, sid, i);
+        if (!item.ok) {
+            return fail;
         }
-        out->align = _SKCC_MAX(out->align, out->items[i].align);
+        out.items[i] = item.type;
+        out.align = _SKCC_MAX(out.align, item.type.align);
     }
     // storage buffers: the item size is the array stride
-    if ((n == 1) && (out->items[0].base == _SKCC_REFL_BASE_STRUCT) && (out->items[0].array_stride > out->items[0].size)) {
-        out->items[0].size = out->items[0].array_stride;
+    if ((n == 1) && (out.items[0].base == _SKCC_REFL_BASE_STRUCT) && (out.items[0].array_stride > out.items[0].size)) {
+        out.items[0].size = out.items[0].array_stride;
     }
-    return true;
+    return (_skcc_reflect_type_res_t){ .ok = true, .type = out };
 }
 
 _SKCC_PRIVATE bool _skcc_reflect_type_equal(const _skcc_refl_type_t* a, const _skcc_refl_type_t* b) {
@@ -15136,10 +15179,7 @@ _SKCC_PRIVATE bool _skcc_reflect_add_slot(_skcc_reflect_rc_t* c, _skcc_reflect_s
         _skcc_reflect_error(c, "%s %.*s and %.*s can't have the same binding %d", whats[kind], _SKCC_STR_ARG(name), _SKCC_STR_ARG(slots[binding].name), binding);
         return false;
     }
-    slots[binding].used = true;
-    slots[binding].name = name;
-    slots[binding].binding = binding;
-    slots[binding].kind = kind;
+    slots[binding] = (_skcc_reflect_slot_entry_t){ .binding = binding, .name = name, .kind = kind, .used = true };
     return true;
 }
 
@@ -15163,7 +15203,7 @@ _SKCC_PRIVATE _skcc_sampler_type_t _skcc_reflect_tag_sampler_type(const _skcc_in
 
 _SKCC_PRIVATE void _skcc_reflect_scan_interface(_skcc_reflect_rc_t* c, _skcc_refl_stage_t* out, uint32_t var) {
     const _skcc_spv_inst_t* v = _skcc_reflect_def(c, var);
-    if (_skcc_reflect_deco(c->m, var, _SKCC_SPV_DECO_BUILT_IN, 0)) {
+    if (_skcc_reflect_deco(c->m, var, _SKCC_SPV_DECO_BUILT_IN).ok) {
         return;
     }
     bool in = (v->ops[0] == _SKCC_SPV_SC_INPUT);
@@ -15182,35 +15222,32 @@ _SKCC_PRIVATE void _skcc_reflect_scan_interface(_skcc_reflect_rc_t* c, _skcc_ref
     if ((loc < 0) || (loc >= _SKCC_REFL_MAX_ATTRS)) {
         return;
     }
-    _skcc_refl_attr_t* a = in ? &out->inputs[loc] : &out->outputs[loc];
-    a->slot = loc;
-    a->name = name;
-    a->type.name = name;
-    a->type.cols = 1;
-    a->type.rows = 1;
+    _skcc_refl_type_t type = { .name = name, .cols = 1, .rows = 1 };
     const _skcc_spv_inst_t* e = _skcc_reflect_strip_arrays(c, t);
     if (e->op == _SKCC_SPV_OP_TYPE_STRUCT) {
-        a->type.base = _SKCC_REFL_BASE_STRUCT;
-        return;
+        type.base = _SKCC_REFL_BASE_STRUCT;
+    } else {
+        if (e->op == _SKCC_SPV_OP_TYPE_MATRIX) {
+            type.cols = (int)e->ops[1];
+            e = _skcc_reflect_def(c, e->ops[0]);
+        }
+        if (e->op == _SKCC_SPV_OP_TYPE_VECTOR) {
+            type.rows = (int)e->ops[1];
+            e = _skcc_reflect_def(c, e->ops[0]);
+        }
+        if (e->op == _SKCC_SPV_OP_TYPE_FLOAT) {
+            type.base = (e->ops[0] == 32) ? _SKCC_REFL_BASE_FLOAT : _SKCC_REFL_BASE_INVALID;
+        } else if (e->op == _SKCC_SPV_OP_TYPE_INT) {
+            type.base = (e->ops[0] != 32) ? _SKCC_REFL_BASE_INVALID : e->ops[1] ? _SKCC_REFL_BASE_INT : _SKCC_REFL_BASE_UINT;
+        } else if (e->op == _SKCC_SPV_OP_TYPE_BOOL) {
+            type.base = _SKCC_REFL_BASE_BOOL;
+        }
+        if ((v->ops[0] == _SKCC_SPV_SC_OUTPUT) && (out->stage == _SKCC_STAGE_FS) && (loc > out->max_fs_output)) {
+            out->max_fs_output = loc;
+        }
     }
-    if (e->op == _SKCC_SPV_OP_TYPE_MATRIX) {
-        a->type.cols = (int)e->ops[1];
-        e = _skcc_reflect_def(c, e->ops[0]);
-    }
-    if (e->op == _SKCC_SPV_OP_TYPE_VECTOR) {
-        a->type.rows = (int)e->ops[1];
-        e = _skcc_reflect_def(c, e->ops[0]);
-    }
-    if (e->op == _SKCC_SPV_OP_TYPE_FLOAT) {
-        a->type.base = (e->ops[0] == 32) ? _SKCC_REFL_BASE_FLOAT : _SKCC_REFL_BASE_INVALID;
-    } else if (e->op == _SKCC_SPV_OP_TYPE_INT) {
-        a->type.base = (e->ops[0] != 32) ? _SKCC_REFL_BASE_INVALID : e->ops[1] ? _SKCC_REFL_BASE_INT : _SKCC_REFL_BASE_UINT;
-    } else if (e->op == _SKCC_SPV_OP_TYPE_BOOL) {
-        a->type.base = _SKCC_REFL_BASE_BOOL;
-    }
-    if ((v->ops[0] == _SKCC_SPV_SC_OUTPUT) && (out->stage == _SKCC_STAGE_FS) && (loc > out->max_fs_output)) {
-        out->max_fs_output = loc;
-    }
+    _skcc_refl_attr_t* a = in ? &out->inputs[loc] : &out->outputs[loc];
+    *a = (_skcc_refl_attr_t){ .slot = loc, .name = name, .type = type };
 }
 
 // checks of validate_resource_restrictions() in sokol-shdc
@@ -15278,12 +15315,12 @@ _SKCC_PRIVATE bool _skcc_reflect_can_flatten(const _skcc_reflect_rc_t* c, const 
 
 // readonly when all members are NonWritable
 _SKCC_PRIVATE bool _skcc_reflect_block_readonly(const _skcc_reflect_rc_t* c, uint32_t sid, uint32_t var) {
-    if (_skcc_reflect_deco(c->m, var, _SKCC_SPV_DECO_NON_WRITABLE, 0)) {
+    if (_skcc_reflect_deco(c->m, var, _SKCC_SPV_DECO_NON_WRITABLE).ok) {
         return true;
     }
     const _skcc_spv_inst_t* st = _skcc_reflect_def(c, sid);
     for (int i = 0; i < st->num_ops; i++) {
-        if (!_skcc_reflect_mdeco(c->m, sid, i, _SKCC_SPV_DECO_NON_WRITABLE, 0)) {
+        if (!_skcc_reflect_mdeco(c->m, sid, i, _SKCC_SPV_DECO_NON_WRITABLE).ok) {
             return false;
         }
     }
@@ -15392,9 +15429,16 @@ _SKCC_PRIVATE bool _skcc_reflect_attr_equal(const _skcc_refl_attr_t* a, const _s
 }
 
 // merge and check the programs; stages[i][k]: stage k of program i (NULL when unused)
-_SKCC_PRIVATE bool _skcc_refl_programs(_skcc_refl_t* out, _skcc_arena_t* a, _skcc_diag_t* d, const _skcc_input_t* inp, const _skcc_refl_stage_t* (*stages)[_SKCC_STAGE_NUM]) {
-    memset(out, 0, sizeof(*out));
-    _skcc_reflect_rc_t c = { a, d, 0, 0, inp, { _SKCC_DIAG_FILE_SKCC, 0, 0 }, true };
+_SKCC_PRIVATE _skcc_refl_programs_res_t _skcc_refl_programs(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_input_t* inp, const _skcc_refl_stage_t* (*stages)[_SKCC_STAGE_NUM]) {
+    const _skcc_refl_programs_res_t fail = { .ok = false };
+    _skcc_refl_t refl = {0};
+    _skcc_reflect_rc_t c = {
+        .a = a,
+        .d = d,
+        .inp = inp,
+        .loc = { .file = _SKCC_DIAG_FILE_SKCC },
+        .ok = true,
+    };
     // sorted by name like sokol-shdc
     int* order = _SKCC_ARENA_NEW_N(a, int, _SKCC_MAX(inp->programs.len, 1));
     for (int i = 0; i < inp->programs.len; i++) {
@@ -15407,26 +15451,23 @@ _SKCC_PRIVATE bool _skcc_refl_programs(_skcc_refl_t* out, _skcc_arena_t* a, _skc
     for (int oi = 0; oi < inp->programs.len; oi++) {
         const int pi = order[oi];
         const _skcc_input_program_t* ip = &inp->programs.items[pi];
-        _skcc_refl_program_t p;
-        memset(&p, 0, sizeof(p));
-        p.name = ip->name;
-        p.loc = ip->loc;
+        _skcc_refl_program_t p = { .name = ip->name, .loc = ip->loc };
         c.loc = ip->loc;
         for (int s = 0; s < _SKCC_STAGE_NUM; s++) {
             p.stages[s] = stages[pi][s];
             if (p.stages[s] && !_skcc_reflect_merge(&c, &p.bindings, &p.stages[s]->bindings, true)) {
-                return false;
+                return fail;
             }
         }
         if (p.bindings.pairs.len > _SKCC_REFL_MAX_PAIRS) {
             _skcc_reflect_error(&c, "program uses %d texture-sampler pairs, maximum is %d", p.bindings.pairs.len, _SKCC_REFL_MAX_PAIRS);
-            return false;
+            return fail;
         }
         for (int i = 0; i < p.bindings.pairs.len; i++) {
             p.bindings.pairs.items[i].slot = i;
         }
         if (!_skcc_reflect_validate_program(&c, &p.bindings)) {
-            return false;
+            return fail;
         }
         const _skcc_refl_stage_t* vs = p.stages[_SKCC_STAGE_VS];
         const _skcc_refl_stage_t* fs = p.stages[_SKCC_STAGE_FS];
@@ -15437,38 +15478,38 @@ _SKCC_PRIVATE bool _skcc_refl_programs(_skcc_refl_t* out, _skcc_arena_t* a, _skc
                 if (!_skcc_reflect_attr_equal(vo, fi)) {
                     _skcc_reflect_error(&c, "outputs of vs '%.*s' don't match inputs of fs '%.*s' for attr #%d (vs=%.*s,fs=%.*s)", _SKCC_STR_ARG(vs->snippet_name),
                         _SKCC_STR_ARG(fs->snippet_name), slot, _SKCC_STR_ARG(vo->name), _SKCC_STR_ARG(fi->name));
-                    return false;
+                    return fail;
                 }
             }
         }
-        _skcc_arr_push(a, &out->programs, p);
+        _skcc_arr_push(a, &refl.programs, p);
     }
-    c.loc = (_skcc_src_loc_t){ _SKCC_DIAG_FILE_SKCC, 0, 0 };
+    c.loc = (_skcc_src_loc_t){ .file = _SKCC_DIAG_FILE_SKCC };
     if (inp->programs.len > 0) {
         c.loc = inp->programs.items[order[0]].loc;
     }
-    for (int i = 0; i < out->programs.len; i++) {
-        if (!_skcc_reflect_merge(&c, &out->bindings, &out->programs.items[i].bindings, false)) {
-            return false;
+    for (int i = 0; i < refl.programs.len; i++) {
+        if (!_skcc_reflect_merge(&c, &refl.bindings, &refl.programs.items[i].bindings, false)) {
+            return fail;
         }
     }
-    for (int i = 0; i < out->bindings.sbufs.len; i++) {
-        const _skcc_refl_type_t* item = &out->bindings.sbufs.items[i].layout.items[0];
+    for (int i = 0; i < refl.bindings.sbufs.len; i++) {
+        const _skcc_refl_type_t* item = &refl.bindings.sbufs.items[i].layout.items[0];
         bool found = false;
-        for (int k = 0; k < out->sbuf_structs.len; k++) {
-            if (_skcc_str_eq(out->sbuf_structs.items[k].struct_name, item->struct_name)) {
+        for (int k = 0; k < refl.sbuf_structs.len; k++) {
+            if (_skcc_str_eq(refl.sbuf_structs.items[k].struct_name, item->struct_name)) {
                 found = true;
-                if (!_skcc_reflect_type_equal(&out->sbuf_structs.items[k], item)) {
+                if (!_skcc_reflect_type_equal(&refl.sbuf_structs.items[k], item)) {
                     _skcc_reflect_error(&c, "conflicting struct definitions found for '%.*s'", _SKCC_STR_ARG(item->struct_name));
-                    return false;
+                    return fail;
                 }
             }
         }
         if (!found) {
-            _skcc_arr_push(a, &out->sbuf_structs, *item);
+            _skcc_arr_push(a, &refl.sbuf_structs, *item);
         }
     }
-    return c.ok;
+    return (_skcc_refl_programs_res_t){ .ok = c.ok, .refl = refl };
 }
 
 // --- lookups and names ---
@@ -15558,18 +15599,26 @@ _SKCC_PRIVATE const char* _skcc_refl_pixel_format_name(uint32_t format) {
 }
 
 // reflection of one stage module; the sema gives the missing bindings
-_SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _skcc_diag_t* d, const _skcc_spv_module_t* m, const _skcc_sema_t* sema, const _skcc_input_t* inp, int snippet) {
-    memset(out, 0, sizeof(*out));
-    _skcc_reflect_rc_t c = { a, d, m, sema, inp, inp->snippets.items[snippet].loc, true };
-    out->stage = sema->stage;
-    out->snippet = snippet;
-    out->snippet_name = inp->snippets.items[snippet].name;
+_SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_spv_module_t* m, const _skcc_sema_t* sema, const _skcc_input_t* inp, int snippet) {
+    const _skcc_refl_stage_res_t fail = { .ok = false };
+    _skcc_reflect_rc_t c = {
+        .a = a,
+        .d = d,
+        .m = m,
+        .sema = sema,
+        .inp = inp,
+        .loc = inp->snippets.items[snippet].loc,
+        .ok = true,
+    };
+    _skcc_refl_stage_t out = {
+        .stage = sema->stage,
+        .snippet = snippet,
+        .snippet_name = inp->snippets.items[snippet].name,
+        .wg_size = { 1, 1, 1 },
+    };
     for (int i = 0; i < _SKCC_REFL_MAX_ATTRS; i++) {
-        out->inputs[i].slot = -1;
-        out->outputs[i].slot = -1;
-    }
-    for (int i = 0; i < 3; i++) {
-        out->wg_size[i] = 1;
+        out.inputs[i].slot = -1;
+        out.outputs[i].slot = -1;
     }
     // ids used by the functions
     bool* used = _SKCC_ARENA_NEW_N(a, bool, m->bound + 1);
@@ -15596,15 +15645,15 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
     for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_EXECUTION_MODE].first; i; i = i->next) {
         if ((i->ops[1] == _SKCC_SPV_MODE_LOCAL_SIZE) && (i->num_ops >= 5)) {
             for (int k = 0; k < 3; k++) {
-                out->wg_size[k] = (int)i->ops[2 + k];
+                out.wg_size[k] = (int)i->ops[2 + k];
             }
         }
     }
-    if (out->stage == _SKCC_STAGE_CS) {
-        int n = out->wg_size[0] * out->wg_size[1] * out->wg_size[2];
+    if (out.stage == _SKCC_STAGE_CS) {
+        int n = out.wg_size[0] * out.wg_size[1] * out.wg_size[2];
         if ((n & 31) != 0) {
             _skcc_reflect_error(&c, "compute shader (local_size_x * local_size_y * local_size_z) must be a multiple of 32");
-            return false;
+            return fail;
         }
     }
     // stage inputs and outputs
@@ -15620,7 +15669,7 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
             }
         }
         for (; k < ep->num_ops; k++) {
-            _skcc_reflect_scan_interface(&c, out, ep->ops[k]);
+            _skcc_reflect_scan_interface(&c, &out, ep->ops[k]);
         }
     }
     // resources
@@ -15630,7 +15679,7 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
     memset(ub_slots, 0, sizeof(ub_slots));
     memset(view_slots, 0, sizeof(view_slots));
     memset(smp_slots, 0, sizeof(smp_slots));
-    _skcc_refl_bindings_t* b = &out->bindings;
+    _skcc_refl_bindings_t* b = &out.bindings;
     const _skcc_src_loc_t snippet_loc = c.loc;
     for (const _skcc_spv_inst_t* v = m->sections[_SKCC_SPV_SEC_GLOBALS].first; v && c.ok; v = v->next) {
         if ((v->op != _SKCC_SPV_OP_VARIABLE) || !used[v->id]) {
@@ -15646,7 +15695,7 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
         // resource errors point at the declaration
         c.loc = _skcc_reflect_resource_loc(&c, vname, (sc == _SKCC_SPV_SC_UNIFORM) ? _skcc_reflect_name_of(m, tid) : _SKCC_STR(""), snippet_loc);
         if (sc == _SKCC_SPV_SC_UNIFORM) {
-            bool is_buffer = _skcc_reflect_deco(m, tid, _SKCC_SPV_DECO_BUFFER_BLOCK, 0);
+            bool is_buffer = _skcc_reflect_deco(m, tid, _SKCC_SPV_DECO_BUFFER_BLOCK).ok;
             _skcc_str_t bname = _skcc_reflect_name_of(m, tid);
             _skcc_str_t inst = (vname.len > 0) ? vname : _skcc_str_fmt(a, "_%u", v->id);
             if (t->op != _SKCC_SPV_OP_TYPE_STRUCT) {
@@ -15657,18 +15706,23 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
                 if (!_skcc_reflect_check_ub(&c, t, bname)) {
                     break;
                 }
-                _skcc_refl_ub_t ub;
-                memset(&ub, 0, sizeof(ub));
-                ub.stage = out->stage;
-                ub.slot = _skcc_reflect_declared_binding(&c, bname, true);
-                ub.name = bname;
-                ub.inst_name = inst;
-                ub.flattened = _skcc_reflect_can_flatten(&c, t);
-                ub.var = v->id;
-                ub.loc = c.loc;
-                if (!_skcc_reflect_add_slot(&c, ub_slots, _SKCC_REFL_MAX_UBS, ub.slot, bname, 0) || !_skcc_reflect_parse_toplevel(&c, tid, &ub.layout)) {
+                _skcc_refl_ub_t ub = {
+                    .stage = out.stage,
+                    .slot = _skcc_reflect_declared_binding(&c, bname, true),
+                    .name = bname,
+                    .inst_name = inst,
+                    .flattened = _skcc_reflect_can_flatten(&c, t),
+                    .var = v->id,
+                    .loc = c.loc,
+                };
+                if (!_skcc_reflect_add_slot(&c, ub_slots, _SKCC_REFL_MAX_UBS, ub.slot, bname, 0)) {
                     break;
                 }
+                _skcc_reflect_type_res_t layout = _skcc_reflect_parse_toplevel(&c, tid);
+                if (!layout.ok) {
+                    break;
+                }
+                ub.layout = layout.type;
                 ub.layout.align = 16;
                 _skcc_arr_push(a, &b->ubs, ub);
             } else {
@@ -15681,21 +15735,27 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
                     _skcc_reflect_error(&c, "storage buffer '%.*s': must contain exactly one flexible array of a struct", _SKCC_STR_ARG(bname));
                     break;
                 }
-                _skcc_refl_sbuf_t sb;
-                memset(&sb, 0, sizeof(sb));
-                sb.stage = out->stage;
-                sb.readonly = _skcc_reflect_block_readonly(&c, tid, v->id);
-                if ((out->stage == _SKCC_STAGE_VS) && !sb.readonly) {
+                const bool readonly = _skcc_reflect_block_readonly(&c, tid, v->id);
+                if ((out.stage == _SKCC_STAGE_VS) && !readonly) {
                     _skcc_reflect_error(&c, "storage buffer '%.*s': only 'readonly' SSBOs are allowed in vertex-shaders", _SKCC_STR_ARG(bname));
                     break;
                 }
-                sb.slot = _skcc_reflect_declared_binding(&c, bname, true);
-                sb.name = bname;
-                sb.inst_name = inst;
-                sb.var = v->id;
-                if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, sb.slot, bname, 1) || !_skcc_reflect_parse_toplevel(&c, tid, &sb.layout)) {
+                _skcc_refl_sbuf_t sb = {
+                    .stage = out.stage,
+                    .slot = _skcc_reflect_declared_binding(&c, bname, true),
+                    .name = bname,
+                    .inst_name = inst,
+                    .readonly = readonly,
+                    .var = v->id,
+                };
+                if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, sb.slot, bname, 1)) {
                     break;
                 }
+                _skcc_reflect_type_res_t layout = _skcc_reflect_parse_toplevel(&c, tid);
+                if (!layout.ok) {
+                    break;
+                }
+                sb.layout = layout.type;
                 if (sb.layout.size != sb.layout.items[0].size) {
                     _skcc_reflect_error(&c, "SSBO struct size doesn't match nested item struct size (in ssbo '%.*s')", _SKCC_STR_ARG(bname));
                     break;
@@ -15719,23 +15779,23 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
             break;
         }
         if (t->op == _SKCC_SPV_OP_TYPE_SAMPLER) {
-            _skcc_refl_sampler_t s;
-            memset(&s, 0, sizeof(s));
-            s.stage = out->stage;
-            s.slot = _skcc_reflect_declared_binding(&c, vname, false);
-            s.name = vname;
-            s.type = _SKCC_SAMPLER_TYPE_FILTERING;
-            s.var = v->id;
+            _skcc_refl_sampler_t s = {
+                .stage = out.stage,
+                .slot = _skcc_reflect_declared_binding(&c, vname, false),
+                .name = vname,
+                .type = _SKCC_SAMPLER_TYPE_FILTERING,
+                .var = v->id,
+            };
             if (!_skcc_reflect_add_slot(&c, smp_slots, _SKCC_REFL_MAX_SAMPLERS, s.slot, vname, 2)) {
                 break;
             }
             _skcc_arr_push(a, &b->samplers, s);
         } else if ((t->op == _SKCC_SPV_OP_TYPE_IMAGE) && (t->ops[5] == 2)) {
-            if (out->stage != _SKCC_STAGE_CS) {
+            if (out.stage != _SKCC_STAGE_CS) {
                 _skcc_reflect_error(&c, "storage image '%.*s': storage images are only allowed in compute-shaders", _SKCC_STR_ARG(vname));
                 break;
             }
-            if (_skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_WRITABLE, 0)) {
+            if (_skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_WRITABLE).ok) {
                 _skcc_reflect_error(&c, "storage image '%.*s': storage images cannot be readonly (use regular textures instead)", _SKCC_STR_ARG(vname));
                 break;
             }
@@ -15743,34 +15803,34 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
                 _skcc_reflect_error(&c, "storage image '%.*s': unsupported access format", _SKCC_STR_ARG(vname));
                 break;
             }
-            _skcc_refl_simg_t s;
-            memset(&s, 0, sizeof(s));
-            s.stage = out->stage;
-            s.slot = _skcc_reflect_declared_binding(&c, vname, false);
-            s.name = vname;
-            s.type = _skcc_reflect_image_type(t);
-            s.format = t->ops[6];
-            s.writeonly = _skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_READABLE, 0);
-            s.var = v->id;
+            _skcc_refl_simg_t s = {
+                .stage = out.stage,
+                .slot = _skcc_reflect_declared_binding(&c, vname, false),
+                .name = vname,
+                .type = _skcc_reflect_image_type(t),
+                .format = t->ops[6],
+                .writeonly = _skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_READABLE).ok,
+                .var = v->id,
+            };
             if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, s.slot, vname, 1)) {
                 break;
             }
             _skcc_arr_push(a, &b->simgs, s);
         } else if (t->op == _SKCC_SPV_OP_TYPE_IMAGE) {
-            _skcc_refl_texture_t tx;
-            memset(&tx, 0, sizeof(tx));
-            tx.stage = out->stage;
-            tx.slot = _skcc_reflect_declared_binding(&c, vname, false);
-            tx.name = vname;
-            tx.type = _skcc_reflect_image_type(t);
+            const _skcc_spv_inst_t* st = _skcc_reflect_def(&c, t->ops[0]);
+            _skcc_refl_texture_t tx = {
+                .stage = out.stage,
+                .slot = _skcc_reflect_declared_binding(&c, vname, false),
+                .name = vname,
+                .type = _skcc_reflect_image_type(t),
+                .sample_type = (st->op == _SKCC_SPV_OP_TYPE_INT) ? (st->ops[1] ? _SKCC_SAMPLE_TYPE_SINT : _SKCC_SAMPLE_TYPE_UINT) : _SKCC_SAMPLE_TYPE_FLOAT,
+                .multisampled = (t->ops[4] != 0),
+                .var = v->id,
+            };
             if (tx.type == _SKCC_REFL_IMAGE_INVALID) {
                 _skcc_reflect_error(&c, "texture '%.*s': unsupported texture type (must be texture2D[MS], texture3D, textureCube or texture2DArray)", _SKCC_STR_ARG(vname));
                 break;
             }
-            const _skcc_spv_inst_t* st = _skcc_reflect_def(&c, t->ops[0]);
-            tx.sample_type = (st->op == _SKCC_SPV_OP_TYPE_INT) ? (st->ops[1] ? _SKCC_SAMPLE_TYPE_SINT : _SKCC_SAMPLE_TYPE_UINT) : _SKCC_SAMPLE_TYPE_FLOAT;
-            tx.multisampled = (t->ops[4] != 0);
-            tx.var = v->id;
             if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, tx.slot, vname, 1)) {
                 break;
             }
@@ -15779,7 +15839,7 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
     }
     c.loc = snippet_loc;
     if (!c.ok) {
-        return false;
+        return fail;
     }
     // texture-sampler pairs and depth comparison
     for (const _skcc_spv_func_t* f = m->first_func; f; f = f->next) {
@@ -15807,15 +15867,15 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
                 }
                 _skcc_refl_pair_t* p = (_skcc_refl_pair_t*)_skcc_refl_find_pair(b, tv, sv);
                 if (!p) {
-                    _skcc_refl_pair_t np;
-                    memset(&np, 0, sizeof(np));
-                    np.stage = out->stage;
-                    np.slot = b->pairs.len;
-                    np.tex_name = tx->name;
-                    np.smp_name = sm->name;
-                    np.name = _skcc_str_fmt(a, "%.*s_%.*s", _SKCC_STR_ARG(tx->name), _SKCC_STR_ARG(sm->name));
-                    np.tex_var = tv;
-                    np.smp_var = sv;
+                    _skcc_refl_pair_t np = {
+                        .stage = out.stage,
+                        .slot = b->pairs.len,
+                        .name = _skcc_str_fmt(a, "%.*s_%.*s", _SKCC_STR_ARG(tx->name), _SKCC_STR_ARG(sm->name)),
+                        .tex_name = tx->name,
+                        .smp_name = sm->name,
+                        .tex_var = tv,
+                        .smp_var = sv,
+                    };
                     _skcc_arr_push(a, &b->pairs, np);
                     p = &b->pairs.items[b->pairs.len - 1];
                 }
@@ -15834,8 +15894,8 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
     for (int i = 0; i < b->samplers.len; i++) {
         b->samplers.items[i].type = _skcc_reflect_tag_sampler_type(inp, b->samplers.items[i].name, b->samplers.items[i].type);
     }
-    _skcc_slots_allocate(out);
-    return true;
+    _skcc_slots_allocate(&out);
+    return (_skcc_refl_stage_res_t){ .ok = true, .stage = out };
 }
 
 // >>> opt/dce.c
@@ -15858,10 +15918,16 @@ _SKCC_PRIVATE _skcc_spv_func_t* _skcc_dce_find_func(const _skcc_spv_module_t* m,
     return 0;
 }
 
-// operand id indices of an instruction (arena memory for long ones)
-_SKCC_PRIVATE int _skcc_dce_ids_of(_skcc_dce_t* c, const _skcc_spv_inst_t* i, int* buf, int** out) {
-    *out = (i->num_ops <= 64) ? buf : _SKCC_ARENA_NEW_N(c->a, int, i->num_ops);
-    return _skcc_spv_id_operands(i, *out);
+// operand id indices of an instruction
+typedef struct {
+    int* idx;               // buf of _skcc_dce_ids_of(), arena memory for long instructions
+    int num;
+} _skcc_dce_ids_t;
+
+// buf: 64 items
+_SKCC_PRIVATE _skcc_dce_ids_t _skcc_dce_ids_of(_skcc_dce_t* c, const _skcc_spv_inst_t* i, int* buf) {
+    int* idx = (i->num_ops <= 64) ? buf : _SKCC_ARENA_NEW_N(c->a, int, i->num_ops);
+    return (_skcc_dce_ids_t){ .idx = idx, .num = _skcc_spv_id_operands(i, idx) };
 }
 
 _SKCC_PRIVATE void _skcc_dce_undefine(_skcc_dce_t* c, const _skcc_spv_inst_t* i) {
@@ -15960,7 +16026,7 @@ _SKCC_PRIVATE void _skcc_dce_set_only(_skcc_dce_t* c, _skcc_spv_block_t* b, uint
         _skcc_dce_undefine(c, i);
         i = next;
     }
-    memset(&b->insts, 0, sizeof(b->insts));
+    b->insts = (_skcc_spv_list_t){0};
     _skcc_spv_list_append(&b->insts, _skcc_spv_new_inst(c->m, op, 0, 0, ops, num_ops));
 }
 
@@ -16087,15 +16153,14 @@ _SKCC_PRIVATE int* _skcc_dce_count_uses(_skcc_dce_t* c) {
     int* uses = _SKCC_ARENA_NEW_N(c->a, int, m->bound);
     memset(uses, 0, sizeof(int) * m->bound);
     int buf[64];
-    int* ix;
     for (int s = _SKCC_SPV_SEC_ENTRY_POINT; s < _SKCC_SPV_SEC_NUM; s++) {
         if ((s == _SKCC_SPV_SEC_DEBUG) || (s == _SKCC_SPV_SEC_ANNOTATION)) {
             continue;
         }
         for (const _skcc_spv_inst_t* i = m->sections[s].first; i; i = i->next) {
-            int n = _skcc_dce_ids_of(c, i, buf, &ix);
-            for (int k = 0; k < n; k++) {
-                uses[i->ops[ix[k]]]++;
+            _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, i, buf);
+            for (int k = 0; k < ids.num; k++) {
+                uses[i->ops[ids.idx[k]]]++;
             }
             if (i->type) {
                 uses[i->type]++;
@@ -16110,9 +16175,9 @@ _SKCC_PRIVATE int* _skcc_dce_count_uses(_skcc_dce_t* c) {
         }
         for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
             for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
-                int n = _skcc_dce_ids_of(c, i, buf, &ix);
-                for (int k = 0; k < n; k++) {
-                    uses[i->ops[ix[k]]]++;
+                _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, i, buf);
+                for (int k = 0; k < ids.num; k++) {
+                    uses[i->ops[ids.idx[k]]]++;
                 }
                 if (i->type) {
                     uses[i->type]++;
@@ -16126,7 +16191,6 @@ _SKCC_PRIVATE int* _skcc_dce_count_uses(_skcc_dce_t* c) {
 _SKCC_PRIVATE void _skcc_dce_dead_insts(_skcc_dce_t* c) {
     int* uses = _skcc_dce_count_uses(c);
     int buf[64];
-    int* ix;
     for (bool again = true; again;) {
         again = false;
         for (_skcc_spv_func_t* f = c->m->first_func; f; f = f->next) {
@@ -16134,9 +16198,9 @@ _SKCC_PRIVATE void _skcc_dce_dead_insts(_skcc_dce_t* c) {
                 for (_skcc_spv_inst_t* i = b->insts.last; i;) {
                     _skcc_spv_inst_t* prev = i->prev;
                     if (i->id && (uses[i->id] == 0) && !_skcc_dce_has_side_effects(i)) {
-                        int n = _skcc_dce_ids_of(c, i, buf, &ix);
-                        for (int k = 0; k < n; k++) {
-                            uses[i->ops[ix[k]]]--;
+                        _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, i, buf);
+                        for (int k = 0; k < ids.num; k++) {
+                            uses[i->ops[ids.idx[k]]]--;
                         }
                         uses[i->type]--;
                         _skcc_dce_remove_inst(c, &b->insts, i);
@@ -16166,7 +16230,6 @@ _SKCC_PRIVATE void _skcc_dce_dead_vars(_skcc_dce_t* c, _skcc_spv_func_t* f) {
         return;
     }
     int buf[64];
-    int* ix;
     for (_skcc_spv_block_t* b = f->first; b; b = b->next) {
         for (_skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
             if ((i->op == _SKCC_SPV_OP_ACCESS_CHAIN) && root[i->ops[0]]) {
@@ -16176,10 +16239,10 @@ _SKCC_PRIVATE void _skcc_dce_dead_vars(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     }
     for (_skcc_spv_block_t* b = f->first; b; b = b->next) {
         for (_skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
-            int n = _skcc_dce_ids_of(c, i, buf, &ix);
-            for (int k = 0; k < n; k++) {
-                uint32_t r = root[i->ops[ix[k]]];
-                bool write = ((i->op == _SKCC_SPV_OP_STORE) || (i->op == _SKCC_SPV_OP_ACCESS_CHAIN)) && (ix[k] == 0);
+            _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, i, buf);
+            for (int k = 0; k < ids.num; k++) {
+                uint32_t r = root[i->ops[ids.idx[k]]];
+                bool write = ((i->op == _SKCC_SPV_OP_STORE) || (i->op == _SKCC_SPV_OP_ACCESS_CHAIN)) && (ids.idx[k] == 0);
                 if (r && !write) {
                     read[r] = true;
                 }
@@ -16215,7 +16278,6 @@ _SKCC_PRIVATE void _skcc_dce_mark(_skcc_dce_t* c, bool* live, uint32_t id) {
         return;
     }
     int buf[64];
-    int* ix;
     if (d->type) {
         _skcc_dce_mark(c, live, d->type);
     }
@@ -16230,9 +16292,9 @@ _SKCC_PRIVATE void _skcc_dce_mark(_skcc_dce_t* c, bool* live, uint32_t id) {
     if (!global) {
         return;
     }
-    int n = _skcc_dce_ids_of(c, d, buf, &ix);
-    for (int k = 0; k < n; k++) {
-        _skcc_dce_mark(c, live, d->ops[ix[k]]);
+    _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, d, buf);
+    for (int k = 0; k < ids.num; k++) {
+        _skcc_dce_mark(c, live, d->ops[ids.idx[k]]);
     }
 }
 
@@ -16241,12 +16303,11 @@ _SKCC_PRIVATE void _skcc_dce_dead_globals(_skcc_dce_t* c) {
     bool* live = _SKCC_ARENA_NEW_N(c->a, bool, m->bound);
     memset(live, 0, m->bound);
     int buf[64];
-    int* ix;
     for (int s = _SKCC_SPV_SEC_ENTRY_POINT; s <= _SKCC_SPV_SEC_EXECUTION_MODE; s++) {
         for (const _skcc_spv_inst_t* i = m->sections[s].first; i; i = i->next) {
-            int n = _skcc_dce_ids_of(c, i, buf, &ix);
-            for (int k = 0; k < n; k++) {
-                _skcc_dce_mark(c, live, i->ops[ix[k]]);
+            _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, i, buf);
+            for (int k = 0; k < ids.num; k++) {
+                _skcc_dce_mark(c, live, i->ops[ids.idx[k]]);
             }
         }
     }
@@ -16270,9 +16331,9 @@ _SKCC_PRIVATE void _skcc_dce_dead_globals(_skcc_dce_t* c) {
                 if (i->type) {
                     _skcc_dce_mark(c, live, i->type);
                 }
-                int n = _skcc_dce_ids_of(c, i, buf, &ix);
-                for (int k = 0; k < n; k++) {
-                    _skcc_dce_mark(c, live, i->ops[ix[k]]);
+                _skcc_dce_ids_t ids = _skcc_dce_ids_of(c, i, buf);
+                for (int k = 0; k < ids.num; k++) {
+                    _skcc_dce_mark(c, live, i->ops[ids.idx[k]]);
                 }
             }
         }
@@ -16302,11 +16363,11 @@ _SKCC_PRIVATE void _skcc_dce_dead_globals(_skcc_dce_t* c) {
 // returns true when the module changed
 _SKCC_PRIVATE bool _skcc_dce_run(_skcc_spv_module_t* m) {
     const _skcc_spv_inst_t* ep = m->sections[_SKCC_SPV_SEC_ENTRY_POINT].first;
-    _skcc_dce_t c;
-    memset(&c, 0, sizeof(c));
-    c.m = m;
-    c.a = m->arena;
-    c.entry = ep ? _skcc_dce_find_func(m, ep->ops[1]) : 0;
+    _skcc_dce_t c = {
+        .m = m,
+        .a = m->arena,
+        .entry = ep ? _skcc_dce_find_func(m, ep->ops[1]) : 0,
+    };
     if (!c.entry) {
         return false;
     }
@@ -16334,11 +16395,24 @@ typedef enum {
     _SKCC_FOLD_K_FLOAT,    // 32-bit
 } _skcc_fold_kind_t;
 
+// scalar kind and component count of a type
 typedef struct {
-    _skcc_fold_kind_t kind;
+    _skcc_fold_kind_t kind;     // _SKCC_FOLD_K_NONE: not foldable
+    int n;                      // 1 for scalars
+} _skcc_fold_shape_t;
+
+// constant value
+typedef struct {
+    _skcc_fold_kind_t kind;     // _SKCC_FOLD_K_NONE: not a constant
     int n;                      // 1 for scalars
     uint32_t v[_SKCC_FOLD_MAX_COMPS];      // bit patterns (bool: 0 or 1)
 } _skcc_fold_cval_t;
+
+// result of a component operation
+typedef struct {
+    bool ok;                    // false: not folded
+    uint32_t val;
+} _skcc_fold_comp_t;
 
 typedef struct {
     _skcc_spv_module_t* m;
@@ -16366,63 +16440,69 @@ _SKCC_PRIVATE uint32_t _skcc_fold_from_f(float f) {
 
 // --- types and constants ---
 
-_SKCC_PRIVATE _skcc_fold_kind_t _skcc_fold_scalar_kind(const _skcc_spv_module_t* m, uint32_t type, int* n) {
+_SKCC_PRIVATE _skcc_fold_shape_t _skcc_fold_shape(const _skcc_spv_module_t* m, uint32_t type) {
     const _skcc_spv_inst_t* t = _skcc_spv_def(m, type);
-    *n = 1;
+    _skcc_fold_shape_t r = { .kind = _SKCC_FOLD_K_NONE, .n = 1 };
     if (t && (t->op == _SKCC_SPV_OP_TYPE_VECTOR)) {
-        *n = (int)t->ops[1];
+        r.n = (int)t->ops[1];
         t = _skcc_spv_def(m, t->ops[0]);
     }
     if (!t) {
-        return _SKCC_FOLD_K_NONE;
+        return r;
     }
     switch (t->op) {
-        case _SKCC_SPV_OP_TYPE_BOOL: return _SKCC_FOLD_K_BOOL;
-        case _SKCC_SPV_OP_TYPE_INT: return (t->ops[0] != 32) ? _SKCC_FOLD_K_NONE : (t->ops[1] ? _SKCC_FOLD_K_INT : _SKCC_FOLD_K_UINT);
-        case _SKCC_SPV_OP_TYPE_FLOAT: return (t->ops[0] != 32) ? _SKCC_FOLD_K_NONE : _SKCC_FOLD_K_FLOAT;
-        default: return _SKCC_FOLD_K_NONE;
+        case _SKCC_SPV_OP_TYPE_BOOL:
+            r.kind = _SKCC_FOLD_K_BOOL;
+            break;
+        case _SKCC_SPV_OP_TYPE_INT:
+            r.kind = (t->ops[0] != 32) ? _SKCC_FOLD_K_NONE : (t->ops[1] ? _SKCC_FOLD_K_INT : _SKCC_FOLD_K_UINT);
+            break;
+        case _SKCC_SPV_OP_TYPE_FLOAT:
+            r.kind = (t->ops[0] != 32) ? _SKCC_FOLD_K_NONE : _SKCC_FOLD_K_FLOAT;
+            break;
+        default:
+            break;
     }
+    return r;
 }
 
-// constant value of an id (scalar or vector, 32-bit), false when not constant
-_SKCC_PRIVATE bool _skcc_fold_get_const(const _skcc_fold_t* c, uint32_t id, _skcc_fold_cval_t* out) {
+// constant value of an id (scalar or vector, 32-bit), kind _SKCC_FOLD_K_NONE when not constant
+_SKCC_PRIVATE _skcc_fold_cval_t _skcc_fold_get_const(const _skcc_fold_t* c, uint32_t id) {
+    const _skcc_fold_cval_t none = { .kind = _SKCC_FOLD_K_NONE };
     const _skcc_spv_inst_t* d = _skcc_spv_def(c->m, id);
     if (!d) {
-        return false;
+        return none;
     }
-    int n = 0;
-    out->kind = _skcc_fold_scalar_kind(c->m, d->type, &n);
-    out->n = n;
-    if ((out->kind == _SKCC_FOLD_K_NONE) || (n < 1) || (n > _SKCC_FOLD_MAX_COMPS)) {
-        return false;
+    _skcc_fold_shape_t sh = _skcc_fold_shape(c->m, d->type);
+    if ((sh.kind == _SKCC_FOLD_K_NONE) || (sh.n < 1) || (sh.n > _SKCC_FOLD_MAX_COMPS)) {
+        return none;
     }
+    // all components 0 (OpConstantFalse, OpConstantNull)
+    _skcc_fold_cval_t out = { .kind = sh.kind, .n = sh.n };
     // scalar constants have a scalar type
     bool scalar_op = (d->op == _SKCC_SPV_OP_CONSTANT_TRUE) || (d->op == _SKCC_SPV_OP_CONSTANT_FALSE) || (d->op == _SKCC_SPV_OP_CONSTANT);
-    SKCC_ASSERT(!scalar_op || (n == 1));
+    SKCC_ASSERT(!scalar_op || (sh.n == 1));
     switch (d->op) {
         case _SKCC_SPV_OP_CONSTANT_TRUE:
-            out->v[0] = 1;
-            return true;
+            out.v[0] = 1;
+            return out;
         case _SKCC_SPV_OP_CONSTANT_FALSE:
-            out->v[0] = 0;
-            return true;
-        case _SKCC_SPV_OP_CONSTANT:
-            out->v[0] = d->ops[0];
-            return true;
         case _SKCC_SPV_OP_CONSTANT_NULL:
-            memset(out->v, 0, sizeof(out->v));
-            return true;
+            return out;
+        case _SKCC_SPV_OP_CONSTANT:
+            out.v[0] = d->ops[0];
+            return out;
         case _SKCC_SPV_OP_CONSTANT_COMPOSITE:
-            for (int i = 0; i < n; i++) {
-                _skcc_fold_cval_t e;
-                if (!_skcc_fold_get_const(c, d->ops[i], &e) || (e.n != 1)) {
-                    return false;
+            for (int i = 0; i < sh.n; i++) {
+                _skcc_fold_cval_t e = _skcc_fold_get_const(c, d->ops[i]);
+                if ((e.kind == _SKCC_FOLD_K_NONE) || (e.n != 1)) {
+                    return none;
                 }
-                out->v[i] = e.v[0];
+                out.v[i] = e.v[0];
             }
-            return true;
+            return out;
         default:
-            return false;
+            return none;
     }
 }
 
@@ -16447,185 +16527,179 @@ _SKCC_PRIVATE uint32_t _skcc_fold_make_const(_skcc_fold_t* c, uint32_t type, con
 
 // --- component operations ---
 
-// one component of a unary operation; false: not folded
-_SKCC_PRIVATE bool _skcc_fold_unary(uint16_t op, _skcc_fold_kind_t k, uint32_t a, uint32_t* r) {
+_SKCC_PRIVATE _skcc_fold_comp_t _skcc_fold_comp(uint32_t val) {
+    return (_skcc_fold_comp_t){ .ok = true, .val = val };
+}
+
+_SKCC_PRIVATE _skcc_fold_comp_t _skcc_fold_no_comp(void) {
+    return (_skcc_fold_comp_t){ .ok = false };
+}
+
+// one component of a unary operation
+_SKCC_PRIVATE _skcc_fold_comp_t _skcc_fold_unary(uint16_t op, _skcc_fold_kind_t k, uint32_t a) {
     float fa = _skcc_fold_as_f(a);
     switch (op) {
-        case _SKCC_SPV_OP_S_NEGATE: *r = (uint32_t)0 - a; return true;
-        case _SKCC_SPV_OP_F_NEGATE: *r = _skcc_fold_from_f(-fa); return true;
-        case _SKCC_SPV_OP_NOT: *r = ~a; return true;
-        case _SKCC_SPV_OP_LOGICAL_NOT: *r = !a; return true;
-        case _SKCC_SPV_OP_BITCAST: *r = a; return true;
-        case _SKCC_SPV_OP_CONVERT_S_TO_F: *r = _skcc_fold_from_f((float)(int32_t)a); return true;
-        case _SKCC_SPV_OP_CONVERT_U_TO_F: *r = _skcc_fold_from_f((float)a); return true;
+        case _SKCC_SPV_OP_S_NEGATE: return _skcc_fold_comp((uint32_t)0 - a);
+        case _SKCC_SPV_OP_F_NEGATE: return _skcc_fold_comp(_skcc_fold_from_f(-fa));
+        case _SKCC_SPV_OP_NOT: return _skcc_fold_comp(~a);
+        case _SKCC_SPV_OP_LOGICAL_NOT: return _skcc_fold_comp(!a);
+        case _SKCC_SPV_OP_BITCAST: return _skcc_fold_comp(a);
+        case _SKCC_SPV_OP_CONVERT_S_TO_F: return _skcc_fold_comp(_skcc_fold_from_f((float)(int32_t)a));
+        case _SKCC_SPV_OP_CONVERT_U_TO_F: return _skcc_fold_comp(_skcc_fold_from_f((float)a));
         case _SKCC_SPV_OP_CONVERT_F_TO_S:
             if (!(fa > -2147483649.0f) || !(fa < 2147483648.0f)) {
-                return false;   // out of range: undefined
+                return _skcc_fold_no_comp();   // out of range: undefined
             }
-            *r = (uint32_t)(int32_t)fa;
-            return true;
+            return _skcc_fold_comp((uint32_t)(int32_t)fa);
         case _SKCC_SPV_OP_CONVERT_F_TO_U:
             if (!(fa > -1.0f) || !(fa < 4294967296.0f)) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = (uint32_t)fa;
-            return true;
+            return _skcc_fold_comp((uint32_t)fa);
         default:
             (void)k;
-            return false;
+            return _skcc_fold_no_comp();
     }
 }
 
-// one component of a binary operation; false: not folded
-_SKCC_PRIVATE bool _skcc_fold_binary(uint16_t op, uint32_t a, uint32_t b, uint32_t* r) {
+// one component of a binary operation
+_SKCC_PRIVATE _skcc_fold_comp_t _skcc_fold_binary(uint16_t op, uint32_t a, uint32_t b) {
     float fa = _skcc_fold_as_f(a), fb = _skcc_fold_as_f(b);
     int32_t sa = (int32_t)a, sb = (int32_t)b;
     switch (op) {
-        case _SKCC_SPV_OP_I_ADD: *r = a + b; return true;
-        case _SKCC_SPV_OP_I_SUB: *r = a - b; return true;
-        case _SKCC_SPV_OP_I_MUL: *r = a * b; return true;
+        case _SKCC_SPV_OP_I_ADD: return _skcc_fold_comp(a + b);
+        case _SKCC_SPV_OP_I_SUB: return _skcc_fold_comp(a - b);
+        case _SKCC_SPV_OP_I_MUL: return _skcc_fold_comp(a * b);
         case _SKCC_SPV_OP_U_DIV:
             if (b == 0) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = a / b;
-            return true;
+            return _skcc_fold_comp(a / b);
         case _SKCC_SPV_OP_U_MOD:
             if (b == 0) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = a % b;
-            return true;
+            return _skcc_fold_comp(a % b);
         case _SKCC_SPV_OP_S_DIV:
         case _SKCC_SPV_OP_S_REM:
-        case _SKCC_SPV_OP_S_MOD:
+        case _SKCC_SPV_OP_S_MOD: {
             if ((sb == 0) || ((sa == INT32_MIN) && (sb == -1))) {
-                return false;
+                return _skcc_fold_no_comp();
             }
             if (op == _SKCC_SPV_OP_S_DIV) {
-                *r = (uint32_t)(sa / sb);
-            } else {
-                int32_t rem = sa % sb;
-                if ((op == _SKCC_SPV_OP_S_MOD) && (rem != 0) && ((rem < 0) != (sb < 0))) {
-                    rem += sb;
-                }
-                *r = (uint32_t)rem;
+                return _skcc_fold_comp((uint32_t)(sa / sb));
             }
-            return true;
-        case _SKCC_SPV_OP_F_ADD: *r = _skcc_fold_from_f(fa + fb); return true;
-        case _SKCC_SPV_OP_F_SUB: *r = _skcc_fold_from_f(fa - fb); return true;
-        case _SKCC_SPV_OP_F_MUL: *r = _skcc_fold_from_f(fa * fb); return true;
+            int32_t rem = sa % sb;
+            if ((op == _SKCC_SPV_OP_S_MOD) && (rem != 0) && ((rem < 0) != (sb < 0))) {
+                rem += sb;
+            }
+            return _skcc_fold_comp((uint32_t)rem);
+        }
+        case _SKCC_SPV_OP_F_ADD: return _skcc_fold_comp(_skcc_fold_from_f(fa + fb));
+        case _SKCC_SPV_OP_F_SUB: return _skcc_fold_comp(_skcc_fold_from_f(fa - fb));
+        case _SKCC_SPV_OP_F_MUL: return _skcc_fold_comp(_skcc_fold_from_f(fa * fb));
         case _SKCC_SPV_OP_F_DIV:
             if (fb == 0.0f) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = _skcc_fold_from_f(fa / fb);
-            return true;
+            return _skcc_fold_comp(_skcc_fold_from_f(fa / fb));
         case _SKCC_SPV_OP_SHIFT_LEFT_LOGICAL:
             if (b >= 32) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = a << b;
-            return true;
+            return _skcc_fold_comp(a << b);
         case _SKCC_SPV_OP_SHIFT_RIGHT_LOGICAL:
             if (b >= 32) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = a >> b;
-            return true;
+            return _skcc_fold_comp(a >> b);
         case _SKCC_SPV_OP_SHIFT_RIGHT_ARITHMETIC:
             if (b >= 32) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = (sa < 0) ? ~(~a >> b) : (a >> b);
-            return true;
-        case _SKCC_SPV_OP_BITWISE_OR: *r = a | b; return true;
-        case _SKCC_SPV_OP_BITWISE_XOR: *r = a ^ b; return true;
-        case _SKCC_SPV_OP_BITWISE_AND: *r = a & b; return true;
-        case _SKCC_SPV_OP_LOGICAL_OR: *r = a || b; return true;
-        case _SKCC_SPV_OP_LOGICAL_AND: *r = a && b; return true;
-        case _SKCC_SPV_OP_LOGICAL_EQUAL: *r = (a == b); return true;
-        case _SKCC_SPV_OP_LOGICAL_NOT_EQUAL: *r = (a != b); return true;
-        case _SKCC_SPV_OP_I_EQUAL: *r = (a == b); return true;
-        case _SKCC_SPV_OP_I_NOT_EQUAL: *r = (a != b); return true;
-        case _SKCC_SPV_OP_U_GREATER_THAN: *r = (a > b); return true;
-        case _SKCC_SPV_OP_U_GREATER_THAN_EQUAL: *r = (a >= b); return true;
-        case _SKCC_SPV_OP_U_LESS_THAN: *r = (a < b); return true;
-        case _SKCC_SPV_OP_U_LESS_THAN_EQUAL: *r = (a <= b); return true;
-        case _SKCC_SPV_OP_S_GREATER_THAN: *r = (sa > sb); return true;
-        case _SKCC_SPV_OP_S_GREATER_THAN_EQUAL: *r = (sa >= sb); return true;
-        case _SKCC_SPV_OP_S_LESS_THAN: *r = (sa < sb); return true;
-        case _SKCC_SPV_OP_S_LESS_THAN_EQUAL: *r = (sa <= sb); return true;
+            return _skcc_fold_comp((sa < 0) ? ~(~a >> b) : (a >> b));
+        case _SKCC_SPV_OP_BITWISE_OR: return _skcc_fold_comp(a | b);
+        case _SKCC_SPV_OP_BITWISE_XOR: return _skcc_fold_comp(a ^ b);
+        case _SKCC_SPV_OP_BITWISE_AND: return _skcc_fold_comp(a & b);
+        case _SKCC_SPV_OP_LOGICAL_OR: return _skcc_fold_comp(a || b);
+        case _SKCC_SPV_OP_LOGICAL_AND: return _skcc_fold_comp(a && b);
+        case _SKCC_SPV_OP_LOGICAL_EQUAL: return _skcc_fold_comp(a == b);
+        case _SKCC_SPV_OP_LOGICAL_NOT_EQUAL: return _skcc_fold_comp(a != b);
+        case _SKCC_SPV_OP_I_EQUAL: return _skcc_fold_comp(a == b);
+        case _SKCC_SPV_OP_I_NOT_EQUAL: return _skcc_fold_comp(a != b);
+        case _SKCC_SPV_OP_U_GREATER_THAN: return _skcc_fold_comp(a > b);
+        case _SKCC_SPV_OP_U_GREATER_THAN_EQUAL: return _skcc_fold_comp(a >= b);
+        case _SKCC_SPV_OP_U_LESS_THAN: return _skcc_fold_comp(a < b);
+        case _SKCC_SPV_OP_U_LESS_THAN_EQUAL: return _skcc_fold_comp(a <= b);
+        case _SKCC_SPV_OP_S_GREATER_THAN: return _skcc_fold_comp(sa > sb);
+        case _SKCC_SPV_OP_S_GREATER_THAN_EQUAL: return _skcc_fold_comp(sa >= sb);
+        case _SKCC_SPV_OP_S_LESS_THAN: return _skcc_fold_comp(sa < sb);
+        case _SKCC_SPV_OP_S_LESS_THAN_EQUAL: return _skcc_fold_comp(sa <= sb);
         // C compares are ordered (false for NaN), except '!='
-        case _SKCC_SPV_OP_F_ORD_EQUAL: *r = (fa == fb); return true;
-        case _SKCC_SPV_OP_F_ORD_NOT_EQUAL: *r = (fa < fb) || (fa > fb); return true;
-        case _SKCC_SPV_OP_F_UNORD_NOT_EQUAL: *r = (fa != fb); return true;
-        case _SKCC_SPV_OP_F_ORD_LESS_THAN: *r = (fa < fb); return true;
-        case _SKCC_SPV_OP_F_ORD_GREATER_THAN: *r = (fa > fb); return true;
-        case _SKCC_SPV_OP_F_ORD_LESS_THAN_EQUAL: *r = (fa <= fb); return true;
-        case _SKCC_SPV_OP_F_ORD_GREATER_THAN_EQUAL: *r = (fa >= fb); return true;
-        default: return false;
+        case _SKCC_SPV_OP_F_ORD_EQUAL: return _skcc_fold_comp(fa == fb);
+        case _SKCC_SPV_OP_F_ORD_NOT_EQUAL: return _skcc_fold_comp((fa < fb) || (fa > fb));
+        case _SKCC_SPV_OP_F_UNORD_NOT_EQUAL: return _skcc_fold_comp(fa != fb);
+        case _SKCC_SPV_OP_F_ORD_LESS_THAN: return _skcc_fold_comp(fa < fb);
+        case _SKCC_SPV_OP_F_ORD_GREATER_THAN: return _skcc_fold_comp(fa > fb);
+        case _SKCC_SPV_OP_F_ORD_LESS_THAN_EQUAL: return _skcc_fold_comp(fa <= fb);
+        case _SKCC_SPV_OP_F_ORD_GREATER_THAN_EQUAL: return _skcc_fold_comp(fa >= fb);
+        default: return _skcc_fold_no_comp();
     }
 }
 
 // GLSL.std.450 functions with exact results; args: 1..3 constants
-_SKCC_PRIVATE bool _skcc_fold_ext_comp(uint32_t inst, const uint32_t* x, uint32_t* r) {
+_SKCC_PRIVATE _skcc_fold_comp_t _skcc_fold_ext_comp(uint32_t inst, const uint32_t* x) {
     float f0 = _skcc_fold_as_f(x[0]), f1 = _skcc_fold_as_f(x[1]), f2 = _skcc_fold_as_f(x[2]);
     int32_t s0 = (int32_t)x[0], s1 = (int32_t)x[1], s2 = (int32_t)x[2];
     switch (inst) {
-        case _SKCC_SPV_GLSL_F_ABS: *r = x[0] & 0x7FFFFFFFu; return true;
-        case _SKCC_SPV_GLSL_S_ABS: *r = (s0 < 0) ? (uint32_t)0 - x[0] : x[0]; return true;
+        case _SKCC_SPV_GLSL_F_ABS: return _skcc_fold_comp(x[0] & 0x7FFFFFFFu);
+        case _SKCC_SPV_GLSL_S_ABS: return _skcc_fold_comp((s0 < 0) ? (uint32_t)0 - x[0] : x[0]);
         case _SKCC_SPV_GLSL_F_SIGN:
             if (f0 != f0) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = _skcc_fold_from_f((f0 > 0.0f) ? 1.0f : (f0 < 0.0f) ? -1.0f : 0.0f);
-            return true;
-        case _SKCC_SPV_GLSL_S_SIGN: *r = (uint32_t)((s0 > 0) ? 1 : (s0 < 0) ? -1 : 0); return true;
-        case _SKCC_SPV_GLSL_FLOOR: *r = _skcc_fold_from_f(floorf(f0)); return true;
-        case _SKCC_SPV_GLSL_CEIL: *r = _skcc_fold_from_f(ceilf(f0)); return true;
-        case _SKCC_SPV_GLSL_TRUNC: *r = _skcc_fold_from_f(truncf(f0)); return true;
+            return _skcc_fold_comp(_skcc_fold_from_f((f0 > 0.0f) ? 1.0f : (f0 < 0.0f) ? -1.0f : 0.0f));
+        case _SKCC_SPV_GLSL_S_SIGN: return _skcc_fold_comp((uint32_t)((s0 > 0) ? 1 : (s0 < 0) ? -1 : 0));
+        case _SKCC_SPV_GLSL_FLOOR: return _skcc_fold_comp(_skcc_fold_from_f(floorf(f0)));
+        case _SKCC_SPV_GLSL_CEIL: return _skcc_fold_comp(_skcc_fold_from_f(ceilf(f0)));
+        case _SKCC_SPV_GLSL_TRUNC: return _skcc_fold_comp(_skcc_fold_from_f(truncf(f0)));
         case _SKCC_SPV_GLSL_F_MIN:
         case _SKCC_SPV_GLSL_F_MAX:
         case _SKCC_SPV_GLSL_F_CLAMP:
             if ((f0 != f0) || (f1 != f1) || ((inst == _SKCC_SPV_GLSL_F_CLAMP) && (f2 != f2))) {
-                return false;   // NaN results differ between GPUs
+                return _skcc_fold_no_comp();   // NaN results differ between GPUs
             }
             if (inst == _SKCC_SPV_GLSL_F_MIN) {
-                *r = _skcc_fold_from_f((f1 < f0) ? f1 : f0);
-            } else if (inst == _SKCC_SPV_GLSL_F_MAX) {
-                *r = _skcc_fold_from_f((f1 > f0) ? f1 : f0);
-            } else {
-                if (f1 > f2) {
-                    return false;   // undefined
-                }
-                *r = _skcc_fold_from_f((f0 < f1) ? f1 : (f0 > f2) ? f2 : f0);
+                return _skcc_fold_comp(_skcc_fold_from_f((f1 < f0) ? f1 : f0));
             }
-            return true;
-        case _SKCC_SPV_GLSL_S_MIN: *r = (uint32_t)((s1 < s0) ? s1 : s0); return true;
-        case _SKCC_SPV_GLSL_S_MAX: *r = (uint32_t)((s1 > s0) ? s1 : s0); return true;
-        case _SKCC_SPV_GLSL_U_MIN: *r = (x[1] < x[0]) ? x[1] : x[0]; return true;
-        case _SKCC_SPV_GLSL_U_MAX: *r = (x[1] > x[0]) ? x[1] : x[0]; return true;
+            if (inst == _SKCC_SPV_GLSL_F_MAX) {
+                return _skcc_fold_comp(_skcc_fold_from_f((f1 > f0) ? f1 : f0));
+            }
+            if (f1 > f2) {
+                return _skcc_fold_no_comp();   // undefined
+            }
+            return _skcc_fold_comp(_skcc_fold_from_f((f0 < f1) ? f1 : (f0 > f2) ? f2 : f0));
+        case _SKCC_SPV_GLSL_S_MIN: return _skcc_fold_comp((uint32_t)((s1 < s0) ? s1 : s0));
+        case _SKCC_SPV_GLSL_S_MAX: return _skcc_fold_comp((uint32_t)((s1 > s0) ? s1 : s0));
+        case _SKCC_SPV_GLSL_U_MIN: return _skcc_fold_comp((x[1] < x[0]) ? x[1] : x[0]);
+        case _SKCC_SPV_GLSL_U_MAX: return _skcc_fold_comp((x[1] > x[0]) ? x[1] : x[0]);
         case _SKCC_SPV_GLSL_S_CLAMP:
             if (s1 > s2) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = (uint32_t)((s0 < s1) ? s1 : (s0 > s2) ? s2 : s0);
-            return true;
+            return _skcc_fold_comp((uint32_t)((s0 < s1) ? s1 : (s0 > s2) ? s2 : s0));
         case _SKCC_SPV_GLSL_U_CLAMP:
             if (x[1] > x[2]) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = (x[0] < x[1]) ? x[1] : (x[0] > x[2]) ? x[2] : x[0];
-            return true;
+            return _skcc_fold_comp((x[0] < x[1]) ? x[1] : (x[0] > x[2]) ? x[2] : x[0]);
         case _SKCC_SPV_GLSL_STEP:
             if ((f0 != f0) || (f1 != f1)) {
-                return false;
+                return _skcc_fold_no_comp();
             }
-            *r = _skcc_fold_from_f((f1 < f0) ? 0.0f : 1.0f);
-            return true;
+            return _skcc_fold_comp(_skcc_fold_from_f((f1 < f0) ? 0.0f : 1.0f));
         default:
-            return false;
+            return _skcc_fold_no_comp();
     }
 }
 
@@ -16635,23 +16709,21 @@ _SKCC_PRIVATE uint32_t _skcc_fold_composite(_skcc_fold_t* c, const _skcc_spv_ins
     const _skcc_spv_inst_t* t = _skcc_spv_def(c->m, i->type);
     if (t->op == _SKCC_SPV_OP_TYPE_VECTOR) {
         // flatten scalar and vector parts
-        _skcc_fold_cval_t r;
-        int n = 0;
-        r.kind = _skcc_fold_scalar_kind(c->m, i->type, &n);
-        if ((r.kind == _SKCC_FOLD_K_NONE) || (n > _SKCC_FOLD_MAX_COMPS)) {
+        _skcc_fold_shape_t sh = _skcc_fold_shape(c->m, i->type);
+        if ((sh.kind == _SKCC_FOLD_K_NONE) || (sh.n > _SKCC_FOLD_MAX_COMPS)) {
             return 0;
         }
-        r.n = 0;
+        _skcc_fold_cval_t r = { .kind = sh.kind, .n = 0 };
         for (int k = 0; k < i->num_ops; k++) {
-            _skcc_fold_cval_t p;
-            if (!_skcc_fold_get_const(c, i->ops[k], &p)) {
+            _skcc_fold_cval_t p = _skcc_fold_get_const(c, i->ops[k]);
+            if (p.kind == _SKCC_FOLD_K_NONE) {
                 return 0;
             }
-            for (int q = 0; (q < p.n) && (r.n < n); q++) {
+            for (int q = 0; (q < p.n) && (r.n < sh.n); q++) {
                 r.v[r.n++] = p.v[q];
             }
         }
-        return (r.n == n) ? _skcc_fold_make_const(c, i->type, &r) : 0;
+        return (r.n == sh.n) ? _skcc_fold_make_const(c, i->type, &r) : 0;
     }
     if ((t->op != _SKCC_SPV_OP_TYPE_MATRIX) && (t->op != _SKCC_SPV_OP_TYPE_ARRAY) && (t->op != _SKCC_SPV_OP_TYPE_STRUCT)) {
         return 0;
@@ -16692,12 +16764,12 @@ _SKCC_PRIVATE uint32_t _skcc_fold_extract(_skcc_fold_t* c, const _skcc_spv_inst_
 }
 
 _SKCC_PRIVATE uint32_t _skcc_fold_shuffle(_skcc_fold_t* c, const _skcc_spv_inst_t* i) {
-    _skcc_fold_cval_t a, b, r;
-    if (!_skcc_fold_get_const(c, i->ops[0], &a) || !_skcc_fold_get_const(c, i->ops[1], &b)) {
+    _skcc_fold_cval_t a = _skcc_fold_get_const(c, i->ops[0]);
+    _skcc_fold_cval_t b = _skcc_fold_get_const(c, i->ops[1]);
+    if ((a.kind == _SKCC_FOLD_K_NONE) || (b.kind == _SKCC_FOLD_K_NONE)) {
         return 0;
     }
-    r.kind = a.kind;
-    r.n = i->num_ops - 2;
+    _skcc_fold_cval_t r = { .kind = a.kind, .n = i->num_ops - 2 };
     for (int k = 0; k < r.n; k++) {
         uint32_t s = i->ops[2 + k];
         if (s == 0xFFFFFFFFu) {
@@ -16719,9 +16791,10 @@ _SKCC_PRIVATE bool _skcc_fold_is_value(const _skcc_fold_cval_t* v, uint32_t x) {
 
 // integer identities and logical short cuts with one constant operand
 _SKCC_PRIVATE uint32_t _skcc_fold_identity(_skcc_fold_t* c, const _skcc_spv_inst_t* i) {
-    _skcc_fold_cval_t a, b;
-    bool ca = _skcc_fold_get_const(c, i->ops[0], &a);
-    bool cb = _skcc_fold_get_const(c, i->ops[1], &b);
+    _skcc_fold_cval_t a = _skcc_fold_get_const(c, i->ops[0]);
+    _skcc_fold_cval_t b = _skcc_fold_get_const(c, i->ops[1]);
+    bool ca = (a.kind != _SKCC_FOLD_K_NONE);
+    bool cb = (b.kind != _SKCC_FOLD_K_NONE);
     if (ca == cb) {
         return 0;
     }
@@ -16754,7 +16827,6 @@ _SKCC_PRIVATE uint32_t _skcc_fold_identity(_skcc_fold_t* c, const _skcc_spv_inst
 
 // the replacement id of an instruction, 0: not folded
 _SKCC_PRIVATE uint32_t _skcc_fold_inst(_skcc_fold_t* c, const _skcc_spv_inst_t* i) {
-    _skcc_fold_cval_t a, b, r;
     switch (i->op) {
         case _SKCC_SPV_OP_COPY_OBJECT:
             return i->ops[0];
@@ -16765,31 +16837,36 @@ _SKCC_PRIVATE uint32_t _skcc_fold_inst(_skcc_fold_t* c, const _skcc_spv_inst_t* 
         case _SKCC_SPV_OP_VECTOR_SHUFFLE:
             return _skcc_fold_shuffle(c, i);
         case _SKCC_SPV_OP_SELECT: {
-            if (!_skcc_fold_get_const(c, i->ops[0], &a)) {
+            _skcc_fold_cval_t a = _skcc_fold_get_const(c, i->ops[0]);
+            if (a.kind == _SKCC_FOLD_K_NONE) {
                 return 0;
             }
             if (a.n == 1) {
                 return a.v[0] ? i->ops[1] : i->ops[2];
             }
-            _skcc_fold_cval_t x, y;
-            if (!_skcc_fold_get_const(c, i->ops[1], &x) || !_skcc_fold_get_const(c, i->ops[2], &y) || (x.n != a.n)) {
+            _skcc_fold_cval_t x = _skcc_fold_get_const(c, i->ops[1]);
+            _skcc_fold_cval_t y = _skcc_fold_get_const(c, i->ops[2]);
+            if ((x.kind == _SKCC_FOLD_K_NONE) || (y.kind == _SKCC_FOLD_K_NONE) || (x.n != a.n)) {
                 return 0;
             }
-            r = x;
+            _skcc_fold_cval_t r = x;
             for (int k = 0; k < r.n; k++) {
                 r.v[k] = a.v[k] ? x.v[k] : y.v[k];
             }
             return _skcc_fold_make_const(c, i->type, &r);
         }
-        case _SKCC_SPV_OP_VECTOR_TIMES_SCALAR:
-            if (!_skcc_fold_get_const(c, i->ops[0], &a) || !_skcc_fold_get_const(c, i->ops[1], &b) || (a.kind != _SKCC_FOLD_K_FLOAT)) {
+        case _SKCC_SPV_OP_VECTOR_TIMES_SCALAR: {
+            _skcc_fold_cval_t a = _skcc_fold_get_const(c, i->ops[0]);
+            _skcc_fold_cval_t b = _skcc_fold_get_const(c, i->ops[1]);
+            if ((a.kind != _SKCC_FOLD_K_FLOAT) || (b.kind == _SKCC_FOLD_K_NONE)) {
                 return 0;
             }
-            r = a;
+            _skcc_fold_cval_t r = a;
             for (int k = 0; k < r.n; k++) {
                 r.v[k] = _skcc_fold_from_f(_skcc_fold_as_f(a.v[k]) * _skcc_fold_as_f(b.v[0]));
             }
             return _skcc_fold_make_const(c, i->type, &r);
+        }
         case _SKCC_SPV_OP_EXT_INST: {
             if ((i->ops[0] != c->m->glsl_ext) || (i->num_ops < 3) || (i->num_ops > 5)) {
                 return 0;
@@ -16797,65 +16874,69 @@ _SKCC_PRIVATE uint32_t _skcc_fold_inst(_skcc_fold_t* c, const _skcc_spv_inst_t* 
             int na = i->num_ops - 2;
             _skcc_fold_cval_t args[3];
             for (int k = 0; k < na; k++) {
-                if (!_skcc_fold_get_const(c, i->ops[2 + k], &args[k])) {
+                args[k] = _skcc_fold_get_const(c, i->ops[2 + k]);
+                if (args[k].kind == _SKCC_FOLD_K_NONE) {
                     return 0;
                 }
             }
-            int n = 0;
-            r.kind = _skcc_fold_scalar_kind(c->m, i->type, &n);
-            r.n = n;
-            if (r.kind == _SKCC_FOLD_K_NONE) {
+            _skcc_fold_shape_t sh = _skcc_fold_shape(c->m, i->type);
+            if (sh.kind == _SKCC_FOLD_K_NONE) {
                 return 0;
             }
-            for (int q = 0; q < n; q++) {
+            _skcc_fold_cval_t r = { .kind = sh.kind, .n = sh.n };
+            for (int q = 0; q < sh.n; q++) {
                 uint32_t x[3] = { 0, 0, 0 };
                 for (int k = 0; k < na; k++) {
                     // scalar arguments (step edge, clamp bounds) splat
                     x[k] = (args[k].n == 1) ? args[k].v[0] : args[k].v[q];
                 }
-                if (!_skcc_fold_ext_comp(i->ops[1], x, &r.v[q])) {
+                _skcc_fold_comp_t res = _skcc_fold_ext_comp(i->ops[1], x);
+                if (!res.ok) {
                     return 0;
                 }
+                r.v[q] = res.val;
             }
             return _skcc_fold_make_const(c, i->type, &r);
         }
         default:
             break;
     }
-    int n = 0;
-    _skcc_fold_kind_t rk = _skcc_fold_scalar_kind(c->m, i->type, &n);
-    if ((rk == _SKCC_FOLD_K_NONE) || (n > _SKCC_FOLD_MAX_COMPS) || (i->num_ops < 1) || (i->num_ops > 2)) {
+    _skcc_fold_shape_t sh = _skcc_fold_shape(c->m, i->type);
+    if ((sh.kind == _SKCC_FOLD_K_NONE) || (sh.n > _SKCC_FOLD_MAX_COMPS) || (i->num_ops < 1) || (i->num_ops > 2)) {
         return 0;
     }
     const _skcc_spv_inst_t* d0 = _skcc_spv_def(c->m, i->ops[0]);
     if (!d0 || !d0->type) {
         return 0;
     }
+    _skcc_fold_cval_t r = { .kind = sh.kind, .n = sh.n };
+    _skcc_fold_cval_t a = _skcc_fold_get_const(c, i->ops[0]);
     if (i->num_ops == 1) {
-        if (!_skcc_fold_get_const(c, i->ops[0], &a) || (a.n != n)) {
+        if ((a.kind == _SKCC_FOLD_K_NONE) || (a.n != sh.n)) {
             return 0;
         }
-        r.kind = rk;
-        r.n = n;
-        for (int k = 0; k < n; k++) {
-            if (!_skcc_fold_unary(i->op, a.kind, a.v[k], &r.v[k])) {
+        for (int k = 0; k < sh.n; k++) {
+            _skcc_fold_comp_t res = _skcc_fold_unary(i->op, a.kind, a.v[k]);
+            if (!res.ok) {
                 return 0;
             }
+            r.v[k] = res.val;
         }
         return _skcc_fold_make_const(c, i->type, &r);
     }
-    if (!_skcc_fold_get_const(c, i->ops[0], &a) || !_skcc_fold_get_const(c, i->ops[1], &b)) {
-        return (rk != _SKCC_FOLD_K_FLOAT) ? _skcc_fold_identity(c, i) : 0;
+    _skcc_fold_cval_t b = _skcc_fold_get_const(c, i->ops[1]);
+    if ((a.kind == _SKCC_FOLD_K_NONE) || (b.kind == _SKCC_FOLD_K_NONE)) {
+        return (sh.kind != _SKCC_FOLD_K_FLOAT) ? _skcc_fold_identity(c, i) : 0;
     }
-    if ((a.n != n) || (b.n != n)) {
+    if ((a.n != sh.n) || (b.n != sh.n)) {
         return 0;
     }
-    r.kind = rk;
-    r.n = n;
-    for (int k = 0; k < n; k++) {
-        if (!_skcc_fold_binary(i->op, a.v[k], b.v[k], &r.v[k])) {
+    for (int k = 0; k < sh.n; k++) {
+        _skcc_fold_comp_t res = _skcc_fold_binary(i->op, a.v[k], b.v[k]);
+        if (!res.ok) {
             return 0;
         }
+        r.v[k] = res.val;
     }
     return _skcc_fold_make_const(c, i->type, &r);
 }
@@ -16878,8 +16959,11 @@ _SKCC_PRIVATE void _skcc_fold_branch(_skcc_fold_t* c, const _skcc_spv_func_t* f,
         return;
     }
     _skcc_spv_inst_t* mi = t->prev;
-    _skcc_fold_cval_t v;
-    if ((t->op == _SKCC_SPV_OP_BRANCH_CONDITIONAL) && _skcc_fold_get_const(c, t->ops[0], &v)) {
+    if (t->op == _SKCC_SPV_OP_BRANCH_CONDITIONAL) {
+        _skcc_fold_cval_t v = _skcc_fold_get_const(c, t->ops[0]);
+        if (v.kind == _SKCC_FOLD_K_NONE) {
+            return;
+        }
         uint32_t target = v.v[0] ? t->ops[1] : t->ops[2];
         // keep loop headers (no merge before the branch) and back edges
         if ((mi && (mi->op == _SKCC_SPV_OP_LOOP_MERGE)) || _skcc_fold_is_loop_header(f, t->ops[1]) || _skcc_fold_is_loop_header(f, t->ops[2])) {
@@ -16894,7 +16978,11 @@ _SKCC_PRIVATE void _skcc_fold_branch(_skcc_fold_t* c, const _skcc_spv_func_t* f,
         c->changed = true;
         return;
     }
-    if ((t->op == _SKCC_SPV_OP_SWITCH) && (t->num_ops > 2) && _skcc_fold_get_const(c, t->ops[0], &v)) {
+    if ((t->op == _SKCC_SPV_OP_SWITCH) && (t->num_ops > 2)) {
+        _skcc_fold_cval_t v = _skcc_fold_get_const(c, t->ops[0]);
+        if (v.kind == _SKCC_FOLD_K_NONE) {
+            return;
+        }
         // a switch with only the taken target: 'break' in the cases stays valid
         uint32_t target = t->ops[1];
         for (int k = 2; k + 1 < t->num_ops; k += 2) {
@@ -16958,16 +17046,19 @@ _SKCC_PRIVATE void _skcc_fold_forward(_skcc_fold_t* c, const _skcc_spv_inst_t* i
 
 // returns true when the module changed (dead instructions stay for opt/dce)
 _SKCC_PRIVATE bool _skcc_fold_run(_skcc_spv_module_t* m) {
-    _skcc_fold_t c;
-    memset(&c, 0, sizeof(c));
-    c.m = m;
-    c.a = m->arena;
-    c.map_len = m->bound;
-    c.map = _SKCC_ARENA_NEW_N(c.a, uint32_t, c.map_len);
-    memset(c.map, 0, sizeof(uint32_t) * c.map_len);
-    c.stored = _SKCC_ARENA_NEW_N(c.a, uint32_t, c.map_len);
-    c.stamp = _SKCC_ARENA_NEW_N(c.a, uint32_t, c.map_len);
-    memset(c.stamp, 0, sizeof(uint32_t) * c.map_len);
+    uint32_t* map = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
+    memset(map, 0, sizeof(uint32_t) * m->bound);
+    uint32_t* stored = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
+    uint32_t* stamp = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
+    memset(stamp, 0, sizeof(uint32_t) * m->bound);
+    _skcc_fold_t c = {
+        .m = m,
+        .a = m->arena,
+        .map = map,
+        .map_len = m->bound,
+        .stored = stored,
+        .stamp = stamp,
+    };
     int buf[64];
     for (_skcc_spv_func_t* f = m->first_func; f; f = f->next) {
         for (_skcc_spv_block_t* b = f->first; b; b = b->next) {
@@ -17005,16 +17096,18 @@ typedef struct {
     _skcc_arena_t* a;
     _skcc_spv_func_t* caller;
     // callee analysis, indices into blocks[]
-    const _skcc_spv_func_t* callee;
-    const _skcc_spv_block_t** blocks;
-    int num_blocks;
-    int* idom;                  // -1: entry or unreachable
-    int* depth;                 // dominator tree depth, -1: unreachable
-    int* succ_start;            // successors of block i: succ[succ_start[i] .. succ_start[i+1]]
-    int* succ;
-    int* merge_of;              // merge block index of a header, -1: no header
-    bool* breakable;            // header of a loop or switch
-    int* parent;                // enclosing construct of a header, -1: none, -2: not known yet
+    struct {
+        const _skcc_spv_func_t* func;
+        const _skcc_spv_block_t** blocks;
+        int num_blocks;
+        int* idom;                  // -1: entry or unreachable
+        int* depth;                 // dominator tree depth, -1: unreachable
+        int* succ_start;            // successors of block i: succ[succ_start[i] .. succ_start[i+1]]
+        int* succ;
+        int* merge_of;              // merge block index of a header, -1: no header
+        bool* breakable;            // header of a loop or switch
+        int* parent;                // enclosing construct of a header, -1: none, -2: not known yet
+    } callee;
     uint32_t* map;              // callee id -> caller id (0: not mapped)
     uint32_t map_len;
 } _skcc_inline_il_t;
@@ -17032,8 +17125,7 @@ _SKCC_PRIVATE _skcc_spv_func_t* _skcc_inline_find_func(const _skcc_spv_module_t*
 
 _SKCC_PRIVATE _skcc_spv_block_t* _skcc_inline_new_block(_skcc_spv_module_t* m, uint32_t label) {
     _skcc_spv_block_t* b = _SKCC_ARENA_NEW(m->arena, _skcc_spv_block_t);
-    memset(b, 0, sizeof(*b));
-    b->label = label;
+    *b = (_skcc_spv_block_t){ .label = label };
     return b;
 }
 
@@ -17108,8 +17200,8 @@ _SKCC_PRIVATE uint32_t _skcc_inline_new_var(_skcc_inline_il_t* c, uint32_t type)
 // --- callee analysis ---
 
 _SKCC_PRIVATE int _skcc_inline_block_index(const _skcc_inline_il_t* c, uint32_t label) {
-    for (int i = 0; i < c->num_blocks; i++) {
-        if (c->blocks[i]->label == label) {
+    for (int i = 0; i < c->callee.num_blocks; i++) {
+        if (c->callee.blocks[i]->label == label) {
             return i;
         }
     }
@@ -17118,15 +17210,15 @@ _SKCC_PRIVATE int _skcc_inline_block_index(const _skcc_inline_il_t* c, uint32_t 
 
 // successors of all blocks (exact sizes) and the merge block of each header
 _SKCC_PRIVATE void _skcc_inline_cfg(_skcc_inline_il_t* c) {
-    int n = c->num_blocks;
-    c->succ_start = _SKCC_ARENA_NEW_N(c->a, int, n + 1);
-    c->merge_of = _SKCC_ARENA_NEW_N(c->a, int, n);
-    c->breakable = _SKCC_ARENA_NEW_N(c->a, bool, n);
-    c->parent = _SKCC_ARENA_NEW_N(c->a, int, n);
+    int n = c->callee.num_blocks;
+    c->callee.succ_start = _SKCC_ARENA_NEW_N(c->a, int, n + 1);
+    c->callee.merge_of = _SKCC_ARENA_NEW_N(c->a, int, n);
+    c->callee.breakable = _SKCC_ARENA_NEW_N(c->a, bool, n);
+    c->callee.parent = _SKCC_ARENA_NEW_N(c->a, int, n);
     int total = 0;
     for (int i = 0; i < n; i++) {
-        const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->blocks[i]);
-        c->succ_start[i] = total;
+        const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->callee.blocks[i]);
+        c->callee.succ_start[i] = total;
         if (t && (t->op == _SKCC_SPV_OP_BRANCH)) {
             total += 1;
         } else if (t && (t->op == _SKCC_SPV_OP_BRANCH_CONDITIONAL)) {
@@ -17135,28 +17227,28 @@ _SKCC_PRIVATE void _skcc_inline_cfg(_skcc_inline_il_t* c) {
             total += t->num_ops / 2;
         }
     }
-    c->succ_start[n] = total;
-    c->succ = _SKCC_ARENA_NEW_N(c->a, int, _SKCC_MAX(total, 1));
+    c->callee.succ_start[n] = total;
+    c->callee.succ = _SKCC_ARENA_NEW_N(c->a, int, _SKCC_MAX(total, 1));
     for (int i = 0; i < n; i++) {
-        const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->blocks[i]);
-        int k = c->succ_start[i];
+        const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->callee.blocks[i]);
+        int k = c->callee.succ_start[i];
         if (t && (t->op == _SKCC_SPV_OP_BRANCH)) {
-            c->succ[k++] = _skcc_inline_block_index(c, t->ops[0]);
+            c->callee.succ[k++] = _skcc_inline_block_index(c, t->ops[0]);
         } else if (t && (t->op == _SKCC_SPV_OP_BRANCH_CONDITIONAL)) {
-            c->succ[k++] = _skcc_inline_block_index(c, t->ops[1]);
-            c->succ[k++] = _skcc_inline_block_index(c, t->ops[2]);
+            c->callee.succ[k++] = _skcc_inline_block_index(c, t->ops[1]);
+            c->callee.succ[k++] = _skcc_inline_block_index(c, t->ops[2]);
         } else if (t && (t->op == _SKCC_SPV_OP_SWITCH)) {
             for (int q = 1; q < t->num_ops; q += 2) {
-                c->succ[k++] = _skcc_inline_block_index(c, t->ops[q]);
+                c->callee.succ[k++] = _skcc_inline_block_index(c, t->ops[q]);
             }
         }
         const _skcc_spv_inst_t* mi = t ? t->prev : 0;
-        c->merge_of[i] = -1;
-        c->breakable[i] = false;
-        c->parent[i] = -2;
+        c->callee.merge_of[i] = -1;
+        c->callee.breakable[i] = false;
+        c->callee.parent[i] = -2;
         if (mi && ((mi->op == _SKCC_SPV_OP_LOOP_MERGE) || (mi->op == _SKCC_SPV_OP_SELECTION_MERGE))) {
-            c->merge_of[i] = _skcc_inline_block_index(c, mi->ops[0]);
-            c->breakable[i] = (mi->op == _SKCC_SPV_OP_LOOP_MERGE) || (t->op == _SKCC_SPV_OP_SWITCH);
+            c->callee.merge_of[i] = _skcc_inline_block_index(c, mi->ops[0]);
+            c->callee.breakable[i] = (mi->op == _SKCC_SPV_OP_LOOP_MERGE) || (t->op == _SKCC_SPV_OP_SWITCH);
         }
     }
 }
@@ -17164,10 +17256,10 @@ _SKCC_PRIVATE void _skcc_inline_cfg(_skcc_inline_il_t* c) {
 _SKCC_PRIVATE int _skcc_inline_intersect(const _skcc_inline_il_t* c, const int* order, int a, int b) {
     while (a != b) {
         while (order[a] > order[b]) {
-            a = c->idom[a];
+            a = c->callee.idom[a];
         }
         while (order[b] > order[a]) {
-            b = c->idom[b];
+            b = c->callee.idom[b];
         }
     }
     return a;
@@ -17175,11 +17267,11 @@ _SKCC_PRIVATE int _skcc_inline_intersect(const _skcc_inline_il_t* c, const int* 
 
 // immediate dominators (Cooper, Harvey, Kennedy) and tree depths
 _SKCC_PRIVATE void _skcc_inline_dominators(_skcc_inline_il_t* c) {
-    int n = c->num_blocks;
+    int n = c->callee.num_blocks;
     _skcc_inline_cfg(c);
-    int num_edges = c->succ_start[n];
-    c->idom = _SKCC_ARENA_NEW_N(c->a, int, n);
-    c->depth = _SKCC_ARENA_NEW_N(c->a, int, n);
+    int num_edges = c->callee.succ_start[n];
+    c->callee.idom = _SKCC_ARENA_NEW_N(c->a, int, n);
+    c->callee.depth = _SKCC_ARENA_NEW_N(c->a, int, n);
     int* order = _SKCC_ARENA_NEW_N(c->a, int, n);     // reverse postorder index
     int* rpo = _SKCC_ARENA_NEW_N(c->a, int, n);
     int* stack = _SKCC_ARENA_NEW_N(c->a, int, n);
@@ -17193,8 +17285,8 @@ _SKCC_PRIVATE void _skcc_inline_dominators(_skcc_inline_il_t* c) {
         pred_start[i] = 0;
     }
     for (int i = 0; i < num_edges; i++) {
-        if (c->succ[i] >= 0) {
-            pred_start[c->succ[i] + 1]++;
+        if (c->callee.succ[i] >= 0) {
+            pred_start[c->callee.succ[i] + 1]++;
         }
     }
     for (int i = 0; i < n; i++) {
@@ -17202,18 +17294,18 @@ _SKCC_PRIVATE void _skcc_inline_dominators(_skcc_inline_il_t* c) {
         pred_fill[i] = pred_start[i];
     }
     for (int b = 0; b < n; b++) {
-        for (int k = c->succ_start[b]; k < c->succ_start[b + 1]; k++) {
-            if (c->succ[k] >= 0) {
-                pred[pred_fill[c->succ[k]]++] = b;
+        for (int k = c->callee.succ_start[b]; k < c->callee.succ_start[b + 1]; k++) {
+            if (c->callee.succ[k] >= 0) {
+                pred[pred_fill[c->callee.succ[k]]++] = b;
             }
         }
     }
     for (int i = 0; i < n; i++) {
-        c->idom[i] = -1;
-        c->depth[i] = -1;
+        c->callee.idom[i] = -1;
+        c->callee.depth[i] = -1;
         order[i] = -1;
         seen[i] = false;
-        next[i] = c->succ_start[i];
+        next[i] = c->callee.succ_start[i];
     }
     // iterative DFS for the postorder
     int sp = 0, num_post = 0;
@@ -17221,8 +17313,8 @@ _SKCC_PRIVATE void _skcc_inline_dominators(_skcc_inline_il_t* c) {
     seen[0] = true;
     while (sp > 0) {
         int b = stack[sp - 1];
-        if (next[b] < c->succ_start[b + 1]) {
-            int s = c->succ[next[b]++];
+        if (next[b] < c->callee.succ_start[b + 1]) {
+            int s = c->callee.succ[next[b]++];
             if ((s >= 0) && !seen[s]) {
                 seen[s] = true;
                 stack[sp++] = s;
@@ -17240,7 +17332,7 @@ _SKCC_PRIVATE void _skcc_inline_dominators(_skcc_inline_il_t* c) {
     for (int i = 0; i < num_post; i++) {
         order[rpo[i]] = i;
     }
-    c->idom[0] = 0;
+    c->callee.idom[0] = 0;
     bool changed = true;
     while (changed) {
         changed = false;
@@ -17249,29 +17341,29 @@ _SKCC_PRIVATE void _skcc_inline_dominators(_skcc_inline_il_t* c) {
             int nd = -1;
             for (int k = pred_start[b]; k < pred_start[b + 1]; k++) {
                 int p = pred[k];
-                if ((order[p] >= 0) && (c->idom[p] >= 0)) {
+                if ((order[p] >= 0) && (c->callee.idom[p] >= 0)) {
                     nd = (nd < 0) ? p : _skcc_inline_intersect(c, order, p, nd);
                 }
             }
-            if ((nd >= 0) && (c->idom[b] != nd)) {
-                c->idom[b] = nd;
+            if ((nd >= 0) && (c->callee.idom[b] != nd)) {
+                c->callee.idom[b] = nd;
                 changed = true;
             }
         }
     }
-    c->idom[0] = -1;
+    c->callee.idom[0] = -1;
     for (int r = 0; r < num_post; r++) {
         int b = rpo[r];
-        c->depth[b] = (b == 0) ? 0 : c->depth[c->idom[b]] + 1;
+        c->callee.depth[b] = (b == 0) ? 0 : c->callee.depth[c->callee.idom[b]] + 1;
     }
 }
 
 _SKCC_PRIVATE bool _skcc_inline_dominates(const _skcc_inline_il_t* c, int a, int b) {
-    if ((a < 0) || (b < 0) || (c->depth[a] < 0) || (c->depth[b] < 0)) {
+    if ((a < 0) || (b < 0) || (c->callee.depth[a] < 0) || (c->callee.depth[b] < 0)) {
         return false;
     }
-    while (c->depth[b] > c->depth[a]) {
-        b = c->idom[b];
+    while (c->callee.depth[b] > c->callee.depth[a]) {
+        b = c->callee.idom[b];
     }
     return a == b;
 }
@@ -17283,7 +17375,7 @@ _SKCC_PRIVATE int _skcc_inline_parent_of(_skcc_inline_il_t* c, int h);
 // alone fails for an unreachable merge (both arms of an 'if' leave a
 // loop): b must also be in the construct around h.
 _SKCC_PRIVATE bool _skcc_inline_inside(_skcc_inline_il_t* c, int h, int b) {
-    int mi = c->merge_of[h];
+    int mi = c->callee.merge_of[h];
     if ((mi < 0) || (h == b) || !_skcc_inline_dominates(c, h, b) || (mi == b) || _skcc_inline_dominates(c, mi, b)) {
         return false;
     }
@@ -17293,27 +17385,27 @@ _SKCC_PRIVATE bool _skcc_inline_inside(_skcc_inline_il_t* c, int h, int b) {
 
 // enclosing construct of header h (memoized), -1: none
 _SKCC_PRIVATE int _skcc_inline_parent_of(_skcc_inline_il_t* c, int h) {
-    if (c->parent[h] == -2) {
+    if (c->callee.parent[h] == -2) {
         int best = -1;
-        for (int o = 0; o < c->num_blocks; o++) {
-            if ((o != h) && (c->merge_of[o] >= 0) && _skcc_inline_inside(c, o, h) && ((best < 0) || (c->depth[o] > c->depth[best]))) {
+        for (int o = 0; o < c->callee.num_blocks; o++) {
+            if ((o != h) && (c->callee.merge_of[o] >= 0) && _skcc_inline_inside(c, o, h) && ((best < 0) || (c->callee.depth[o] > c->callee.depth[best]))) {
                 best = o;
             }
         }
-        c->parent[h] = best;
+        c->callee.parent[h] = best;
     }
-    return c->parent[h];
+    return c->callee.parent[h];
 }
 
 // innermost construct around block b (not the construct of b itself when
 // b is its header); breakable_only: only loops and switches. -1: none
 _SKCC_PRIVATE int _skcc_inline_innermost(_skcc_inline_il_t* c, int b, bool breakable_only) {
     int best = -1;
-    for (int h = 0; h < c->num_blocks; h++) {
-        if ((breakable_only && !c->breakable[h]) || !_skcc_inline_inside(c, h, b)) {
+    for (int h = 0; h < c->callee.num_blocks; h++) {
+        if ((breakable_only && !c->callee.breakable[h]) || !_skcc_inline_inside(c, h, b)) {
             continue;
         }
-        if ((best < 0) || (c->depth[h] > c->depth[best])) {
+        if ((best < 0) || (c->callee.depth[h] > c->callee.depth[best])) {
             best = h;
         }
     }
@@ -17361,7 +17453,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     _skcc_spv_module_t* m = c->m;
     const _skcc_spv_func_t* callee = _skcc_inline_find_func(m, call->ops[0]);
     SKCC_ASSERT(callee);
-    c->callee = callee;
+    c->callee.func = callee;
     c->map_len = m->bound;
     c->map = _SKCC_ARENA_NEW_N(c->a, uint32_t, c->map_len);
     memset(c->map, 0, sizeof(uint32_t) * c->map_len);
@@ -17374,16 +17466,16 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
         c->map[p->id] = call->ops[k];
     }
     // new ids for labels and results
-    c->num_blocks = 0;
+    c->callee.num_blocks = 0;
     for (const _skcc_spv_block_t* b = callee->first; b; b = b->next) {
-        c->num_blocks++;
+        c->callee.num_blocks++;
     }
-    c->blocks = _SKCC_ARENA_NEW_N(c->a, const _skcc_spv_block_t*, c->num_blocks);
+    c->callee.blocks = _SKCC_ARENA_NEW_N(c->a, const _skcc_spv_block_t*, c->callee.num_blocks);
     int nb = 0;
     int num_returns = 0;
     int ret_block = -1;
     for (const _skcc_spv_block_t* b = callee->first; b; b = b->next) {
-        c->blocks[nb] = b;
+        c->callee.blocks[nb] = b;
         c->map[b->label] = _skcc_spv_new_id(m);
         local[b->label] = true;
         for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
@@ -17412,7 +17504,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     }
 
     bool is_void = (_skcc_spv_def(m, call->type)->op == _SKCC_SPV_OP_TYPE_VOID);
-    bool single = (c->num_blocks == 1) && (num_returns == 1);
+    bool single = (c->callee.num_blocks == 1) && (num_returns == 1);
     if (single) {
         // splice the instructions before the call
         uint32_t value = 0;
@@ -17477,9 +17569,9 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     }
 
     // cloned blocks
-    _skcc_spv_block_t** clones = _SKCC_ARENA_NEW_N(c->a, _skcc_spv_block_t*, c->num_blocks);
-    for (int bi = 0; bi < c->num_blocks; bi++) {
-        const _skcc_spv_block_t* b = c->blocks[bi];
+    _skcc_spv_block_t** clones = _SKCC_ARENA_NEW_N(c->a, _skcc_spv_block_t*, c->callee.num_blocks);
+    for (int bi = 0; bi < c->callee.num_blocks; bi++) {
+        const _skcc_spv_block_t* b = c->callee.blocks[bi];
         _skcc_spv_block_t* nbk = _skcc_inline_new_block(m, c->map[b->label]);
         for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
             if ((bi == 0) && (i->op == _SKCC_SPV_OP_VARIABLE)) {
@@ -17493,10 +17585,10 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     }
 
     // returns
-    bool* check = _SKCC_ARENA_NEW_N(c->a, bool, c->num_blocks);
-    memset(check, 0, (size_t)c->num_blocks);
-    for (int bi = 0; bi < c->num_blocks; bi++) {
-        const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->blocks[bi]);
+    bool* check = _SKCC_ARENA_NEW_N(c->a, bool, c->callee.num_blocks);
+    memset(check, 0, (size_t)c->callee.num_blocks);
+    for (int bi = 0; bi < c->callee.num_blocks; bi++) {
+        const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->callee.blocks[bi]);
         if (!t || !_skcc_inline_is_return(t->op)) {
             continue;
         }
@@ -17524,7 +17616,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
             }
             uint32_t st[2] = { flag_var, _skcc_spv_const_bool(m, true) };
             _skcc_inline_append(m, nbk, _SKCC_SPV_OP_STORE, 0, 0, st, 2);
-            target = clones[c->merge_of[x]]->label;
+            target = clones[c->callee.merge_of[x]]->label;
             check[x] = true;
         }
         _skcc_inline_append(m, nbk, _SKCC_SPV_OP_BRANCH, 0, 0, &target, 1);
@@ -17532,8 +17624,8 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     // flag checks at the merge blocks, deepest construct first, once each
     for (;;) {
         int x = -1;
-        for (int q = 0; q < c->num_blocks; q++) {
-            if (check[q] && ((x < 0) || (c->depth[q] > c->depth[x]))) {
+        for (int q = 0; q < c->callee.num_blocks; q++) {
+            if (check[q] && ((x < 0) || (c->callee.depth[q] > c->callee.depth[x]))) {
                 x = q;
             }
         }
@@ -17544,10 +17636,10 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
         int parent = _skcc_inline_innermost(c, x, true);
         uint32_t outer = after->label;
         if (parent >= 0) {
-            outer = clones[c->merge_of[parent]]->label;
+            outer = clones[c->callee.merge_of[parent]]->label;
             check[parent] = true;
         }
-        _skcc_spv_block_t* mb = clones[c->merge_of[x]];
+        _skcc_spv_block_t* mb = clones[c->callee.merge_of[x]];
         // lowering never makes a merge block a loop header (back edges would skip the check)
         const _skcc_spv_inst_t* mt = _skcc_spv_block_terminator(mb);
         SKCC_ASSERT(!mt || !mt->prev || (mt->prev->op != _SKCC_SPV_OP_LOOP_MERGE));
@@ -17555,7 +17647,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
         // if (flag) { break outer } else { old merge block }
         _skcc_spv_block_t* rest = _skcc_inline_new_block(m, _skcc_spv_new_id(m));
         rest->insts = mb->insts;
-        memset(&mb->insts, 0, sizeof(mb->insts));
+        mb->insts = (_skcc_spv_list_t){0};
         _skcc_spv_block_t* brk_b = _skcc_inline_new_block(m, _skcc_spv_new_id(m));
         uint32_t fv = _skcc_spv_new_id(m);
         uint32_t ld[1] = { flag_var };
@@ -17588,11 +17680,11 @@ _SKCC_PRIVATE void _skcc_inline_run(_skcc_spv_module_t* m) {
     if (!ep) {
         return;
     }
-    _skcc_inline_il_t c;
-    memset(&c, 0, sizeof(c));
-    c.m = m;
-    c.a = m->arena;
-    c.caller = _skcc_inline_find_func(m, ep->ops[1]);
+    _skcc_inline_il_t c = {
+        .m = m,
+        .a = m->arena,
+        .caller = _skcc_inline_find_func(m, ep->ops[1]),
+    };
     if (!c.caller) {
         return;
     }
@@ -20598,7 +20690,7 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         _skcc_glsl_need_rt(c, "storage buffers", 430, 310);
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_glsl_def(c, sb->var)->type);
-        _skcc_tg_line(g, "layout(binding = %d, std430) %sbuffer %.*s", sb->glsl_binding, sb->readonly ? "readonly " : "", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
+        _skcc_tg_line(g, "layout(binding = %d, std430) %sbuffer %.*s", sb->bind.glsl_binding, sb->readonly ? "readonly " : "", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
         _skcc_tg_line(g, "{");
         g->indent++;
         for (int m = 0; m < st->num_ops; m++) {
@@ -20623,7 +20715,7 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
         if (c->es && !es_ok) {
             _skcc_tg_error(g, "storage image format '%s' is not supported by %s", fmt ? fmt : "unknown", _skcc_slang_name(c->slang));
         }
-        _skcc_tg_line(g, "layout(binding = %d, %s) uniform %s%s%.*s %.*s;", si->glsl_binding, fmt ? fmt : "INVALID", si->writeonly ? "writeonly " : "",
+        _skcc_tg_line(g, "layout(binding = %d, %s) uniform %s%s%.*s %.*s;", si->bind.glsl_binding, fmt ? fmt : "INVALID", si->writeonly ? "writeonly " : "",
             _skcc_glsl_precision(c, it->id), _SKCC_STR_ARG(_skcc_glsl_base_name(c, it->id)), _SKCC_STR_ARG(si->name));
         any = true;
     }
@@ -21817,7 +21909,7 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
     for (int k = 0; k < b->ubs.len; k++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_hlsl_def(c, ub->var)->type);
-        _skcc_tg_line(g, "cbuffer %.*s : register(b%d)", _SKCC_STR_ARG(ub->name), ub->hlsl_b);
+        _skcc_tg_line(g, "cbuffer %.*s : register(b%d)", _SKCC_STR_ARG(ub->name), ub->bind.hlsl_b);
         _skcc_tg_line(g, "{");
         for (int m = 0; m < st->num_ops; m++) {
             uint32_t off = 0;
@@ -21839,9 +21931,9 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         _skcc_tg_runtime_feature(&c->g, "storage buffers", c->sm5);
         if (sb->readonly) {
-            _skcc_tg_line(g, "ByteAddressBuffer %.*s : register(t%d);", _SKCC_STR_ARG(sb->inst_name), sb->hlsl_t);
+            _skcc_tg_line(g, "ByteAddressBuffer %.*s : register(t%d);", _SKCC_STR_ARG(sb->inst_name), sb->bind.hlsl_t);
         } else {
-            _skcc_tg_line(g, "RWByteAddressBuffer %.*s : register(u%d);", _SKCC_STR_ARG(sb->inst_name), sb->hlsl_u);
+            _skcc_tg_line(g, "RWByteAddressBuffer %.*s : register(u%d);", _SKCC_STR_ARG(sb->inst_name), sb->bind.hlsl_u);
         }
         any = true;
     }
@@ -21853,18 +21945,18 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         const char* s = _skcc_hlsl_scalar_name(c, it->ops[0]);
         _skcc_str_t ct = (n == 1) ? _skcc_str_from_cstr(s) : _skcc_str_fmt(g->a, "%s%d", s, n);
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "Texture3D" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "Texture2DArray" : "Texture2D";
-        _skcc_tg_line(g, "RW%s<%.*s> %.*s : register(u%d);", dim, _SKCC_STR_ARG(ct), _SKCC_STR_ARG(si->name), si->hlsl_u);
+        _skcc_tg_line(g, "RW%s<%.*s> %.*s : register(u%d);", dim, _SKCC_STR_ARG(ct), _SKCC_STR_ARG(si->name), si->bind.hlsl_u);
         any = true;
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
-        _skcc_tg_line(g, "%.*s %.*s : register(t%d);", _SKCC_STR_ARG(_skcc_hlsl_texture_type(c, t)), _SKCC_STR_ARG(t->name), t->hlsl_t);
+        _skcc_tg_line(g, "%.*s %.*s : register(t%d);", _SKCC_STR_ARG(_skcc_hlsl_texture_type(c, t)), _SKCC_STR_ARG(t->name), t->bind.hlsl_t);
         any = true;
     }
     for (int k = 0; k < b->samplers.len; k++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[k];
         const char* type = (s->type == _SKCC_SAMPLER_TYPE_COMPARISON) ? "SamplerComparisonState" : "SamplerState";
-        _skcc_tg_line(g, "%s %.*s : register(s%d);", type, _SKCC_STR_ARG(s->name), s->hlsl_s);
+        _skcc_tg_line(g, "%s %.*s : register(s%d);", type, _SKCC_STR_ARG(s->name), s->bind.hlsl_s);
         any = true;
     }
     if (any) {
@@ -22961,27 +23053,27 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
     for (int k = 0; k < b->ubs.len; k++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_msl_def(c, ub->var)->type);
-        _skcc_sb_printf(_skcc_msl_param(c), "constant %.*s& %.*s [[buffer(%d)]]", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)), _SKCC_STR_ARG(ub->inst_name), ub->msl_buffer);
+        _skcc_sb_printf(_skcc_msl_param(c), "constant %.*s& %.*s [[buffer(%d)]]", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)), _SKCC_STR_ARG(ub->inst_name), ub->bind.msl_buffer);
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_msl_def(c, sb->var)->type);
-        _skcc_sb_printf(_skcc_msl_param(c), "%sdevice %.*s& %.*s [[buffer(%d)]]", sb->readonly ? "const " : "", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)), _SKCC_STR_ARG(sb->inst_name), sb->msl_buffer);
+        _skcc_sb_printf(_skcc_msl_param(c), "%sdevice %.*s& %.*s [[buffer(%d)]]", sb->readonly ? "const " : "", _SKCC_STR_ARG(_skcc_tg_name(g, st->id)), _SKCC_STR_ARG(sb->inst_name), sb->bind.msl_buffer);
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
-        _skcc_sb_printf(_skcc_msl_param(c), "%.*s %.*s [[texture(%d)]]", _SKCC_STR_ARG(_skcc_msl_texture_type(c, t)), _SKCC_STR_ARG(t->name), t->msl_texture);
+        _skcc_sb_printf(_skcc_msl_param(c), "%.*s %.*s [[texture(%d)]]", _SKCC_STR_ARG(_skcc_msl_texture_type(c, t)), _SKCC_STR_ARG(t->name), t->bind.msl_texture);
     }
     for (int k = 0; k < b->simgs.len; k++) {
         const _skcc_refl_simg_t* si = &b->simgs.items[k];
         const _skcc_spv_inst_t* it = _skcc_tg_pointee(g, _skcc_msl_def(c, si->var)->type);
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture2d_array" : "texture2d";
         const char* acc = si->writeonly ? "write" : _skcc_tg_deco(g, si->var, _SKCC_SPV_DECO_NON_WRITABLE, 0) ? "read" : "read_write";
-        _skcc_sb_printf(_skcc_msl_param(c), "%s<%s, access::%s> %.*s [[texture(%d)]]", dim, _skcc_msl_scalar_name(c, it->ops[0]), acc, _SKCC_STR_ARG(si->name), si->msl_texture);
+        _skcc_sb_printf(_skcc_msl_param(c), "%s<%s, access::%s> %.*s [[texture(%d)]]", dim, _skcc_msl_scalar_name(c, it->ops[0]), acc, _SKCC_STR_ARG(si->name), si->bind.msl_texture);
     }
     for (int k = 0; k < b->samplers.len; k++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[k];
-        _skcc_sb_printf(_skcc_msl_param(c), "sampler %.*s [[sampler(%d)]]", _SKCC_STR_ARG(s->name), s->msl_sampler);
+        _skcc_sb_printf(_skcc_msl_param(c), "sampler %.*s [[sampler(%d)]]", _SKCC_STR_ARG(s->name), s->bind.msl_sampler);
     }
 }
 
@@ -23094,19 +23186,19 @@ _SKCC_PRIVATE bool _skcc_spirv_vk_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_
     const _skcc_refl_bindings_t* rb = &refl->bindings;
     _skcc_spirv_vk_vk_binds_t binds = { 0 };
     for (int i = 0; i < rb->ubs.len; i++) {
-        _skcc_spirv_vk_add(a, &binds, rb->ubs.items[i].var, rb->ubs.items[i].spirv_set, rb->ubs.items[i].spirv_binding);
+        _skcc_spirv_vk_add(a, &binds, rb->ubs.items[i].var, rb->ubs.items[i].bind.spirv_set, rb->ubs.items[i].bind.spirv_binding);
     }
     for (int i = 0; i < rb->textures.len; i++) {
-        _skcc_spirv_vk_add(a, &binds, rb->textures.items[i].var, rb->textures.items[i].spirv_set, rb->textures.items[i].spirv_binding);
+        _skcc_spirv_vk_add(a, &binds, rb->textures.items[i].var, rb->textures.items[i].bind.spirv_set, rb->textures.items[i].bind.spirv_binding);
     }
     for (int i = 0; i < rb->samplers.len; i++) {
-        _skcc_spirv_vk_add(a, &binds, rb->samplers.items[i].var, rb->samplers.items[i].spirv_set, rb->samplers.items[i].spirv_binding);
+        _skcc_spirv_vk_add(a, &binds, rb->samplers.items[i].var, rb->samplers.items[i].bind.spirv_set, rb->samplers.items[i].bind.spirv_binding);
     }
     for (int i = 0; i < rb->sbufs.len; i++) {
-        _skcc_spirv_vk_add(a, &binds, rb->sbufs.items[i].var, rb->sbufs.items[i].spirv_set, rb->sbufs.items[i].spirv_binding);
+        _skcc_spirv_vk_add(a, &binds, rb->sbufs.items[i].var, rb->sbufs.items[i].bind.spirv_set, rb->sbufs.items[i].bind.spirv_binding);
     }
     for (int i = 0; i < rb->simgs.len; i++) {
-        _skcc_spirv_vk_add(a, &binds, rb->simgs.items[i].var, rb->simgs.items[i].spirv_set, rb->simgs.items[i].spirv_binding);
+        _skcc_spirv_vk_add(a, &binds, rb->simgs.items[i].var, rb->simgs.items[i].bind.spirv_set, rb->simgs.items[i].bind.spirv_binding);
     }
 
     // write the module, then patch the OpDecorate words in the stream
@@ -24257,19 +24349,19 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
     for (int k = 0; k < b->ubs.len; k++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_wgsl_def(c, ub->var)->type);
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var<uniform> %.*s : %.*s;", ub->wgsl_group, ub->wgsl_binding, _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var<uniform> %.*s : %.*s;", ub->bind.wgsl_group, ub->bind.wgsl_binding, _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
         any = true;
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_wgsl_def(c, sb->var)->type);
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var<storage, %s> %.*s : %.*s;", sb->wgsl_group, sb->wgsl_binding, sb->readonly ? "read" : "read_write", _SKCC_STR_ARG(sb->inst_name),
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var<storage, %s> %.*s : %.*s;", sb->bind.wgsl_group, sb->bind.wgsl_binding, sb->readonly ? "read" : "read_write", _SKCC_STR_ARG(sb->inst_name),
             _SKCC_STR_ARG(_skcc_tg_name(g, st->id)));
         any = true;
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %.*s;", t->wgsl_group, t->wgsl_binding, _SKCC_STR_ARG(t->name), _SKCC_STR_ARG(_skcc_wgsl_texture_type(c, t)));
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %.*s;", t->bind.wgsl_group, t->bind.wgsl_binding, _SKCC_STR_ARG(t->name), _SKCC_STR_ARG(_skcc_wgsl_texture_type(c, t)));
         any = true;
     }
     for (int k = 0; k < b->simgs.len; k++) {
@@ -24281,13 +24373,13 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
         }
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture_storage_3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture_storage_2d_array" : "texture_storage_2d";
         const char* acc = si->writeonly ? "write" : _skcc_tg_deco(g, si->var, _SKCC_SPV_DECO_NON_WRITABLE, 0) ? "read" : "read_write";
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s<%s, %s>;", si->wgsl_group, si->wgsl_binding, _SKCC_STR_ARG(si->name), dim, fmt, acc);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s<%s, %s>;", si->bind.wgsl_group, si->bind.wgsl_binding, _SKCC_STR_ARG(si->name), dim, fmt, acc);
         any = true;
     }
     for (int k = 0; k < b->samplers.len; k++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[k];
         const char* type = (s->type == _SKCC_SAMPLER_TYPE_COMPARISON) ? "sampler_comparison" : "sampler";
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s;", s->wgsl_group, s->wgsl_binding, _SKCC_STR_ARG(s->name), type);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s;", s->bind.wgsl_group, s->bind.wgsl_binding, _SKCC_STR_ARG(s->name), type);
         any = true;
     }
     if (any) {
@@ -24584,7 +24676,9 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             if (!so->ok) {
                 continue;
             }
-            so->refl_ok = _skcc_refl_stage(&so->refl, &job->arena, (f == (int)job->res.primary) ? &job->diag : &scratch, &so->mod, &so->sema, &job->res.input, i);
+            _skcc_refl_stage_res_t rs = _skcc_refl_stage(&job->arena, (f == (int)job->res.primary) ? &job->diag : &scratch, &so->mod, &so->sema, &job->res.input, i);
+            so->refl = rs.stage;
+            so->refl_ok = rs.ok;
             ok &= so->refl_ok;
         }
         _skcc_job_merge_diags(&job->diag, &scratch);
@@ -24618,7 +24712,9 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             prog_stages[i][s] = (ids[s] >= 0) ? &_skcc_job_stage_out(job, job->res.primary, ids[s])->refl : 0;
         }
     }
-    if (!_skcc_refl_programs(&job->res.refl, &job->arena, &job->diag, &job->res.input, prog_stages)) {
+    _skcc_refl_programs_res_t rp = _skcc_refl_programs(&job->arena, &job->diag, &job->res.input, prog_stages);
+    job->res.refl = rp.refl;
+    if (!rp.ok) {
         return false;
     }
     job->res.refl_ok = true;
@@ -25062,13 +25158,13 @@ _SKCC_PRIVATE void _skcc_shader_ubs(skcc_shader_t* res, const _skcc_refl_program
         out->name = _skcc_cstr(ub->name);
         out->size = (uint32_t)((ub->layout.size + 15) & ~15);
         if (f == _SKCC_FAMILY_HLSL) {
-            out->hlsl_register_b_n = (uint8_t)ub->hlsl_b;
+            out->hlsl_register_b_n = (uint8_t)ub->bind.hlsl_b;
         } else if (f == _SKCC_FAMILY_MSL) {
-            out->msl_buffer_n = (uint8_t)ub->msl_buffer;
+            out->msl_buffer_n = (uint8_t)ub->bind.msl_buffer;
         } else if (f == _SKCC_FAMILY_WGSL) {
-            out->wgsl_group0_binding_n = (uint8_t)ub->wgsl_binding;
+            out->wgsl_group0_binding_n = (uint8_t)ub->bind.wgsl_binding;
         } else if (f == _SKCC_FAMILY_SPIRV) {
-            out->spirv_set0_binding_n = (uint8_t)ub->spirv_binding;
+            out->spirv_set0_binding_n = (uint8_t)ub->bind.spirv_binding;
         } else if ((f == _SKCC_FAMILY_GLSL) && (ub->layout.num_items > 0)) {
             if (ub->flattened) {
                 out->glsl_uniforms[0].type = _skcc_flattened_uniform_type(&ub->layout.items[0]);
@@ -25101,13 +25197,13 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
         out->sample_type = _skcc_sample_type(t->sample_type);
         out->multisampled = t->multisampled;
         if (f == _SKCC_FAMILY_HLSL) {
-            out->hlsl_register_t_n = (uint8_t)t->hlsl_t;
+            out->hlsl_register_t_n = (uint8_t)t->bind.hlsl_t;
         } else if (f == _SKCC_FAMILY_MSL) {
-            out->msl_texture_n = (uint8_t)t->msl_texture;
+            out->msl_texture_n = (uint8_t)t->bind.msl_texture;
         } else if (f == _SKCC_FAMILY_WGSL) {
-            out->wgsl_group1_binding_n = (uint8_t)t->wgsl_binding;
+            out->wgsl_group1_binding_n = (uint8_t)t->bind.wgsl_binding;
         } else if (f == _SKCC_FAMILY_SPIRV) {
-            out->spirv_set1_binding_n = (uint8_t)t->spirv_binding;
+            out->spirv_set1_binding_n = (uint8_t)t->bind.spirv_binding;
         }
     }
     for (int i = 0; i < b->sbufs.len; i++) {
@@ -25120,16 +25216,16 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
         out->name = _skcc_cstr(sb->name);
         out->readonly = sb->readonly;
         if (f == _SKCC_FAMILY_HLSL) {
-            out->hlsl_register_t_n = (uint8_t)((sb->hlsl_t >= 0) ? sb->hlsl_t : 0);
-            out->hlsl_register_u_n = (uint8_t)((sb->hlsl_u >= 0) ? sb->hlsl_u : 0);
+            out->hlsl_register_t_n = (uint8_t)((sb->bind.hlsl_t >= 0) ? sb->bind.hlsl_t : 0);
+            out->hlsl_register_u_n = (uint8_t)((sb->bind.hlsl_u >= 0) ? sb->bind.hlsl_u : 0);
         } else if (f == _SKCC_FAMILY_MSL) {
-            out->msl_buffer_n = (uint8_t)sb->msl_buffer;
+            out->msl_buffer_n = (uint8_t)sb->bind.msl_buffer;
         } else if (f == _SKCC_FAMILY_WGSL) {
-            out->wgsl_group1_binding_n = (uint8_t)sb->wgsl_binding;
+            out->wgsl_group1_binding_n = (uint8_t)sb->bind.wgsl_binding;
         } else if (f == _SKCC_FAMILY_SPIRV) {
-            out->spirv_set1_binding_n = (uint8_t)sb->spirv_binding;
+            out->spirv_set1_binding_n = (uint8_t)sb->bind.spirv_binding;
         } else if (f == _SKCC_FAMILY_GLSL) {
-            out->glsl_binding_n = (uint8_t)sb->glsl_binding;
+            out->glsl_binding_n = (uint8_t)sb->bind.glsl_binding;
         }
     }
     for (int i = 0; i < b->simgs.len; i++) {
@@ -25144,15 +25240,15 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
         out->access_format = _skcc_pixel_format(si->format);
         out->writeonly = si->writeonly;
         if (f == _SKCC_FAMILY_HLSL) {
-            out->hlsl_register_u_n = (uint8_t)si->hlsl_u;
+            out->hlsl_register_u_n = (uint8_t)si->bind.hlsl_u;
         } else if (f == _SKCC_FAMILY_MSL) {
-            out->msl_texture_n = (uint8_t)si->msl_texture;
+            out->msl_texture_n = (uint8_t)si->bind.msl_texture;
         } else if (f == _SKCC_FAMILY_WGSL) {
-            out->wgsl_group1_binding_n = (uint8_t)si->wgsl_binding;
+            out->wgsl_group1_binding_n = (uint8_t)si->bind.wgsl_binding;
         } else if (f == _SKCC_FAMILY_SPIRV) {
-            out->spirv_set1_binding_n = (uint8_t)si->spirv_binding;
+            out->spirv_set1_binding_n = (uint8_t)si->bind.spirv_binding;
         } else if (f == _SKCC_FAMILY_GLSL) {
-            out->glsl_binding_n = (uint8_t)si->glsl_binding;
+            out->glsl_binding_n = (uint8_t)si->bind.glsl_binding;
         }
     }
 }
@@ -25169,13 +25265,13 @@ _SKCC_PRIVATE void _skcc_shader_samplers(skcc_shader_t* res, const _skcc_refl_bi
         out->name = _skcc_cstr(s->name);
         out->sampler_type = _skcc_sampler_type(s->type);
         if (f == _SKCC_FAMILY_HLSL) {
-            out->hlsl_register_s_n = (uint8_t)s->hlsl_s;
+            out->hlsl_register_s_n = (uint8_t)s->bind.hlsl_s;
         } else if (f == _SKCC_FAMILY_MSL) {
-            out->msl_sampler_n = (uint8_t)s->msl_sampler;
+            out->msl_sampler_n = (uint8_t)s->bind.msl_sampler;
         } else if (f == _SKCC_FAMILY_WGSL) {
-            out->wgsl_group1_binding_n = (uint8_t)s->wgsl_binding;
+            out->wgsl_group1_binding_n = (uint8_t)s->bind.wgsl_binding;
         } else if (f == _SKCC_FAMILY_SPIRV) {
-            out->spirv_set1_binding_n = (uint8_t)s->spirv_binding;
+            out->spirv_set1_binding_n = (uint8_t)s->bind.spirv_binding;
         }
     }
     for (int i = 0; i < b->pairs.len; i++) {

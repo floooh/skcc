@@ -92,7 +92,9 @@ _skcc_str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t st
     }
     for (int i = 0; i < n; i++) {
         if (p->stage_ok[i]) {
-            ok &= _skcc_refl_stage(&p->stages[i], a, &p->diag, &p->mods[i], &p->sema[i], &p->input, i);
+            _skcc_refl_stage_res_t rs = _skcc_refl_stage(a, &p->diag, &p->mods[i], &p->sema[i], &p->input, i);
+            p->stages[i] = rs.stage;
+            ok &= rs.ok;
         }
     }
     if (!ok) {
@@ -107,7 +109,9 @@ _skcc_str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t st
             ps[i][s] = (ids[s] >= 0) ? &p->stages[ids[s]] : 0;
         }
     }
-    if (!_skcc_refl_programs(&p->refl, a, &p->diag, &p->input, ps)) {
+    _skcc_refl_programs_res_t rp = _skcc_refl_programs(a, &p->diag, &p->input, ps);
+    p->refl = rp.refl;
+    if (!rp.ok) {
         return first_error(p);
     }
     if (stop == PIPE_REFLECT) {

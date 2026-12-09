@@ -415,13 +415,13 @@ static void uniform_blocks(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_sl
             out_l(g, "%.*s.layout = %s;\n", _SKCC_STR_ARG(ubn), out_enum(g, "SG_UNIFORMLAYOUT_STD140"));
             out_l(g, "%.*s.size = %d;\n", _SKCC_STR_ARG(ubn), out_roundup(ub->layout.size, 16));
             if (f == _SKCC_FAMILY_HLSL) {
-                out_l(g, "%.*s.hlsl_register_b_n = %d;\n", _SKCC_STR_ARG(ubn), ub->hlsl_b);
+                out_l(g, "%.*s.hlsl_register_b_n = %d;\n", _SKCC_STR_ARG(ubn), ub->bind.hlsl_b);
             } else if (f == _SKCC_FAMILY_MSL) {
-                out_l(g, "%.*s.msl_buffer_n = %d;\n", _SKCC_STR_ARG(ubn), ub->msl_buffer);
+                out_l(g, "%.*s.msl_buffer_n = %d;\n", _SKCC_STR_ARG(ubn), ub->bind.msl_buffer);
             } else if (f == _SKCC_FAMILY_WGSL) {
-                out_l(g, "%.*s.wgsl_group0_binding_n = %d;\n", _SKCC_STR_ARG(ubn), ub->wgsl_binding);
+                out_l(g, "%.*s.wgsl_group0_binding_n = %d;\n", _SKCC_STR_ARG(ubn), ub->bind.wgsl_binding);
             } else if (f == _SKCC_FAMILY_SPIRV) {
-                out_l(g, "%.*s.spirv_set0_binding_n = %d;\n", _SKCC_STR_ARG(ubn), ub->spirv_binding);
+                out_l(g, "%.*s.spirv_set0_binding_n = %d;\n", _SKCC_STR_ARG(ubn), ub->bind.spirv_binding);
             } else if ((f == _SKCC_FAMILY_GLSL) && (ub->layout.num_items > 0)) {
                 if (ub->flattened) {
                     out_l(g, "%.*s.glsl_uniforms[0].type = %s;\n", _SKCC_STR_ARG(ubn), out_enum(g, flattened_type(&ub->layout.items[0])));
@@ -456,13 +456,13 @@ static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t sl
             out_l(g, "%.*s.sample_type = %s;\n", _SKCC_STR_ARG(tn), out_enum(g, out_sg_sample_type(t->sample_type)));
             out_l(g, "%.*s.multisampled = %s;\n", _SKCC_STR_ARG(tn), bool_str(t->multisampled));
             if (f == _SKCC_FAMILY_HLSL) {
-                out_l(g, "%.*s.hlsl_register_t_n = %d;\n", _SKCC_STR_ARG(tn), t->hlsl_t);
+                out_l(g, "%.*s.hlsl_register_t_n = %d;\n", _SKCC_STR_ARG(tn), t->bind.hlsl_t);
             } else if (f == _SKCC_FAMILY_MSL) {
-                out_l(g, "%.*s.msl_texture_n = %d;\n", _SKCC_STR_ARG(tn), t->msl_texture);
+                out_l(g, "%.*s.msl_texture_n = %d;\n", _SKCC_STR_ARG(tn), t->bind.msl_texture);
             } else if (f == _SKCC_FAMILY_WGSL) {
-                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(tn), t->wgsl_binding);
+                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(tn), t->bind.wgsl_binding);
             } else if (f == _SKCC_FAMILY_SPIRV) {
-                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(tn), t->spirv_binding);
+                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(tn), t->bind.spirv_binding);
             }
         }
         for (int i = 0; i < b->sbufs.len; i++) {
@@ -474,20 +474,20 @@ static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t sl
             out_l(g, "%.*s.stage = %s;\n", _SKCC_STR_ARG(sbn), out_enum(g, out_stage_name(sb->stage)));
             out_l(g, "%.*s.readonly = %s;\n", _SKCC_STR_ARG(sbn), bool_str(sb->readonly));
             if (f == _SKCC_FAMILY_HLSL) {
-                if (sb->hlsl_t >= 0) {
-                    out_l(g, "%.*s.hlsl_register_t_n = %d;\n", _SKCC_STR_ARG(sbn), sb->hlsl_t);
+                if (sb->bind.hlsl_t >= 0) {
+                    out_l(g, "%.*s.hlsl_register_t_n = %d;\n", _SKCC_STR_ARG(sbn), sb->bind.hlsl_t);
                 }
-                if (sb->hlsl_u >= 0) {
-                    out_l(g, "%.*s.hlsl_register_u_n = %d;\n", _SKCC_STR_ARG(sbn), sb->hlsl_u);
+                if (sb->bind.hlsl_u >= 0) {
+                    out_l(g, "%.*s.hlsl_register_u_n = %d;\n", _SKCC_STR_ARG(sbn), sb->bind.hlsl_u);
                 }
             } else if (f == _SKCC_FAMILY_MSL) {
-                out_l(g, "%.*s.msl_buffer_n = %d;\n", _SKCC_STR_ARG(sbn), sb->msl_buffer);
+                out_l(g, "%.*s.msl_buffer_n = %d;\n", _SKCC_STR_ARG(sbn), sb->bind.msl_buffer);
             } else if (f == _SKCC_FAMILY_WGSL) {
-                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(sbn), sb->wgsl_binding);
+                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(sbn), sb->bind.wgsl_binding);
             } else if (f == _SKCC_FAMILY_SPIRV) {
-                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(sbn), sb->spirv_binding);
+                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(sbn), sb->bind.spirv_binding);
             } else if (f == _SKCC_FAMILY_GLSL) {
-                out_l(g, "%.*s.glsl_binding_n = %d;\n", _SKCC_STR_ARG(sbn), sb->glsl_binding);
+                out_l(g, "%.*s.glsl_binding_n = %d;\n", _SKCC_STR_ARG(sbn), sb->bind.glsl_binding);
             }
         }
         for (int i = 0; i < b->simgs.len; i++) {
@@ -501,15 +501,15 @@ static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t sl
             out_l(g, "%.*s.access_format = %s;\n", _SKCC_STR_ARG(sin), out_enum(g, pixel_format(si->format)));
             out_l(g, "%.*s.writeonly = %s;\n", _SKCC_STR_ARG(sin), bool_str(si->writeonly));
             if (f == _SKCC_FAMILY_HLSL) {
-                out_l(g, "%.*s.hlsl_register_u_n = %d;\n", _SKCC_STR_ARG(sin), si->hlsl_u);
+                out_l(g, "%.*s.hlsl_register_u_n = %d;\n", _SKCC_STR_ARG(sin), si->bind.hlsl_u);
             } else if (f == _SKCC_FAMILY_MSL) {
-                out_l(g, "%.*s.msl_texture_n = %d;\n", _SKCC_STR_ARG(sin), si->msl_texture);
+                out_l(g, "%.*s.msl_texture_n = %d;\n", _SKCC_STR_ARG(sin), si->bind.msl_texture);
             } else if (f == _SKCC_FAMILY_WGSL) {
-                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(sin), si->wgsl_binding);
+                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(sin), si->bind.wgsl_binding);
             } else if (f == _SKCC_FAMILY_SPIRV) {
-                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(sin), si->spirv_binding);
+                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(sin), si->bind.spirv_binding);
             } else if (f == _SKCC_FAMILY_GLSL) {
-                out_l(g, "%.*s.glsl_binding_n = %d;\n", _SKCC_STR_ARG(sin), si->glsl_binding);
+                out_l(g, "%.*s.glsl_binding_n = %d;\n", _SKCC_STR_ARG(sin), si->bind.glsl_binding);
             }
         }
     }
@@ -527,13 +527,13 @@ static void samplers(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t
             out_l(g, "%.*s.stage = %s;\n", _SKCC_STR_ARG(sn), out_enum(g, out_stage_name(s->stage)));
             out_l(g, "%.*s.sampler_type = %s;\n", _SKCC_STR_ARG(sn), out_enum(g, out_sg_sampler_type(s->type)));
             if (f == _SKCC_FAMILY_HLSL) {
-                out_l(g, "%.*s.hlsl_register_s_n = %d;\n", _SKCC_STR_ARG(sn), s->hlsl_s);
+                out_l(g, "%.*s.hlsl_register_s_n = %d;\n", _SKCC_STR_ARG(sn), s->bind.hlsl_s);
             } else if (f == _SKCC_FAMILY_MSL) {
-                out_l(g, "%.*s.msl_sampler_n = %d;\n", _SKCC_STR_ARG(sn), s->msl_sampler);
+                out_l(g, "%.*s.msl_sampler_n = %d;\n", _SKCC_STR_ARG(sn), s->bind.msl_sampler);
             } else if (f == _SKCC_FAMILY_WGSL) {
-                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(sn), s->wgsl_binding);
+                out_l(g, "%.*s.wgsl_group1_binding_n = %d;\n", _SKCC_STR_ARG(sn), s->bind.wgsl_binding);
             } else if (f == _SKCC_FAMILY_SPIRV) {
-                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(sn), s->spirv_binding);
+                out_l(g, "%.*s.spirv_set1_binding_n = %d;\n", _SKCC_STR_ARG(sn), s->bind.spirv_binding);
             }
         }
     }

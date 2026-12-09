@@ -249,8 +249,8 @@ function).
   alignment), copies of values with atomic members, interface blocks,
   storage image formats without a WGSL name, built-ins without a WGSL form
   (for example `gl_PointCoord`, `gl_SamplePosition`).
-- Bind groups and bindings come from the reflection fields `wgsl_group`
-  and `wgsl_binding` (see `06-reflection.md`). Uniform blocks
+- Bind groups and bindings come from the reflection fields `bind.wgsl_group`
+  and `bind.wgsl_binding` (see `06-reflection.md`). Uniform blocks
   `var<uniform>`, storage buffers `var<storage, read>` (readonly) or
   `var<storage, read_write>`, textures `texture_2d<f32|i32|u32>`,
   `texture_cube`, `texture_3d`, `texture_2d_array`,
@@ -300,7 +300,7 @@ Module `back/spirv_vk`, entry `spirv_vk_gen()`.
   bytes. The input is Vulkan GLSL (`gl_VertexIndex`, `gl_InstanceIndex`);
   no `SOKOL_*` family define and no option tags apply (same as sokol-shdc).
 - The `DescriptorSet` and `Binding` decorations of each resource variable
-  get `spirv_set` and `spirv_binding` from the reflection data. The writer
+  get `bind.spirv_set` and `bind.spirv_binding` from the reflection data. The writer
   patches the word stream; the stage module is shared with the other
   targets and stays unchanged. A resource without both decorations is an
   internal error.

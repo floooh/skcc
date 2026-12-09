@@ -5,7 +5,8 @@ LLM maintained.
 Module `spirv/reflect`. Input: the optimized SPIR-V module of each stage of
 a program. Output: `refl_stage_t` per stage module (`refl_stage()`) and
 `refl_t` with the programs and the merged bindings (`refl_programs()`), used
-by backends and output writers. `refl_dump()` writes the text for
+by backends and output writers. Both functions return a result struct with
+the data and `ok` (false: errors are reported). `refl_dump()` writes the text for
 `--x-stop-after reflect`.
 
 The driver reflects each stage module of each selected target family.
@@ -77,9 +78,10 @@ Assigned per stage by `slots_allocate()` (module `spirv/slots`), same as
 sokol-shdc `allocate_backend_slots()`. This module is the only place that
 knows the sokol_gfx.h binding model: the groups, sets and base numbers are
 one table (`model`) in `slots.c`. Backends and output writers read the
-slot fields of the reflection data (`hlsl_*`, `msl_*`, `wgsl_group`,
-`wgsl_binding`, `spirv_set`, `spirv_binding`, `glsl_binding`) and never
-compute bind numbers themselves.
+slot fields of the reflection data (the nested struct `bind` of each
+resource: `hlsl_*`, `msl_*`, `wgsl_group`, `wgsl_binding`, `spirv_set`,
+`spirv_binding`, `glsl_binding`) and never compute bind numbers
+themselves.
 
 | Target | Uniform block i | Texture view i | Storage buffer view i | Storage image view i | Sampler i |
 |--------|-----------------|----------------|-----------------------|----------------------|-----------|
