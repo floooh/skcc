@@ -20,7 +20,11 @@ GLSL.std.450 table (a function name per target, GLSL versions), literals
 variable walker, atomics, "not supported" errors and resource names.
 Backends keep only their own syntax. A
 backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
-`before_return`) and writes the declarations itself.
+`before_return`) and target options (`tg_opts_t`: target name, `discard`
+statement, `switch_no_fallthrough`, `array_copy`, `keep_member_names`) in
+the `tg_desc_t` of `tg_init()`, and writes the declarations itself. Lookups
+that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
+`tg_common_expr()`, `tg_constant()`, `tg_ext_call()`).
 
 - Structured control flow walker: rebuilds the statements from the merge
   instructions.
@@ -44,7 +48,7 @@ backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
     use. A load is not moved over a memory write (store, image store,
     barrier, call or other side effect).
   - Pointers (access chains) and opaque values are always written inline.
-  - With `array_copy` (MSL) array values are copied one element at a time
+  - With `opts.array_copy` (MSL) array values are copied one element at a time
     (`tg_assign`, `tg_decl_init`). The `packed` hook marks packed vector
     members; their components are written as `[k]`.
   - All other results get a temporary named `_<id>`. A temporary used in
@@ -53,7 +57,7 @@ backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
   Names that collide with target keywords, or start with `gl_`, get a `_`
   suffix. Duplicate names get a `_<id>` suffix. Interface and resource
   names never change (reflection uses them), except where a rule below
-  says so. GLSL keeps all struct member names (`keep_member_names`): they
+  says so. GLSL keeps all struct member names (`opts.keep_member_names`): they
   are valid in the input, and sokol_gfx GL finds uniform members by name.
 - `discard` and a top-level `OpUnreachable` in an entry point that returns
   an output struct (HLSL, MSL, WGSL) are followed by `return <out>;`.
@@ -68,7 +72,8 @@ backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
 
 ## GLSL (glsl410, glsl430, glsl300es, glsl310es)
 
-Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
+Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang). It
+returns the source text and `ok` (false: errors are reported).
 
 - `#version 410`, `#version 430`, `#version 300 es`, `#version 310 es`.
 - ES: `#extension` lines first (for example `GL_OES_sample_variables` when

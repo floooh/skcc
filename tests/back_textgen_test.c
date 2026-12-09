@@ -13,11 +13,10 @@ static bool reserved(_skcc_str_t s) {
 }
 
 static void textgen_init(_skcc_tg_t* g, _skcc_spv_module_t* m, _skcc_strbuf_t* sb, _skcc_diag_t* d) {
-    static const _skcc_tg_hooks_t hooks = { .reserved = reserved };
     _skcc_spv_init(m, t_arena());
     _skcc_sb_init(sb, t_arena());
     _skcc_diag_init(d, t_arena());
-    _skcc_tg_init(g, t_arena(), d, (_skcc_src_loc_t){ 0, 0, 0 }, m, sb, &hooks, 0);
+    _skcc_tg_init(g, &(_skcc_tg_desc_t){ .a = t_arena(), .d = d, .m = m, .out = sb, .hooks = { .reserved = reserved } });
 }
 
 TEST(textgen_unique) {
@@ -113,10 +112,10 @@ TEST(textgen_switch_case_to_merge) {
     _skcc_spv_inst_t* sm = find_op(m, _SKCC_SPV_OP_SELECTION_MERGE);
     T_ASSERT(sw && sm && (sw->num_ops == 4));
     sw->ops[3] = sm->ops[0];
-    _skcc_str_t out = { 0 };
-    T_ASSERT(_skcc_glsl_gen(&out, t_arena(), &tp.diag, tp.input.snippets.items[fs].loc, m, &tp.stages[fs], _SKCC_SLANG_GLSL410, 0));
-    T_HAS(out, "        case 1:\n        {\n            break;\n        }\n");
-    T_HAS(out, "default:");
+    _skcc_glsl_gen_res_t r = _skcc_glsl_gen(t_arena(), &tp.diag, tp.input.snippets.items[fs].loc, m, &tp.stages[fs], _SKCC_SLANG_GLSL410, 0);
+    T_ASSERT(r.ok);
+    T_HAS(r.src, "        case 1:\n        {\n            break;\n        }\n");
+    T_HAS(r.src, "default:");
 }
 
 TEST(textgen_loops) {
@@ -150,10 +149,9 @@ TEST(textgen_forwarding) {
 }
 
 static void init_tg(_skcc_tg_t* g, _skcc_spv_module_t* m, _skcc_strbuf_t* sb, _skcc_diag_t* d) {
-    static const _skcc_tg_hooks_t hooks = { .reserved = reserved };
     _skcc_sb_init(sb, t_arena());
     _skcc_diag_init(d, t_arena());
-    _skcc_tg_init(g, t_arena(), d, (_skcc_src_loc_t){ 0, 0, 0 }, m, sb, &hooks, 0);
+    _skcc_tg_init(g, &(_skcc_tg_desc_t){ .a = t_arena(), .d = d, .m = m, .out = sb, .hooks = { .reserved = reserved } });
 }
 
 TEST(textgen_member_names) {
@@ -169,7 +167,7 @@ TEST(textgen_member_names) {
     // reserved member names get a '_', unless the target keeps member names (GLSL)
     T_EQ_CSTR(_skcc_tg_member_name(&g, st, 0), "input_");
     T_EQ_CSTR(_skcc_tg_member_name(&g, st, 1), "_m1");
-    g.keep_member_names = true;
+    g.opts.keep_member_names = true;
     T_EQ_CSTR(_skcc_tg_member_name(&g, st, 0), "input");
 }
 
@@ -185,7 +183,7 @@ TEST(textgen_assign_array) {
     init_tg(&g, &m, &sb, &d);
     // plain assignment without array_copy
     _skcc_tg_assign(&g, _SKCC_STR("a"), a23, _SKCC_STR("b"));
-    g.array_copy = true;
+    g.opts.array_copy = true;
     _skcc_tg_assign(&g, _SKCC_STR("x"), f, _SKCC_STR("y"));
     _skcc_tg_assign(&g, _SKCC_STR("a"), a23, _SKCC_STR("b"));
     T_ASSERT(textgen_has(_skcc_sb_str(&sb), "a = b;\n"));
@@ -203,7 +201,7 @@ TEST(textgen_literals) {
     const _skcc_spv_inst_t* i32 = _skcc_spv_def(&m, _skcc_spv_type_int(&m, true));
     const _skcc_spv_inst_t* u32 = _skcc_spv_def(&m, _skcc_spv_type_int(&m, false));
     init_tg(&g, &m, &sb, &d);
-    g.target = "test";
+    g.opts.target = "test";
     static const _skcc_tg_lits_t c_like = { "", "", "(-2147483647 - 1)", "asfloat", false };
     static const _skcc_tg_lits_t wgsl = { "f", "i", "i32(-2147483648)", "bitcast<f32>", false };
     float one = 1.5f, nan_v = NAN;
