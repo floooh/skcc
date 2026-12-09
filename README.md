@@ -92,7 +92,7 @@ Library (see the comment at the top of `src/skcc.h`):
 skcc_setup(&(skcc_desc_t){ .logger.func = slog_func });
 if (skcc_compile(&(skcc_compile_desc_t){
     .source = glsl_source,
-    .slangs = SKCC_SLANG_METAL_MACOS,
+    .slangs = { .metal_macos = true },
 })) {
     sg_shader shd = sg_make_shader(skcc_shader_desc("prog", sg_query_backend()));
 } else {

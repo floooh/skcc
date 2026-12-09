@@ -100,11 +100,12 @@ static bool apply_opt(_skcc_arena_t* a, const opt_desc_t* od, _skcc_str_t val, o
         case OPT_INPUT: o->input = val; break;
         case OPT_OUTPUT: o->output = val; break;
         case OPT_SLANG: {
-            _skcc_str_t bad;
-            if (!_skcc_slang_parse_list(val, &o->slangs, &bad)) {
-                _skcc_sb_printf(err, "unknown shader language '%.*s'", _SKCC_STR_ARG(bad));
+            _skcc_slang_list_t list = _skcc_slang_parse_list(val);
+            if (!list.ok) {
+                _skcc_sb_printf(err, "unknown shader language '%.*s'", _SKCC_STR_ARG(list.bad));
                 return false;
             }
+            o->slangs = list.mask;
             break;
         }
         case OPT_FORMAT: {

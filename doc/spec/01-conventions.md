@@ -86,6 +86,18 @@ LLM maintained.
   `cli_parse()`.
 - Prefix `_` is only used for the private names of `skcc.h`.
 - Every `switch` case ends with `break;` or `return`, also the last case.
+- `skcc.h` implementation: modern C99 as in sokol-samples.
+  - Struct values with designated initializers: `T x = { .a = 1, .b = b };`,
+    `*p = (T){ .a = 1 };`, `f(&(T){ .a = 1 })`, zero: `T x = {0};`. No
+    `memset()` followed by single field assignments. `memset()` only for
+    arrays and for memory whose bytes are compared (`memcmp()`).
+  - Results are return values, also structs, not out parameters. A result
+    that can fail is a struct with the value and `bool ok`, or uses an
+    invalid value (`-1`, `NULL`, empty string). Pointer parameters are for
+    objects that the function changes (context, arena, string builder,
+    array to append to) and for large inputs.
+  - Large structs get internal structure: related fields in named nested
+    structs (for example the inputs and the results of the job).
 - Comments: short, Simplified Technical English.
 - Every file starts with the line `// LLM maintained`.
 

@@ -71,7 +71,7 @@ static bool api_has(const char* s, const char* text) {
 
 TEST(api_compile_glsl) {
     api_setup();
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true } }));
     T_EQ_INT(skcc_num_messages(), 0);
     T_EQ_INT(skcc_num_programs(), 1);
     T_EQ_CSTR(_skcc_str_from_cstr(skcc_program_name(0)), "texcube");
@@ -115,11 +115,15 @@ TEST(api_compile_glsl) {
     T_ASSERT(!skcc_shader("texcube", SKCC_SLANG_HLSL5).valid);
     T_ASSERT(!skcc_shader("other", SKCC_SLANG_GLSL410).valid);
     T_ASSERT(!skcc_shader(0, SKCC_SLANG_GLSL410).valid);
+    // out of range
+    T_ASSERT(!skcc_shader("texcube", SKCC_SLANG_NUM).valid);
+    T_ASSERT(!skcc_shader("texcube", (skcc_slang_t)-1).valid);
+    T_ASSERT(!skcc_shader("texcube", (skcc_slang_t)1000).valid);
 }
 
 TEST(api_compile_all_families) {
     api_setup();
-    uint32_t slangs = SKCC_SLANG_GLSL430 | SKCC_SLANG_HLSL5 | SKCC_SLANG_METAL_MACOS | SKCC_SLANG_WGSL | SKCC_SLANG_SPIRV_VK;
+    skcc_slangs_t slangs = { .glsl430 = true, .hlsl5 = true, .metal_macos = true, .wgsl = true, .spirv_vk = true };
     T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = slangs }));
     skcc_shader_t hlsl = skcc_shader("texcube", SKCC_SLANG_HLSL5);
     T_ASSERT(hlsl.valid);
@@ -152,17 +156,17 @@ TEST(api_compile_all_families) {
 
 TEST(api_defines_and_no_opt) {
     api_setup();
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410, .defines = { "RED" } }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true }, .defines = { "RED" } }));
     skcc_shader_t s = skcc_shader("texcube", SKCC_SLANG_GLSL410);
     T_ASSERT(api_has(s.fragment_func.source, "vec4(1.0, 0.0, 0.0, 1.0)"));
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410, .no_opt = true }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true }, .no_opt = true }));
     T_EQ_INT(skcc_num_programs(), 1);
 }
 
 TEST(api_errors) {
     api_setup();
     const char* bad = "@vs vs\nvoid main() { gl_Position = foo; }\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n";
-    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = bad, .source_path = "dir/bad.glsl", .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = bad, .source_path = "dir/bad.glsl", .slangs = { .glsl410 = true } }));
     T_ASSERT(skcc_num_messages() >= 1);
     skcc_message_t m = skcc_message(0);
     T_EQ_INT(m.type, SKCC_MESSAGETYPE_ERROR);
@@ -180,8 +184,10 @@ TEST(api_errors) {
     // no target language
     T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = api_src }));
     T_ASSERT(api_has(skcc_message(0).text, "no target shader language"));
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = false } }));
+    T_ASSERT(api_has(skcc_message(0).text, "no target shader language"));
     // no source
-    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .slangs = { .glsl410 = true } }));
     T_EQ_INT(skcc_num_messages(), 1);
     T_ASSERT(api_has(skcc_message(0).text, "no source"));
 }
@@ -195,7 +201,7 @@ TEST(api_too_many_errors) {
         _skcc_sb_printf(&sb, "    x%d = 1.0;\n", i);
     }
     _skcc_sb_puts(&sb, "    gl_Position = vec4(0.0);\n}\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
-    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = sb.buf, .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = sb.buf, .slangs = { .glsl410 = true } }));
     T_EQ_INT(skcc_num_messages(), 51);
     for (int i = 0; i < 50; i++) {
         T_EQ_INT(skcc_message(i).type, SKCC_MESSAGETYPE_ERROR);
@@ -224,23 +230,23 @@ static const char* api_ub_members_src(int num_floats) {
 TEST(api_gl_uniform_members) {
     api_setup();
     // 16 members: ok
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_ub_members_src(15), .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_ub_members_src(15), .slangs = { .glsl410 = true } }));
     skcc_shader_t s = skcc_shader("p", SKCC_SLANG_GLSL410);
     T_EQ_CSTR(_skcc_str_from_cstr(s.uniform_blocks[0].glsl_uniforms[15].glsl_name), "ub.f14");
     // 17 members: error for GLSL
     const char* src = api_ub_members_src(16);
-    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = SKCC_SLANG_GLSL300ES | SKCC_SLANG_METAL_MACOS }));
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = { .glsl300es = true, .metal_macos = true } }));
     T_EQ_INT(skcc_num_messages(), 1);
     skcc_message_t m = skcc_message(0);
     T_EQ_INT(m.line, 2);
     T_ASSERT(api_has(m.text, "uniform block 'vs_params': too many members for GLSL (17, maximum is 16)"));
     // no limit in the other languages
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = SKCC_SLANG_METAL_MACOS | SKCC_SLANG_HLSL5 | SKCC_SLANG_WGSL }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = { .metal_macos = true, .hlsl5 = true, .wgsl = true } }));
 }
 
 TEST(api_cached_results) {
     api_setup();
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410 }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true } }));
     const char* name = skcc_program_name(0);
     skcc_shader_t s0 = skcc_shader("texcube", SKCC_SLANG_GLSL410);
     // later calls return the same strings and do not allocate
@@ -275,7 +281,7 @@ TEST(api_include) {
     skcc_compile_desc_t desc = {
         .source = src,
         .source_path = "shaders/main.glsl",
-        .slangs = SKCC_SLANG_GLSL410,
+        .slangs = { .glsl410 = true },
         .include = { .func = api_include_cb, .user_data = (void*)"user" },
     };
     T_ASSERT(skcc_compile(&desc));
@@ -293,8 +299,8 @@ TEST(api_allocator) {
     api_num_allocs = 0;
     api_num_frees = 0;
     skcc_setup(&(skcc_desc_t){ .allocator = { .alloc_fn = api_alloc, .free_fn = api_free } });
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410 }));
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_METAL_MACOS }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true } }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .metal_macos = true } }));
     skcc_shutdown();
     T_ASSERT(api_num_allocs > 0);
     T_EQ_INT(api_num_frees, api_num_allocs);
@@ -303,7 +309,7 @@ TEST(api_allocator) {
 #if defined(SKCC_SOKOL_GLUE)
 TEST(api_sokol_glue) {
     api_setup();
-    uint32_t slangs = SKCC_SLANG_GLSL410 | SKCC_SLANG_GLSL430 | SKCC_SLANG_METAL_MACOS | SKCC_SLANG_SPIRV_VK;
+    skcc_slangs_t slangs = { .glsl410 = true, .glsl430 = true, .metal_macos = true, .spirv_vk = true };
     T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = slangs }));
     // GLCORE: the first slang (as the sokol-shdc header)
     const sg_shader_desc* gl = skcc_shader_desc("texcube", SG_BACKEND_GLCORE);
@@ -344,7 +350,7 @@ TEST(api_sokol_storage) {
         "void main() { uint i = gl_GlobalInvocationID.x; prt[i].pos += vec4(1.0); imageStore(img, ivec2(0), vec4(1.0)); }\n"
         "@end\n"
         "@program sim cs\n";
-    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = SKCC_SLANG_METAL_MACOS | SKCC_SLANG_GLSL430 }));
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = { .metal_macos = true, .glsl430 = true } }));
     const sg_shader_desc* d = skcc_shader_desc("sim", SG_BACKEND_METAL_MACOS);
     T_ASSERT(d && d->compute_func.source);
     T_EQ_INT(d->mtl_threads_per_threadgroup.x, 64);

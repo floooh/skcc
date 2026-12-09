@@ -43,16 +43,16 @@ static int finish(_skcc_job_t* job, int code) {
 
 // --save-intermediate-spirv: "<output>_<snippet>_<slang>.spv" for each lowered stage
 static bool save_spirv(_skcc_job_t* job, const options_t* o) {
-    if (!o->save_spirv || (o->output.len == 0) || !job->outs) {
+    if (!o->save_spirv || (o->output.len == 0) || !job->res.outs) {
         return true;
     }
     for (int f = 0; f < _SKCC_FAMILY_NUM; f++) {
-        for (int i = 0; i < job->num_snippets; i++) {
+        for (int i = 0; i < job->res.num_snippets; i++) {
             _skcc_stage_out_t* so = _skcc_job_stage_out(job, (_skcc_family_t)f, i);
             if (!so->ok) {
                 continue;
             }
-            const _skcc_input_snippet_t* s = &job->input.snippets.items[i];
+            const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
             _skcc_spv_words_t words = { 0 };
             _skcc_spv_write(&so->mod, &job->arena, &words);
             for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
@@ -72,12 +72,12 @@ static bool save_spirv(_skcc_job_t* job, const options_t* o) {
 static out_desc_t make_out_desc(const _skcc_job_t* job, const options_t* o) {
     out_desc_t d;
     memset(&d, 0, sizeof(d));
-    d.inp = &job->input;
-    d.refl = &job->refl;
+    d.inp = &job->res.input;
+    d.refl = &job->res.refl;
     d.slangs = o->slangs;
-    d.sources = job->sources;
-    d.stages = job->stages;
-    d.num_snippets = job->num_snippets;
+    d.sources = job->res.sources;
+    d.stages = job->res.stages;
+    d.num_snippets = job->res.num_snippets;
     d.output_path = o->output;
     d.module = o->module;
     d.cmdline = o->cmdline;
@@ -115,13 +115,15 @@ int driver_run(const options_t* opts) {
     _skcc_job_t job;
     _skcc_job_init(&job);
     job.diag.fmt = opts->errfmt;
-    job.path = opts->input;
-    job.read_fn = read_file;
-    job.slangs = opts->slangs;
-    job.defines = opts->defines.items;
-    job.num_defines = opts->defines.len;
-    job.no_opt = opts->no_opt;
-    job.stop_after = opts->stop_after;
+    job.desc = (_skcc_job_desc_t){
+        .path = opts->input,
+        .read_fn = read_file,
+        .slangs = opts->slangs,
+        .defines = opts->defines.items,
+        .num_defines = opts->defines.len,
+        .no_opt = opts->no_opt,
+        .stop_after = opts->stop_after,
+    };
 
     bool ok = _skcc_job_run(&job);
     ok &= save_spirv(&job, opts);
@@ -135,8 +137,8 @@ int driver_run(const options_t* opts) {
         // the bare_yaml reflection with member lists
         out_desc_t d;
         memset(&d, 0, sizeof(d));
-        d.inp = &job.input;
-        d.refl = &job.refl;
+        d.inp = &job.res.input;
+        d.refl = &job.res.refl;
         d.slangs = opts->slangs;
         d.output_path = _SKCC_STR("out");
         d.module = opts->module;
@@ -146,10 +148,10 @@ int driver_run(const options_t* opts) {
     }
     _skcc_str_t* bytecode = 0;
     if (opts->bytecode) {
-        size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(job.num_snippets, 1);
+        size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(job.res.num_snippets, 1);
         bytecode = _SKCC_ARENA_NEW_N(&job.arena, _skcc_str_t, num_src);
         _skcc_str_t tmp_dir = (opts->tmpdir.len > 0) ? opts->tmpdir : _skcc_str_path_dirname(opts->output);
-        if (!back_bytecode(bytecode, &job.arena, &job.diag, &job.input, opts->slangs, job.sources, opts->output, tmp_dir)) {
+        if (!back_bytecode(bytecode, &job.arena, &job.diag, &job.res.input, opts->slangs, job.res.sources, opts->output, tmp_dir)) {
             return finish(&job, SKCC_EXIT_USER_ERROR);
         }
     }

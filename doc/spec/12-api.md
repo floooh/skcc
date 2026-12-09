@@ -41,9 +41,10 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
   compile there are no programs.
 - All strings and pointers of a result live in the compile arena: valid
   until the next `skcc_compile()` or `skcc_shutdown()`.
-- `skcc_shader()`: the result of one program for one shader language (one
-  `SKCC_SLANG_*` bit). `valid` is false when the program is not found or
-  the language was not compiled. Made on the first call and cached per
+- `skcc_shader()`: the result of one program for one shader language
+  (`skcc_slang_t`: `SKCC_SLANG_GLSL410` ... `SKCC_SLANG_SPIRV_VK`, one
+  value, not a bit mask). `valid` is false when the program is not found,
+  the language was not compiled or the value is out of range. Made on the first call and cached per
   program and language (later calls do not allocate). `skcc_program_name()`
   does not allocate.
 - `skcc_shader_desc()`: the same data as an `sg_shader_desc`, made on the
@@ -58,7 +59,7 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 |-------|---------|
 | `source` | annotated GLSL, null-terminated; NULL is an error ("no source") |
 | `source_path` | path in messages and base directory of `@include`, default `"shader.glsl"` |
-| `slangs` | `SKCC_SLANG_*` bits; 0 is an error ("no target shader language") |
+| `slangs` | `skcc_slangs_t`, one `bool` per shader language (`.slangs = { .metal_macos = true, .wgsl = true }`); all false is an error ("no target shader language") |
 | `defines[SKCC_MAX_DEFINES]` | extra preprocessor defines (names, defined as `(1)`), as `--defines` |
 | `no_opt` | skip the optimizer, as `--x-no-opt` |
 | `include.func`, `include.user_data` | `@include` callback |

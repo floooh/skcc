@@ -44,7 +44,7 @@
         skcc_setup(&(skcc_desc_t){ .logger.func = slog_func });
         if (skcc_compile(&(skcc_compile_desc_t){
             .source = src,
-            .slangs = SKCC_SLANG_METAL_MACOS,
+            .slangs = { .metal_macos = true },
         })) {
             sg_shader shd = sg_make_shader(skcc_shader_desc("prog", sg_query_backend()));
         } else {
@@ -110,20 +110,36 @@
 extern "C" {
 #endif
 
-// target shader languages, as bits for skcc_compile_desc_t.slangs
+// one target shader language (skcc_shader())
 typedef enum skcc_slang_t {
-    SKCC_SLANG_GLSL410 = 1 << 0,
-    SKCC_SLANG_GLSL430 = 1 << 1,
-    SKCC_SLANG_GLSL300ES = 1 << 2,
-    SKCC_SLANG_GLSL310ES = 1 << 3,
-    SKCC_SLANG_HLSL4 = 1 << 4,
-    SKCC_SLANG_HLSL5 = 1 << 5,
-    SKCC_SLANG_METAL_MACOS = 1 << 6,
-    SKCC_SLANG_METAL_IOS = 1 << 7,
-    SKCC_SLANG_METAL_SIM = 1 << 8,
-    SKCC_SLANG_WGSL = 1 << 9,
-    SKCC_SLANG_SPIRV_VK = 1 << 10,
+    SKCC_SLANG_GLSL410,
+    SKCC_SLANG_GLSL430,
+    SKCC_SLANG_GLSL300ES,
+    SKCC_SLANG_GLSL310ES,
+    SKCC_SLANG_HLSL4,
+    SKCC_SLANG_HLSL5,
+    SKCC_SLANG_METAL_MACOS,
+    SKCC_SLANG_METAL_IOS,
+    SKCC_SLANG_METAL_SIM,
+    SKCC_SLANG_WGSL,
+    SKCC_SLANG_SPIRV_VK,
+    SKCC_SLANG_NUM,
 } skcc_slang_t;
+
+// the target shader languages of a compile (skcc_compile_desc_t.slangs)
+typedef struct skcc_slangs_t {
+    bool glsl410;
+    bool glsl430;
+    bool glsl300es;
+    bool glsl310es;
+    bool hlsl4;
+    bool hlsl5;
+    bool metal_macos;
+    bool metal_ios;
+    bool metal_sim;
+    bool wgsl;
+    bool spirv_vk;
+} skcc_slangs_t;
 
 enum {
     SKCC_MAX_DEFINES = 32,
@@ -180,7 +196,7 @@ typedef struct skcc_include_t {
 typedef struct skcc_compile_desc_t {
     const char* source;                 // annotated GLSL (sokol-shdc input format), null-terminated
     const char* source_path;            // path in messages and base of @include, default: "shader.glsl"
-    uint32_t slangs;                    // SKCC_SLANG_* bits, at least one
+    skcc_slangs_t slangs;               // target shader languages, at least one
     const char* defines[SKCC_MAX_DEFINES];  // extra preprocessor defines (names, defined as 1)
     bool no_opt;                        // skip the optimizer
     skcc_include_t include;             // @include callback
@@ -416,7 +432,7 @@ skcc_message_t skcc_message(int index);
 // programs of the last compile
 int skcc_num_programs(void);
 const char* skcc_program_name(int index);
-// the result for a program and one shader language (a single SKCC_SLANG_* bit)
+// the result for a program and one shader language
 skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang);
 
 #if defined(SKCC_SOKOL_GLUE)
@@ -528,7 +544,7 @@ typedef struct {
     int len;
 } _skcc_str_t;
 
-#define _SKCC_STR(lit) ((_skcc_str_t){ (lit), (int)sizeof(lit) - 1 })
+#define _SKCC_STR(lit) ((_skcc_str_t){ .ptr = (lit), .len = (int)sizeof(lit) - 1 })
 // printf helper: printf("%.*s", STR_ARG(s))
 #define _SKCC_STR_ARG(s) (s).len, (s).ptr
 
@@ -606,6 +622,13 @@ typedef enum {
 } _skcc_family_t;
 
 #define _SKCC_SLANG_BIT(s) (1u << (s))
+
+// result of _skcc_slang_parse_list()
+typedef struct {
+    bool ok;
+    uint32_t mask;      // _SKCC_SLANG_BIT() mask
+    _skcc_str_t bad;    // the unknown name when !ok
+} _skcc_slang_list_t;
 
 // >>> front/ast.h
 // ast: syntax tree nodes made by front/parse, and a text dump for tests.
@@ -2029,8 +2052,8 @@ typedef struct {
     bool refl_ok;
 } _skcc_stage_out_t;
 
+// inputs of a job
 typedef struct {
-    // input, set before _skcc_job_run()
     _skcc_str_t path;                   // root file path
     _skcc_input_read_fn read_fn;        // file reader
     void* read_user;
@@ -2039,23 +2062,43 @@ typedef struct {
     int num_defines;
     bool no_opt;
     _skcc_stop_after_t stop_after;
-    // result
-    _skcc_arena_t arena;
-    _skcc_diag_t diag;
-    _skcc_input_t input;
+} _skcc_job_desc_t;
+
+typedef struct {
+    _skcc_job_desc_t desc;              // inputs, set before _skcc_job_run()
+    _skcc_arena_t arena;                // memory of the job and its results
+    _skcc_diag_t diag;                  // messages of all phases
     _skcc_strbuf_t dump;                // dump of the stop_after phase
-    int num_snippets;
-    _skcc_stage_out_t* outs;            // [family * num_snippets + snippet]
-    _skcc_family_t primary;             // family of the reflection
-    _skcc_refl_t refl;
-    bool refl_ok;
-    // per slang and snippet, index [slang * num_snippets + snippet]
-    _skcc_str_t* sources;               // generated source (SPIR-V: the binary), len 0: none
-    const _skcc_refl_stage_t** stages;  // reflection in the slang's family
+    // results of _skcc_job_run()
+    struct {
+        _skcc_input_t input;
+        int num_snippets;
+        _skcc_stage_out_t* outs;        // [family * num_snippets + snippet]
+        _skcc_family_t primary;         // family of the reflection
+        _skcc_refl_t refl;
+        bool refl_ok;
+        // per slang and snippet, index [slang * num_snippets + snippet]
+        _skcc_str_t* sources;           // generated source (SPIR-V: the binary), len 0: none
+        const _skcc_refl_stage_t** stages;  // reflection in the slang's family
+    } res;
 } _skcc_job_t;
 
 // >>> api.h
 // api: the public functions and the conversion of the reflection to skcc_shader_t.
+
+// results of the last compile, in the job arena
+typedef struct {
+    skcc_message_t* messages;
+    int num_messages;
+    const char** prog_names;            // [program]
+    // built on demand, [program * _SKCC_SLANG_NUM + slang]
+    skcc_shader_t* shaders;
+    bool* shader_valid;
+#if defined(SKCC_SOKOL_GLUE)
+    sg_shader_desc* sg_descs;
+    bool* sg_desc_valid;
+#endif
+} _skcc_result_t;
 
 typedef struct {
     bool valid;
@@ -2063,16 +2106,7 @@ typedef struct {
     _skcc_job_t job;                    // the last compile
     const char* source;                 // root source of the last compile
     skcc_include_t include;
-    skcc_message_t* messages;
-    int num_messages;
-    // results, built on demand, [program * _SKCC_SLANG_NUM + slang]
-    const char** prog_names;            // [program]
-    skcc_shader_t* shaders;
-    bool* shader_valid;
-#if defined(SKCC_SOKOL_GLUE)
-    sg_shader_desc* sg_descs;           // [program * _SKCC_SLANG_NUM + slang], built on demand
-    bool* sg_desc_valid;
-#endif
+    _skcc_result_t res;                 // results of the last compile
 } _skcc_state_t;
 
 static _skcc_state_t _skcc;
@@ -2143,8 +2177,7 @@ _SKCC_PRIVATE size_t _skcc_arena_align_up(size_t v) {
 // chunk_size 0 selects the default
 _SKCC_PRIVATE void _skcc_arena_init(_skcc_arena_t* a, size_t chunk_size) {
     SKCC_ASSERT(a);
-    memset(a, 0, sizeof(*a));
-    a->chunk_size = (chunk_size == 0) ? _SKCC_ARENA_DEFAULT_CHUNK_SIZE : chunk_size;
+    *a = (_skcc_arena_t){ .chunk_size = (chunk_size == 0) ? _SKCC_ARENA_DEFAULT_CHUNK_SIZE : chunk_size };
 }
 
 _SKCC_PRIVATE void _skcc_arena_free(_skcc_arena_t* a) {
@@ -2162,10 +2195,7 @@ _SKCC_PRIVATE void _skcc_arena_free(_skcc_arena_t* a) {
 _SKCC_PRIVATE _skcc_arena_chunk_t* _skcc_arena_new_chunk(_skcc_arena_t* a, size_t min_size) {
     size_t size = _SKCC_MAX(a->chunk_size, min_size);
     _skcc_arena_chunk_t* c = (_skcc_arena_chunk_t*)_skcc_malloc(sizeof(_skcc_arena_chunk_t) + size);
-    c->next = a->head;
-    c->size = size;
-    c->used = 0;
-    c->last = 0;
+    *c = (_skcc_arena_chunk_t){ .next = a->head, .size = size };
     a->head = c;
     return c;
 }
@@ -2227,8 +2257,7 @@ _SKCC_PRIVATE void _skcc_arr_grow_(_skcc_arena_t* a, void* items_ptr, int* cap, 
 
 // >>> base/str.c
 _SKCC_PRIVATE _skcc_str_t _skcc_str_from_cstr(const char* s) {
-    _skcc_str_t r = { s, s ? (int)strlen(s) : 0 };
-    return r;
+    return (_skcc_str_t){ .ptr = s, .len = s ? (int)strlen(s) : 0 };
 }
 
 _SKCC_PRIVATE bool _skcc_str_eq(_skcc_str_t a, _skcc_str_t b) {
@@ -2256,8 +2285,7 @@ _SKCC_PRIVATE bool _skcc_str_ends_with(_skcc_str_t s, _skcc_str_t suffix) {
 
 _SKCC_PRIVATE _skcc_str_t _skcc_str_sub(_skcc_str_t s, int start, int len) {
     SKCC_ASSERT((start >= 0) && (len >= 0) && ((start + len) <= s.len));
-    _skcc_str_t r = { s.ptr + start, len };
-    return r;
+    return (_skcc_str_t){ .ptr = s.ptr + start, .len = len };
 }
 
 _SKCC_PRIVATE bool _skcc_str_is_space(char c) {
@@ -2302,8 +2330,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_str_dup(_skcc_arena_t* a, _skcc_str_t s) {
         memcpy(p, s.ptr, (size_t)s.len);
     }
     p[s.len] = 0;
-    _skcc_str_t r = { p, s.len };
-    return r;
+    return (_skcc_str_t){ .ptr = p, .len = s.len };
 }
 
 _SKCC_PRIVATE const char* _skcc_str_cstr(_skcc_arena_t* a, _skcc_str_t s) {
@@ -2318,8 +2345,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_str_vfmt(_skcc_arena_t* a, const char* fmt, va_l
     SKCC_ASSERT(len >= 0);
     char* p = (char*)_skcc_arena_alloc(a, (size_t)len + 1);
     vsnprintf(p, (size_t)len + 1, fmt, args);
-    _skcc_str_t r = { p, len };
-    return r;
+    return (_skcc_str_t){ .ptr = p, .len = len };
 }
 
 // printf-style, result is null-terminated
@@ -2349,8 +2375,7 @@ _SKCC_PRIVATE bool _skcc_str_is_ident(_skcc_str_t s) {
 }
 
 _SKCC_PRIVATE void _skcc_sb_init(_skcc_strbuf_t* sb, _skcc_arena_t* a) {
-    memset(sb, 0, sizeof(*sb));
-    sb->arena = a;
+    *sb = (_skcc_strbuf_t){ .arena = a };
 }
 
 _SKCC_PRIVATE void _skcc_str_sb_reserve(_skcc_strbuf_t* sb, int extra) {
@@ -2405,8 +2430,7 @@ _SKCC_PRIVATE void _skcc_sb_printf(_skcc_strbuf_t* sb, const char* fmt, ...) {
 
 _SKCC_PRIVATE _skcc_str_t _skcc_sb_str(const _skcc_strbuf_t* sb) {
     SKCC_ASSERT(sb->buf || (sb->len == 0));
-    _skcc_str_t r = { sb->buf ? sb->buf : "", sb->len };
-    return r;
+    return (_skcc_str_t){ .ptr = sb->buf ? sb->buf : "", .len = sb->len };
 }
 
 _SKCC_PRIVATE void _skcc_sb_clear(_skcc_strbuf_t* sb) {
@@ -2462,9 +2486,7 @@ _SKCC_PRIVATE int _skcc_diag_add_file(_skcc_diag_t* d, _skcc_str_t path) {
 }
 
 _SKCC_PRIVATE void _skcc_diag_init(_skcc_diag_t* d, _skcc_arena_t* a) {
-    memset(d, 0, sizeof(*d));
-    d->arena = a;
-    d->fmt = _SKCC_DIAG_FMT_GCC;
+    *d = (_skcc_diag_t){ .arena = a, .fmt = _SKCC_DIAG_FMT_GCC };
     _skcc_diag_add_file(d, _SKCC_STR("<skcc>"));
 }
 
@@ -2480,7 +2502,7 @@ _SKCC_PRIVATE void _skcc_diag_add_msg(_skcc_diag_t* d, _skcc_diag_kind_t kind, _
             return;
         }
     }
-    _skcc_diag_msg_t m = { kind, loc, _skcc_str_vfmt(d->arena, fmt, args) };
+    _skcc_diag_msg_t m = { .kind = kind, .loc = loc, .msg = _skcc_str_vfmt(d->arena, fmt, args) };
     _skcc_arr_push(d->arena, &d->msgs, m);
 }
 
@@ -2583,8 +2605,8 @@ _SKCC_PRIVATE const char* _skcc_family_name(_skcc_family_t f) {
     }
 }
 
-// parse "glsl410:hlsl5", returns false and the bad name on error
-_SKCC_PRIVATE bool _skcc_slang_parse_list(_skcc_str_t list, uint32_t* out_mask, _skcc_str_t* out_bad) {
+// parse "glsl410:hlsl5" into a slang mask, !ok and the bad name on error
+_SKCC_PRIVATE _skcc_slang_list_t _skcc_slang_parse_list(_skcc_str_t list) {
     uint32_t mask = 0;
     int start = 0;
     for (int i = 0; i <= list.len; i++) {
@@ -2592,15 +2614,13 @@ _SKCC_PRIVATE bool _skcc_slang_parse_list(_skcc_str_t list, uint32_t* out_mask, 
             _skcc_str_t name = _skcc_str_sub(list, start, i - start);
             _skcc_slang_t s = _skcc_slang_from_name(name);
             if (s == _SKCC_SLANG_NUM) {
-                *out_bad = name;
-                return false;
+                return (_skcc_slang_list_t){ .ok = false, .bad = name };
             }
             mask |= _SKCC_SLANG_BIT(s);
             start = i + 1;
         }
     }
-    *out_mask = mask;
-    return true;
+    return (_skcc_slang_list_t){ .ok = true, .mask = mask };
 }
 
 // >>> front/input.c
@@ -24211,31 +24231,30 @@ _SKCC_PRIVATE bool _skcc_back_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
 }
 
 // >>> job.c
-static const _skcc_src_loc_t _skcc_job_no_loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
+static const _skcc_src_loc_t _skcc_job_no_loc = { .file = _SKCC_DIAG_FILE_SKCC };
 
-// init the arena and diagnostics, then set the inputs
+// init the arena and diagnostics; after it, set job->desc
 _SKCC_PRIVATE void _skcc_job_init(_skcc_job_t* job) {
-    memset(job, 0, sizeof(*job));
+    *job = (_skcc_job_t){ .res = { .primary = _SKCC_FAMILY_NUM } };
     _skcc_arena_init(&job->arena, 0);
     _skcc_diag_init(&job->diag, &job->arena);
     _skcc_sb_init(&job->dump, &job->arena);
-    job->primary = _SKCC_FAMILY_NUM;
 }
 
 _SKCC_PRIVATE void _skcc_job_discard(_skcc_job_t* job) {
     _skcc_arena_free(&job->arena);
-    memset(job, 0, sizeof(*job));
+    *job = (_skcc_job_t){0};
 }
 
 _SKCC_PRIVATE _skcc_stage_out_t* _skcc_job_stage_out(_skcc_job_t* job, _skcc_family_t f, int snippet) {
-    return &job->outs[(int)f * job->num_snippets + snippet];
+    return &job->res.outs[(int)f * job->res.num_snippets + snippet];
 }
 
 _SKCC_PRIVATE bool _skcc_job_dump_phase(_skcc_job_t* job, _skcc_stop_after_t phase, int snippet, _skcc_family_t family) {
-    if (job->stop_after != phase) {
+    if (job->desc.stop_after != phase) {
         return false;
     }
-    const _skcc_input_snippet_t* s = &job->input.snippets.items[snippet];
+    const _skcc_input_snippet_t* s = &job->res.input.snippets.items[snippet];
     _skcc_sb_printf(&job->dump, "// %s %.*s (%s)\n", _skcc_snippet_kind_name(s->kind), _SKCC_STR_ARG(s->name), _skcc_family_name(family));
     return true;
 }
@@ -24244,8 +24263,8 @@ _SKCC_PRIVATE bool _skcc_job_dump_phase(_skcc_job_t* job, _skcc_stop_after_t pha
 _SKCC_PRIVATE bool _skcc_job_front(_skcc_job_t* job, int snippet, _skcc_family_t family) {
     _skcc_stage_out_t* so = _skcc_job_stage_out(job, family, snippet);
     _skcc_input_source_t src;
-    _skcc_input_assemble(&job->input, snippet, family, job->defines, job->num_defines, &job->arena, &src);
-    _skcc_token_arr_t raw = { 0 };
+    _skcc_input_assemble(&job->res.input, snippet, family, job->desc.defines, job->desc.num_defines, &job->arena, &src);
+    _skcc_token_arr_t raw = {0};
     if (!_skcc_lex_run(&job->arena, &job->diag, src.text, src.line_locs.items, src.line_locs.len, &raw)) {
         return false;
     }
@@ -24253,7 +24272,7 @@ _SKCC_PRIVATE bool _skcc_job_front(_skcc_job_t* job, int snippet, _skcc_family_t
         _skcc_lex_dump(&raw, &job->dump);
         return true;
     }
-    _skcc_token_arr_t toks = { 0 };
+    _skcc_token_arr_t toks = {0};
     if (!_skcc_pp_run(&job->arena, &job->diag, &raw, &toks)) {
         return false;
     }
@@ -24271,7 +24290,7 @@ _SKCC_PRIVATE bool _skcc_job_front(_skcc_job_t* job, int snippet, _skcc_family_t
         _skcc_ast_dump(root, &job->dump);
         return true;
     }
-    const _skcc_input_snippet_t* s = &job->input.snippets.items[snippet];
+    const _skcc_input_snippet_t* s = &job->res.input.snippets.items[snippet];
     _skcc_stage_t stage = (s->kind == _SKCC_SNIPPET_VS) ? _SKCC_STAGE_VS : (s->kind == _SKCC_SNIPPET_FS) ? _SKCC_STAGE_FS : _SKCC_STAGE_CS;
     if (!_skcc_sema_run(&so->sema, &job->arena, &job->diag, root, stage)) {
         return false;
@@ -24283,7 +24302,7 @@ _SKCC_PRIVATE bool _skcc_job_front(_skcc_job_t* job, int snippet, _skcc_family_t
     if (!_skcc_lower_run(&so->sema, &job->arena, &job->diag, &so->mod)) {
         return false;
     }
-    if ((job->stop_after != _SKCC_STOP_LOWER) && !job->no_opt) {
+    if ((job->desc.stop_after != _SKCC_STOP_LOWER) && !job->desc.no_opt) {
         _skcc_opt_run(&so->mod);
     }
     if (_skcc_job_dump_phase(job, _SKCC_STOP_LOWER, snippet, family) || _skcc_job_dump_phase(job, _SKCC_STOP_OPT, snippet, family)) {
@@ -24318,24 +24337,24 @@ _SKCC_PRIVATE bool _skcc_job_is_stage_snippet(const _skcc_input_snippet_t* s) {
 
 // run the pipeline, false on errors (messages in job->diag)
 _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
-    if (!_skcc_input_parse(&job->input, &job->arena, &job->diag, job->path, job->read_fn, job->read_user)) {
+    if (!_skcc_input_parse(&job->res.input, &job->arena, &job->diag, job->desc.path, job->desc.read_fn, job->desc.read_user)) {
         return false;
     }
-    if (job->stop_after == _SKCC_STOP_INPUT) {
-        _skcc_input_dump(&job->input, &job->dump);
+    if (job->desc.stop_after == _SKCC_STOP_INPUT) {
+        _skcc_input_dump(&job->res.input, &job->dump);
         return true;
     }
-    int n = job->num_snippets = job->input.snippets.len;
+    int n = job->res.num_snippets = job->res.input.snippets.len;
     size_t num_outs = (size_t)_SKCC_FAMILY_NUM * (size_t)_SKCC_MAX(n, 1);
-    job->outs = _SKCC_ARENA_NEW_N(&job->arena, _skcc_stage_out_t, num_outs);
+    job->res.outs = _SKCC_ARENA_NEW_N(&job->arena, _skcc_stage_out_t, num_outs);
 
     // families of the selected targets; the first one gives the reflection
     bool families[_SKCC_FAMILY_NUM] = { false };
     for (int s = 0; s < _SKCC_SLANG_NUM; s++) {
-        if (job->slangs & _SKCC_SLANG_BIT(s)) {
+        if (job->desc.slangs & _SKCC_SLANG_BIT(s)) {
             families[_skcc_slang_family((_skcc_slang_t)s)] = true;
-            if (job->primary == _SKCC_FAMILY_NUM) {
-                job->primary = _skcc_slang_family((_skcc_slang_t)s);
+            if (job->res.primary == _SKCC_FAMILY_NUM) {
+                job->res.primary = _skcc_slang_family((_skcc_slang_t)s);
             }
         }
     }
@@ -24346,7 +24365,7 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             continue;
         }
         for (int i = 0; i < n; i++) {
-            if (_skcc_job_is_stage_snippet(&job->input.snippets.items[i])) {
+            if (_skcc_job_is_stage_snippet(&job->res.input.snippets.items[i])) {
                 ok &= _skcc_job_front(job, i, (_skcc_family_t)f);
             }
         }
@@ -24354,7 +24373,7 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
     if (!ok) {
         return false;
     }
-    if ((job->stop_after >= _SKCC_STOP_LEX) && (job->stop_after <= _SKCC_STOP_OPT)) {
+    if ((job->desc.stop_after >= _SKCC_STOP_LEX) && (job->desc.stop_after <= _SKCC_STOP_OPT)) {
         return true;
     }
 
@@ -24371,7 +24390,7 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             if (!so->ok) {
                 continue;
             }
-            so->refl_ok = _skcc_refl_stage(&so->refl, &job->arena, (f == (int)job->primary) ? &job->diag : &scratch, &so->mod, &so->sema, &job->input, i);
+            so->refl_ok = _skcc_refl_stage(&so->refl, &job->arena, (f == (int)job->res.primary) ? &job->diag : &scratch, &so->mod, &so->sema, &job->res.input, i);
             ok &= so->refl_ok;
         }
         _skcc_job_merge_diags(&job->diag, &scratch);
@@ -24397,28 +24416,28 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
     }
     // programs
     typedef const _skcc_refl_stage_t* prog_stages_t[_SKCC_STAGE_NUM];
-    prog_stages_t* prog_stages = _SKCC_ARENA_NEW_N(&job->arena, prog_stages_t, _SKCC_MAX(job->input.programs.len, 1));
-    for (int i = 0; i < job->input.programs.len; i++) {
-        const _skcc_input_program_t* p = &job->input.programs.items[i];
+    prog_stages_t* prog_stages = _SKCC_ARENA_NEW_N(&job->arena, prog_stages_t, _SKCC_MAX(job->res.input.programs.len, 1));
+    for (int i = 0; i < job->res.input.programs.len; i++) {
+        const _skcc_input_program_t* p = &job->res.input.programs.items[i];
         int ids[_SKCC_STAGE_NUM] = { p->vs, p->fs, p->cs };
         for (int s = 0; s < _SKCC_STAGE_NUM; s++) {
-            prog_stages[i][s] = (ids[s] >= 0) ? &_skcc_job_stage_out(job, job->primary, ids[s])->refl : 0;
+            prog_stages[i][s] = (ids[s] >= 0) ? &_skcc_job_stage_out(job, job->res.primary, ids[s])->refl : 0;
         }
     }
-    if (!_skcc_refl_programs(&job->refl, &job->arena, &job->diag, &job->input, prog_stages)) {
+    if (!_skcc_refl_programs(&job->res.refl, &job->arena, &job->diag, &job->res.input, prog_stages)) {
         return false;
     }
-    job->refl_ok = true;
-    if (job->stop_after == _SKCC_STOP_REFLECT) {
+    job->res.refl_ok = true;
+    if (job->desc.stop_after == _SKCC_STOP_REFLECT) {
         return true;
     }
 
     // backends
     size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1);
-    job->sources = _SKCC_ARENA_NEW_N(&job->arena, _skcc_str_t, num_src);
-    job->stages = _SKCC_ARENA_NEW_N(&job->arena, const _skcc_refl_stage_t*, num_src);
+    job->res.sources = _SKCC_ARENA_NEW_N(&job->arena, _skcc_str_t, num_src);
+    job->res.stages = _SKCC_ARENA_NEW_N(&job->arena, const _skcc_refl_stage_t*, num_src);
     for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
-        if (!(job->slangs & _SKCC_SLANG_BIT(sl))) {
+        if (!(job->desc.slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }
         _skcc_family_t f = _skcc_slang_family((_skcc_slang_t)sl);
@@ -24427,9 +24446,9 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             if (!so->ok) {
                 continue;
             }
-            const _skcc_input_snippet_t* s = &job->input.snippets.items[i];
-            job->stages[sl * n + i] = &so->refl;
-            ok &= _skcc_back_gen(&job->sources[sl * n + i], &job->arena, &job->diag, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
+            const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
+            job->res.stages[sl * n + i] = &so->refl;
+            ok &= _skcc_back_gen(&job->res.sources[sl * n + i], &job->arena, &job->diag, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
         }
     }
     return ok;
@@ -24588,7 +24607,7 @@ _SKCC_PRIVATE const char* _skcc_cstr(_skcc_str_t s) {
 _SKCC_PRIVATE bool _skcc_read_file(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out_text) {
     (void)user;
     const char* text = 0;
-    if (_skcc_str_eq(path, _skcc.job.path)) {
+    if (_skcc_str_eq(path, _skcc.job.desc.path)) {
         text = _skcc.source;
     } else if (_skcc.include.func) {
         text = _skcc.include.func(_skcc_str_cstr(a, path), _skcc.include.user_data);
@@ -24601,37 +24620,53 @@ _SKCC_PRIVATE bool _skcc_read_file(void* user, _skcc_arena_t* a, _skcc_str_t pat
     return true;
 }
 
+// _SKCC_SLANG_BIT() mask of skcc_compile_desc_t.slangs
+_SKCC_PRIVATE uint32_t _skcc_slang_mask(const skcc_slangs_t* s) {
+    SKCC_ASSERT((int)SKCC_SLANG_NUM == (int)_SKCC_SLANG_NUM);
+    const bool on[_SKCC_SLANG_NUM] = {
+        [_SKCC_SLANG_GLSL410] = s->glsl410,
+        [_SKCC_SLANG_GLSL430] = s->glsl430,
+        [_SKCC_SLANG_GLSL300ES] = s->glsl300es,
+        [_SKCC_SLANG_GLSL310ES] = s->glsl310es,
+        [_SKCC_SLANG_HLSL4] = s->hlsl4,
+        [_SKCC_SLANG_HLSL5] = s->hlsl5,
+        [_SKCC_SLANG_METAL_MACOS] = s->metal_macos,
+        [_SKCC_SLANG_METAL_IOS] = s->metal_ios,
+        [_SKCC_SLANG_METAL_SIM] = s->metal_sim,
+        [_SKCC_SLANG_WGSL] = s->wgsl,
+        [_SKCC_SLANG_SPIRV_VK] = s->spirv_vk,
+    };
+    uint32_t mask = 0;
+    for (int i = 0; i < _SKCC_SLANG_NUM; i++) {
+        if (on[i]) {
+            mask |= _SKCC_SLANG_BIT(i);
+        }
+    }
+    return mask;
+}
+
 _SKCC_PRIVATE void _skcc_discard_result(void) {
     if (_skcc.has_result) {
         _skcc_job_discard(&_skcc.job);
     }
     _skcc.has_result = false;
     _skcc.source = 0;
-    _skcc.messages = 0;
-    _skcc.num_messages = 0;
-    _skcc.prog_names = 0;
-    _skcc.shaders = 0;
-    _skcc.shader_valid = 0;
-#if defined(SKCC_SOKOL_GLUE)
-    _skcc.sg_descs = 0;
-    _skcc.sg_desc_valid = 0;
-#endif
+    _skcc.res = (_skcc_result_t){0};
 }
 
 void skcc_setup(const skcc_desc_t* desc) {
     SKCC_ASSERT(desc);
     SKCC_ASSERT(!_skcc.valid);
-    memset(&_skcc, 0, sizeof(_skcc));
+    _skcc = (_skcc_state_t){ .valid = true };
     _skcc_desc = *desc;
     SKCC_ASSERT((_skcc_desc.allocator.alloc_fn && _skcc_desc.allocator.free_fn) || (!_skcc_desc.allocator.alloc_fn && !_skcc_desc.allocator.free_fn));
-    _skcc.valid = true;
 }
 
 void skcc_shutdown(void) {
     SKCC_ASSERT(_skcc.valid);
     _skcc_discard_result();
-    memset(&_skcc, 0, sizeof(_skcc));
-    memset(&_skcc_desc, 0, sizeof(_skcc_desc));
+    _skcc = (_skcc_state_t){0};
+    _skcc_desc = (skcc_desc_t){0};
 }
 
 bool skcc_isvalid(void) {
@@ -24647,20 +24682,24 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
     _skcc.has_result = true;
     _skcc.source = desc->source ? desc->source : "";
     _skcc.include = desc->include;
-    job->path = _skcc_str_from_cstr(desc->source_path ? desc->source_path : "shader.glsl");
-    job->read_fn = _skcc_read_file;
-    job->slangs = desc->slangs & ((1u << _SKCC_SLANG_NUM) - 1);
-    job->no_opt = desc->no_opt;
     _skcc_str_t* defines = _SKCC_ARENA_NEW_N(&job->arena, _skcc_str_t, SKCC_MAX_DEFINES);
+    int num_defines = 0;
     for (int i = 0; (i < SKCC_MAX_DEFINES) && desc->defines[i]; i++) {
-        defines[job->num_defines++] = _skcc_str_from_cstr(desc->defines[i]);
+        defines[num_defines++] = _skcc_str_from_cstr(desc->defines[i]);
     }
-    job->defines = defines;
+    job->desc = (_skcc_job_desc_t){
+        .path = _skcc_str_from_cstr(desc->source_path ? desc->source_path : "shader.glsl"),
+        .read_fn = _skcc_read_file,
+        .slangs = _skcc_slang_mask(&desc->slangs),
+        .defines = defines,
+        .num_defines = num_defines,
+        .no_opt = desc->no_opt,
+    };
     bool ok;
     if (!desc->source) {
         _skcc_diag_error(&job->diag, _skcc_job_no_loc, "no source (skcc_compile_desc_t.source)");
         ok = false;
-    } else if (job->slangs == 0) {
+    } else if (job->desc.slangs == 0) {
         _skcc_diag_error(&job->diag, _skcc_job_no_loc, "no target shader language (skcc_compile_desc_t.slangs)");
         ok = false;
     } else {
@@ -24670,66 +24709,67 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
     // messages; the diagnostics keep the first _SKCC_DIAG_MAX_ERRORS errors,
     // a last message tells how many there are
     const bool too_many = job->diag.num_errors > _SKCC_DIAG_MAX_ERRORS;
-    _skcc.num_messages = job->diag.msgs.len + (too_many ? 1 : 0);
-    _skcc.messages = _SKCC_ARENA_NEW_N(&job->arena, skcc_message_t, _SKCC_MAX(_skcc.num_messages, 1));
+    _skcc.res.num_messages = job->diag.msgs.len + (too_many ? 1 : 0);
+    _skcc.res.messages = _SKCC_ARENA_NEW_N(&job->arena, skcc_message_t, _SKCC_MAX(_skcc.res.num_messages, 1));
     for (int i = 0; i < job->diag.msgs.len; i++) {
         const _skcc_diag_msg_t* m = &job->diag.msgs.items[i];
-        skcc_message_t* out = &_skcc.messages[i];
-        out->type = (m->kind == _SKCC_DIAG_ERROR) ? SKCC_MESSAGETYPE_ERROR : SKCC_MESSAGETYPE_WARNING;
-        out->path = _skcc_cstr(_skcc_diag_file_path(&job->diag, m->loc.file));
-        out->line = m->loc.line;
-        out->column = m->loc.col;
-        out->text = _skcc_cstr(m->msg);
+        _skcc.res.messages[i] = (skcc_message_t){
+            .type = (m->kind == _SKCC_DIAG_ERROR) ? SKCC_MESSAGETYPE_ERROR : SKCC_MESSAGETYPE_WARNING,
+            .path = _skcc_cstr(_skcc_diag_file_path(&job->diag, m->loc.file)),
+            .line = m->loc.line,
+            .column = m->loc.col,
+            .text = _skcc_cstr(m->msg),
+        };
     }
     if (too_many) {
-        skcc_message_t* out = &_skcc.messages[_skcc.num_messages - 1];
-        out->type = SKCC_MESSAGETYPE_ERROR;
-        out->path = _skcc_cstr(job->path);
-        out->text = _skcc_cstr(_skcc_str_fmt(&job->arena, "too many errors (%d), only the first %d are listed", job->diag.num_errors, _SKCC_DIAG_MAX_ERRORS));
+        _skcc.res.messages[_skcc.res.num_messages - 1] = (skcc_message_t){
+            .type = SKCC_MESSAGETYPE_ERROR,
+            .path = _skcc_cstr(job->desc.path),
+            .text = _skcc_cstr(_skcc_str_fmt(&job->arena, "too many errors (%d), only the first %d are listed", job->diag.num_errors, _SKCC_DIAG_MAX_ERRORS)),
+        };
     }
     if (!ok) {
         // no programs in a failed compile
-        job->refl_ok = false;
-        job->sources = 0;
+        job->res.refl_ok = false;
+        job->res.sources = 0;
         return false;
     }
-    const int num_progs = job->refl.programs.len;
+    const int num_progs = job->res.refl.programs.len;
     const int n = _SKCC_MAX(num_progs, 1) * _SKCC_SLANG_NUM;
-    _skcc.prog_names = _SKCC_ARENA_NEW_N(&job->arena, const char*, _SKCC_MAX(num_progs, 1));
+    _skcc.res.prog_names = _SKCC_ARENA_NEW_N(&job->arena, const char*, _SKCC_MAX(num_progs, 1));
     for (int i = 0; i < num_progs; i++) {
-        _skcc.prog_names[i] = _skcc_cstr(job->refl.programs.items[i].name);
+        _skcc.res.prog_names[i] = _skcc_cstr(job->res.refl.programs.items[i].name);
     }
-    _skcc.shaders = _SKCC_ARENA_NEW_N(&job->arena, skcc_shader_t, n);
-    _skcc.shader_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
+    _skcc.res.shaders = _SKCC_ARENA_NEW_N(&job->arena, skcc_shader_t, n);
+    _skcc.res.shader_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
 #if defined(SKCC_SOKOL_GLUE)
-    _skcc.sg_descs = _SKCC_ARENA_NEW_N(&job->arena, sg_shader_desc, n);
-    _skcc.sg_desc_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
+    _skcc.res.sg_descs = _SKCC_ARENA_NEW_N(&job->arena, sg_shader_desc, n);
+    _skcc.res.sg_desc_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
 #endif
     return true;
 }
 
 int skcc_num_messages(void) {
     SKCC_ASSERT(_skcc.valid);
-    return _skcc.num_messages;
+    return _skcc.res.num_messages;
 }
 
 skcc_message_t skcc_message(int index) {
     SKCC_ASSERT(_skcc.valid);
-    skcc_message_t res;
-    memset(&res, 0, sizeof(res));
-    if ((index >= 0) && (index < _skcc.num_messages)) {
-        res = _skcc.messages[index];
+    skcc_message_t res = {0};
+    if ((index >= 0) && (index < _skcc.res.num_messages)) {
+        res = _skcc.res.messages[index];
     }
     return res;
 }
 
 _SKCC_PRIVATE bool _skcc_has_programs(void) {
-    return _skcc.has_result && _skcc.job.refl_ok && _skcc.job.sources;
+    return _skcc.has_result && _skcc.job.res.refl_ok && _skcc.job.res.sources;
 }
 
 int skcc_num_programs(void) {
     SKCC_ASSERT(_skcc.valid);
-    return _skcc_has_programs() ? _skcc.job.refl.programs.len : 0;
+    return _skcc_has_programs() ? _skcc.job.res.refl.programs.len : 0;
 }
 
 const char* skcc_program_name(int index) {
@@ -24737,7 +24777,7 @@ const char* skcc_program_name(int index) {
     if ((index < 0) || (index >= skcc_num_programs())) {
         return 0;
     }
-    return _skcc.prog_names[index];
+    return _skcc.res.prog_names[index];
 }
 
 // program index by name, -1 when not found
@@ -24746,21 +24786,20 @@ _SKCC_PRIVATE int _skcc_find_program(const char* prog_name) {
         return -1;
     }
     for (int i = 0; i < skcc_num_programs(); i++) {
-        if (_skcc_str_eq_cstr(_skcc.job.refl.programs.items[i].name, prog_name)) {
+        if (_skcc_str_eq_cstr(_skcc.job.res.refl.programs.items[i].name, prog_name)) {
             return i;
         }
     }
     return -1;
 }
 
-// slang index of a single SKCC_SLANG_* bit, -1 when not compiled
+// slang index of a skcc_slang_t (same order), -1 when out of range or not compiled
 _SKCC_PRIVATE int _skcc_slang_index(skcc_slang_t slang) {
-    for (int i = 0; i < _SKCC_SLANG_NUM; i++) {
-        if (((uint32_t)slang == _SKCC_SLANG_BIT(i)) && (_skcc.job.slangs & _SKCC_SLANG_BIT(i))) {
-            return i;
-        }
+    const int i = (int)slang;
+    if ((i < 0) || (i >= _SKCC_SLANG_NUM) || !(_skcc.job.desc.slangs & _SKCC_SLANG_BIT(i))) {
+        return -1;
     }
-    return -1;
+    return i;
 }
 
 _SKCC_PRIVATE void _skcc_shader_funcs(skcc_shader_t* res, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
@@ -24771,16 +24810,20 @@ _SKCC_PRIVATE void _skcc_shader_funcs(skcc_shader_t* res, const _skcc_refl_progr
         if (!st) {
             continue;
         }
-        _skcc_str_t src = job->sources[(int)sl * job->num_snippets + st->snippet];
+        _skcc_str_t src = job->res.sources[(int)sl * job->res.num_snippets + st->snippet];
         if (_skcc_slang_family(sl) == _SKCC_FAMILY_SPIRV) {
-            funcs[s]->bytecode.ptr = src.ptr;
-            funcs[s]->bytecode.size = (size_t)src.len;
+            *funcs[s] = (skcc_shader_function_t){
+                .bytecode = { .ptr = src.ptr, .size = (size_t)src.len },
+                .entry = _skcc_entry_name(sl),
+            };
         } else {
             // generated sources are null-terminated
-            funcs[s]->source = src.ptr;
-            funcs[s]->d3d11_target = _skcc_hlsl_target(sl, (_skcc_stage_t)s);
+            *funcs[s] = (skcc_shader_function_t){
+                .source = src.ptr,
+                .d3d11_target = _skcc_hlsl_target(sl, (_skcc_stage_t)s),
+                .entry = _skcc_entry_name(sl),
+            };
         }
-        funcs[s]->entry = _skcc_entry_name(sl);
     }
     if ((_skcc_slang_family(sl) == _SKCC_FAMILY_MSL) && p->stages[_SKCC_STAGE_CS]) {
         const _skcc_refl_stage_t* cs = p->stages[_SKCC_STAGE_CS];
@@ -24839,7 +24882,7 @@ _SKCC_PRIVATE void _skcc_shader_ubs(skcc_shader_t* res, const _skcc_refl_program
                 out->glsl_uniforms[0].array_count = (uint16_t)(out->size / 16);
                 out->glsl_uniforms[0].glsl_name = out->name;
             } else {
-                _skcc_str_t inst = _skcc_ub_inst_name(job->stages, job->num_snippets, p, ub, sl);
+                _skcc_str_t inst = _skcc_ub_inst_name(job->res.stages, job->res.num_snippets, p, ub, sl);
                 for (int u = 0; (u < ub->layout.num_items) && (u < SKCC_MAX_UNIFORMBLOCK_MEMBERS); u++) {
                     const _skcc_refl_type_t* it = &ub->layout.items[u];
                     out->glsl_uniforms[u].type = _skcc_uniform_type(it);
@@ -24959,8 +25002,7 @@ _SKCC_PRIVATE void _skcc_shader_samplers(skcc_shader_t* res, const _skcc_refl_bi
 
 skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
     SKCC_ASSERT(_skcc.valid);
-    skcc_shader_t res;
-    memset(&res, 0, sizeof(res));
+    skcc_shader_t res = {0};
     int pi = _skcc_find_program(prog_name);
     int si = _skcc_slang_index(slang);
     if ((pi < 0) || (si < 0)) {
@@ -24968,10 +25010,10 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
     }
     // built once: the strings are in the job arena
     const int i = pi * _SKCC_SLANG_NUM + si;
-    if (_skcc.shader_valid[i]) {
-        return _skcc.shaders[i];
+    if (_skcc.res.shader_valid[i]) {
+        return _skcc.res.shaders[i];
     }
-    const _skcc_refl_program_t* p = &_skcc.job.refl.programs.items[pi];
+    const _skcc_refl_program_t* p = &_skcc.job.res.refl.programs.items[pi];
     _skcc_slang_t sl = (_skcc_slang_t)si;
     res.valid = true;
     _skcc_shader_funcs(&res, p, sl);
@@ -24979,14 +25021,14 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
     _skcc_shader_ubs(&res, p, sl);
     _skcc_shader_views(&res, &p->bindings, sl);
     _skcc_shader_samplers(&res, &p->bindings, sl);
-    _skcc_str_t module = _skcc.job.input.module;
+    _skcc_str_t module = _skcc.job.res.input.module;
     if (module.len > 0) {
         res.label = _skcc_cstr(_skcc_str_fmt(&_skcc.job.arena, "%.*s_%.*s_shader", _SKCC_STR_ARG(module), _SKCC_STR_ARG(p->name)));
     } else {
         res.label = _skcc_cstr(_skcc_str_fmt(&_skcc.job.arena, "%.*s_shader", _SKCC_STR_ARG(p->name)));
     }
-    _skcc.shaders[i] = res;
-    _skcc.shader_valid[i] = true;
+    _skcc.res.shaders[i] = res;
+    _skcc.res.shader_valid[i] = true;
     return res;
 }
 
@@ -24994,7 +25036,7 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
 // first compiled slang for a backend (as the sokol-shdc header), -1 when none
 _SKCC_PRIVATE int _skcc_backend_slang(sg_backend backend) {
     for (int i = 0; i < _SKCC_SLANG_NUM; i++) {
-        if (!(_skcc.job.slangs & _SKCC_SLANG_BIT(i))) {
+        if (!(_skcc.job.desc.slangs & _SKCC_SLANG_BIT(i))) {
             continue;
         }
         sg_backend b;
@@ -25073,84 +25115,101 @@ _SKCC_PRIVATE sg_shader_stage _skcc_sg_stage(skcc_shader_stage_t s) {
 }
 
 _SKCC_PRIVATE sg_shader_function _skcc_sg_func(const skcc_shader_function_t* f) {
-    sg_shader_function res;
-    memset(&res, 0, sizeof(res));
-    res.source = f->source;
-    res.bytecode.ptr = f->bytecode.ptr;
-    res.bytecode.size = f->bytecode.size;
-    res.entry = f->entry;
-    res.d3d11_target = f->d3d11_target;
-    return res;
+    return (sg_shader_function){
+        .source = f->source,
+        .bytecode = { .ptr = f->bytecode.ptr, .size = f->bytecode.size },
+        .entry = f->entry,
+        .d3d11_target = f->d3d11_target,
+    };
 }
 
 // the skcc enums have the same order as the sokol_gfx enums
-_SKCC_PRIVATE void _skcc_sg_desc(sg_shader_desc* d, const skcc_shader_t* s) {
-    memset(d, 0, sizeof(*d));
-    d->vertex_func = _skcc_sg_func(&s->vertex_func);
-    d->fragment_func = _skcc_sg_func(&s->fragment_func);
-    d->compute_func = _skcc_sg_func(&s->compute_func);
+_SKCC_PRIVATE sg_shader_desc _skcc_sg_desc(const skcc_shader_t* s) {
+    sg_shader_desc d = {
+        .vertex_func = _skcc_sg_func(&s->vertex_func),
+        .fragment_func = _skcc_sg_func(&s->fragment_func),
+        .compute_func = _skcc_sg_func(&s->compute_func),
+        .mtl_threads_per_threadgroup = {
+            .x = s->mtl_threads_per_threadgroup.x,
+            .y = s->mtl_threads_per_threadgroup.y,
+            .z = s->mtl_threads_per_threadgroup.z,
+        },
+        .label = s->label,
+    };
     for (int i = 0; (i < SKCC_MAX_VERTEX_ATTRIBUTES) && (i < SG_MAX_VERTEX_ATTRIBUTES); i++) {
         const skcc_shader_vertex_attr_t* a = &s->attrs[i];
         if (!a->name) {
             continue;
         }
-        d->attrs[i].base_type = (sg_shader_attr_base_type)a->base_type;
-        d->attrs[i].glsl_name = a->glsl_name;
-        d->attrs[i].hlsl_sem_name = a->hlsl_sem_name;
-        d->attrs[i].hlsl_sem_index = a->hlsl_sem_index;
+        d.attrs[i] = (sg_shader_vertex_attr){
+            .base_type = (sg_shader_attr_base_type)a->base_type,
+            .glsl_name = a->glsl_name,
+            .hlsl_sem_name = a->hlsl_sem_name,
+            .hlsl_sem_index = a->hlsl_sem_index,
+        };
     }
     for (int i = 0; (i < SKCC_MAX_UNIFORMBLOCK_BINDSLOTS) && (i < SG_MAX_UNIFORMBLOCK_BINDSLOTS); i++) {
         const skcc_shader_uniform_block_t* ub = &s->uniform_blocks[i];
         if (ub->stage == SKCC_SHADERSTAGE_NONE) {
             continue;
         }
-        sg_shader_uniform_block* out = &d->uniform_blocks[i];
-        out->stage = _skcc_sg_stage(ub->stage);
-        out->size = ub->size;
-        out->layout = SG_UNIFORMLAYOUT_STD140;
-        out->hlsl_register_b_n = ub->hlsl_register_b_n;
-        out->msl_buffer_n = ub->msl_buffer_n;
-        out->wgsl_group0_binding_n = ub->wgsl_group0_binding_n;
-        out->spirv_set0_binding_n = ub->spirv_set0_binding_n;
+        sg_shader_uniform_block* out = &d.uniform_blocks[i];
+        *out = (sg_shader_uniform_block){
+            .stage = _skcc_sg_stage(ub->stage),
+            .size = ub->size,
+            .layout = SG_UNIFORMLAYOUT_STD140,
+            .hlsl_register_b_n = ub->hlsl_register_b_n,
+            .msl_buffer_n = ub->msl_buffer_n,
+            .wgsl_group0_binding_n = ub->wgsl_group0_binding_n,
+            .spirv_set0_binding_n = ub->spirv_set0_binding_n,
+        };
         for (int u = 0; (u < SKCC_MAX_UNIFORMBLOCK_MEMBERS) && (u < SG_MAX_UNIFORMBLOCK_MEMBERS); u++) {
-            out->glsl_uniforms[u].type = (sg_uniform_type)ub->glsl_uniforms[u].type;
-            out->glsl_uniforms[u].array_count = ub->glsl_uniforms[u].array_count;
-            out->glsl_uniforms[u].glsl_name = ub->glsl_uniforms[u].glsl_name;
+            out->glsl_uniforms[u] = (sg_glsl_shader_uniform){
+                .type = (sg_uniform_type)ub->glsl_uniforms[u].type,
+                .array_count = ub->glsl_uniforms[u].array_count,
+                .glsl_name = ub->glsl_uniforms[u].glsl_name,
+            };
         }
     }
     for (int i = 0; (i < SKCC_MAX_VIEW_BINDSLOTS) && (i < SG_MAX_VIEW_BINDSLOTS); i++) {
         const skcc_shader_view_t* v = &s->views[i];
-        sg_shader_view* out = &d->views[i];
+        sg_shader_view* out = &d.views[i];
         if (v->texture.stage != SKCC_SHADERSTAGE_NONE) {
-            out->texture.stage = _skcc_sg_stage(v->texture.stage);
-            out->texture.image_type = (sg_image_type)v->texture.image_type;
-            out->texture.sample_type = (sg_image_sample_type)v->texture.sample_type;
-            out->texture.multisampled = v->texture.multisampled;
-            out->texture.hlsl_register_t_n = v->texture.hlsl_register_t_n;
-            out->texture.msl_texture_n = v->texture.msl_texture_n;
-            out->texture.wgsl_group1_binding_n = v->texture.wgsl_group1_binding_n;
-            out->texture.spirv_set1_binding_n = v->texture.spirv_set1_binding_n;
+            out->texture = (sg_shader_texture_view){
+                .stage = _skcc_sg_stage(v->texture.stage),
+                .image_type = (sg_image_type)v->texture.image_type,
+                .sample_type = (sg_image_sample_type)v->texture.sample_type,
+                .multisampled = v->texture.multisampled,
+                .hlsl_register_t_n = v->texture.hlsl_register_t_n,
+                .msl_texture_n = v->texture.msl_texture_n,
+                .wgsl_group1_binding_n = v->texture.wgsl_group1_binding_n,
+                .spirv_set1_binding_n = v->texture.spirv_set1_binding_n,
+            };
         }
         if (v->storage_buffer.stage != SKCC_SHADERSTAGE_NONE) {
-            out->storage_buffer.stage = _skcc_sg_stage(v->storage_buffer.stage);
-            out->storage_buffer.readonly = v->storage_buffer.readonly;
-            out->storage_buffer.hlsl_register_t_n = v->storage_buffer.hlsl_register_t_n;
-            out->storage_buffer.hlsl_register_u_n = v->storage_buffer.hlsl_register_u_n;
-            out->storage_buffer.msl_buffer_n = v->storage_buffer.msl_buffer_n;
-            out->storage_buffer.wgsl_group1_binding_n = v->storage_buffer.wgsl_group1_binding_n;
-            out->storage_buffer.spirv_set1_binding_n = v->storage_buffer.spirv_set1_binding_n;
-            out->storage_buffer.glsl_binding_n = v->storage_buffer.glsl_binding_n;
+            out->storage_buffer = (sg_shader_storage_buffer_view){
+                .stage = _skcc_sg_stage(v->storage_buffer.stage),
+                .readonly = v->storage_buffer.readonly,
+                .hlsl_register_t_n = v->storage_buffer.hlsl_register_t_n,
+                .hlsl_register_u_n = v->storage_buffer.hlsl_register_u_n,
+                .msl_buffer_n = v->storage_buffer.msl_buffer_n,
+                .wgsl_group1_binding_n = v->storage_buffer.wgsl_group1_binding_n,
+                .spirv_set1_binding_n = v->storage_buffer.spirv_set1_binding_n,
+                .glsl_binding_n = v->storage_buffer.glsl_binding_n,
+            };
         }
         if (v->storage_image.stage != SKCC_SHADERSTAGE_NONE) {
-            out->storage_image.stage = _skcc_sg_stage(v->storage_image.stage);
-            out->storage_image.image_type = (sg_image_type)v->storage_image.image_type;
-            out->storage_image.access_format = _skcc_sg_pixel_format(v->storage_image.access_format);
-            out->storage_image.writeonly = v->storage_image.writeonly;
-            out->storage_image.hlsl_register_u_n = v->storage_image.hlsl_register_u_n;
-            out->storage_image.msl_texture_n = v->storage_image.msl_texture_n;
-            out->storage_image.wgsl_group1_binding_n = v->storage_image.wgsl_group1_binding_n;
-            out->storage_image.spirv_set1_binding_n = v->storage_image.spirv_set1_binding_n;
-            out->storage_image.glsl_binding_n = v->storage_image.glsl_binding_n;
+            out->storage_image = (sg_shader_storage_image_view){
+                .stage = _skcc_sg_stage(v->storage_image.stage),
+                .image_type = (sg_image_type)v->storage_image.image_type,
+                .access_format = _skcc_sg_pixel_format(v->storage_image.access_format),
+                .writeonly = v->storage_image.writeonly,
+                .hlsl_register_u_n = v->storage_image.hlsl_register_u_n,
+                .msl_texture_n = v->storage_image.msl_texture_n,
+                .wgsl_group1_binding_n = v->storage_image.wgsl_group1_binding_n,
+                .spirv_set1_binding_n = v->storage_image.spirv_set1_binding_n,
+                .glsl_binding_n = v->storage_image.glsl_binding_n,
+            };
         }
     }
     for (int i = 0; (i < SKCC_MAX_SAMPLER_BINDSLOTS) && (i < SG_MAX_SAMPLER_BINDSLOTS); i++) {
@@ -25158,43 +25217,44 @@ _SKCC_PRIVATE void _skcc_sg_desc(sg_shader_desc* d, const skcc_shader_t* s) {
         if (smp->stage == SKCC_SHADERSTAGE_NONE) {
             continue;
         }
-        d->samplers[i].stage = _skcc_sg_stage(smp->stage);
-        d->samplers[i].sampler_type = (sg_sampler_type)smp->sampler_type;
-        d->samplers[i].hlsl_register_s_n = smp->hlsl_register_s_n;
-        d->samplers[i].msl_sampler_n = smp->msl_sampler_n;
-        d->samplers[i].wgsl_group1_binding_n = smp->wgsl_group1_binding_n;
-        d->samplers[i].spirv_set1_binding_n = smp->spirv_set1_binding_n;
+        d.samplers[i] = (sg_shader_sampler){
+            .stage = _skcc_sg_stage(smp->stage),
+            .sampler_type = (sg_sampler_type)smp->sampler_type,
+            .hlsl_register_s_n = smp->hlsl_register_s_n,
+            .msl_sampler_n = smp->msl_sampler_n,
+            .wgsl_group1_binding_n = smp->wgsl_group1_binding_n,
+            .spirv_set1_binding_n = smp->spirv_set1_binding_n,
+        };
     }
     for (int i = 0; (i < SKCC_MAX_TEXTURE_SAMPLER_PAIRS) && (i < SG_MAX_TEXTURE_SAMPLER_PAIRS); i++) {
         const skcc_shader_texture_sampler_pair_t* tp = &s->texture_sampler_pairs[i];
         if (tp->stage == SKCC_SHADERSTAGE_NONE) {
             continue;
         }
-        d->texture_sampler_pairs[i].stage = _skcc_sg_stage(tp->stage);
-        d->texture_sampler_pairs[i].view_slot = tp->view_slot;
-        d->texture_sampler_pairs[i].sampler_slot = tp->sampler_slot;
-        d->texture_sampler_pairs[i].glsl_name = tp->glsl_name;
+        d.texture_sampler_pairs[i] = (sg_shader_texture_sampler_pair){
+            .stage = _skcc_sg_stage(tp->stage),
+            .view_slot = tp->view_slot,
+            .sampler_slot = tp->sampler_slot,
+            .glsl_name = tp->glsl_name,
+        };
     }
-    d->mtl_threads_per_threadgroup.x = s->mtl_threads_per_threadgroup.x;
-    d->mtl_threads_per_threadgroup.y = s->mtl_threads_per_threadgroup.y;
-    d->mtl_threads_per_threadgroup.z = s->mtl_threads_per_threadgroup.z;
-    d->label = s->label;
+    return d;
 }
 
 const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend) {
     SKCC_ASSERT(_skcc.valid);
     int pi = _skcc_find_program(prog_name);
     int si = _skcc_backend_slang(backend);
-    if ((pi < 0) || (si < 0) || !_skcc.sg_descs) {
+    if ((pi < 0) || (si < 0) || !_skcc.res.sg_descs) {
         return 0;
     }
     int i = pi * _SKCC_SLANG_NUM + si;
-    if (!_skcc.sg_desc_valid[i]) {
-        skcc_shader_t s = skcc_shader(prog_name, (skcc_slang_t)_SKCC_SLANG_BIT(si));
-        _skcc_sg_desc(&_skcc.sg_descs[i], &s);
-        _skcc.sg_desc_valid[i] = true;
+    if (!_skcc.res.sg_desc_valid[i]) {
+        skcc_shader_t s = skcc_shader(prog_name, (skcc_slang_t)si);
+        _skcc.res.sg_descs[i] = _skcc_sg_desc(&s);
+        _skcc.res.sg_desc_valid[i] = true;
     }
-    return &_skcc.sg_descs[i];
+    return &_skcc.res.sg_descs[i];
 }
 #endif // SKCC_SOKOL_GLUE
 

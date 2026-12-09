@@ -19,12 +19,13 @@ TEST(target_families) {
 }
 
 TEST(target_parse_list) {
-    uint32_t mask = 0;
-    _skcc_str_t bad;
-    T_ASSERT(_skcc_slang_parse_list(_SKCC_STR("glsl410:hlsl5:wgsl"), &mask, &bad));
-    T_EQ_INT(mask, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5) | _SKCC_SLANG_BIT(_SKCC_SLANG_WGSL));
-    T_ASSERT(!_skcc_slang_parse_list(_SKCC_STR("glsl410:bla"), &mask, &bad));
-    T_EQ_CSTR(bad, "bla");
+    _skcc_slang_list_t r = _skcc_slang_parse_list(_SKCC_STR("glsl410:hlsl5:wgsl"));
+    T_ASSERT(r.ok);
+    T_EQ_INT(r.mask, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5) | _SKCC_SLANG_BIT(_SKCC_SLANG_WGSL));
+    r = _skcc_slang_parse_list(_SKCC_STR("glsl410:bla"));
+    T_ASSERT(!r.ok);
+    T_EQ_INT(r.mask, 0);
+    T_EQ_CSTR(r.bad, "bla");
 }
 
 void suite_base_target(void) {
