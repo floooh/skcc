@@ -230,7 +230,9 @@ Rules:
   `writeonly` buffer variable or member is an error ("can't read from
   writeonly variable 'd'", "... member 'a'"); reads are all uses except the
   left side of `=`, an `out` argument and the base of `.length()`
-  (compound assignments, `++`/`--` and `inout` arguments read).
+  (compound assignments, `++`/`--` and `inout` arguments read). This is
+  stricter than glslang, which accepts compound assignments, `++`/`--` and
+  `inout` arguments on `writeonly` buffer memory (a decision, keep it).
 - Constant folding covers literals, operators (not the comma operator),
   constructors, swizzles, indexing, and the component-wise built-ins
   (`min`, `max`, `clamp`, `abs`, `sqrt`, `dot`, `cross`, `length`,
