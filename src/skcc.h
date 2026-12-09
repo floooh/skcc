@@ -100,8 +100,6 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#define SKCC_VERSION "0.1.0"
-
 #ifdef __cplusplus
 extern "C" {
 #endif

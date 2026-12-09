@@ -48,8 +48,6 @@ int main(int argc, char** argv) {
     } else if (opts.help) {
         cli_help(&msg);
         fputs(msg.buf, stdout);
-    } else if (opts.version) {
-        puts("skcc " SKCC_VERSION);
     } else {
         code = driver_run(&opts);
     }

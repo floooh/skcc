@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 typedef enum {
-    OPT_HELP, OPT_VERSION, OPT_INPUT, OPT_OUTPUT, OPT_SLANG, OPT_FORMAT, OPT_BYTECODE,
+    OPT_HELP, OPT_INPUT, OPT_OUTPUT, OPT_SLANG, OPT_FORMAT, OPT_BYTECODE,
     OPT_ERRFMT, OPT_GENVER, OPT_DUMP, OPT_IFDEF, OPT_DEFINES, OPT_MODULE, OPT_REFLECTION,
     OPT_SAVE_SPIRV, OPT_NO_LOG_CMDLINE, OPT_DEP_FILE, OPT_TMPDIR, OPT_NOIFDEF, OPT_X_STOP_AFTER, OPT_X_NO_OPT,
 } opt_id_t;
@@ -18,7 +18,6 @@ typedef struct {
 
 static const opt_desc_t opt_descs[] = {
     { OPT_HELP, "h", "help", false, "print this help text" },
-    { OPT_VERSION, 0, "version", false, "print the version" },
     { OPT_INPUT, "i", "input", true, "input source file" },
     { OPT_OUTPUT, "o", "output", true, "output file (or file prefix for bare formats)" },
     { OPT_SLANG, "l", "slang", true, "target languages, ':' separated (glsl410:glsl430:glsl300es:glsl310es:hlsl4:hlsl5:metal_macos:metal_ios:metal_sim:wgsl:spirv_vk)" },
@@ -83,7 +82,6 @@ static void split_colon(_skcc_arena_t* a, _skcc_str_t s, str_arr_t* out) {
 static bool apply_opt(_skcc_arena_t* a, const opt_desc_t* od, _skcc_str_t val, options_t* o, _skcc_strbuf_t* err) {
     switch (od->id) {
         case OPT_HELP: o->help = true; break;
-        case OPT_VERSION: o->version = true; break;
         case OPT_INPUT: o->input = val; break;
         case OPT_OUTPUT: o->output = val; break;
         case OPT_SLANG: {
@@ -217,7 +215,7 @@ bool cli_parse(_skcc_arena_t* a, int argc, const char* const* argv, options_t* o
             return false;
         }
     }
-    if (out->help || out->version) {
+    if (out->help) {
         return true;
     }
     // as sokol-shdc: one HLSL and one desktop GLSL version at most
@@ -251,7 +249,7 @@ bool cli_parse(_skcc_arena_t* a, int argc, const char* const* argv, options_t* o
 }
 
 void cli_help(_skcc_strbuf_t* sb) {
-    _skcc_sb_puts(sb, "skcc " SKCC_VERSION ": shader cross-compiler for sokol_gfx.h\n\n");
+    _skcc_sb_puts(sb, "skcc: shader cross-compiler for sokol_gfx.h\n\n");
     _skcc_sb_puts(sb, "usage: skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]\n\n");
     for (int i = 0; i < _SKCC_COUNTOF(opt_descs); i++) {
         const opt_desc_t* od = &opt_descs[i];

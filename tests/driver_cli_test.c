@@ -86,7 +86,7 @@ TEST(cli_help_text) {
     _skcc_sb_init(&sb, t_arena());
     cli_help(&sb);
     T_ASSERT(sb.len > 100);
-    T_ASSERT(_skcc_str_starts_with(_skcc_sb_str(&sb), _SKCC_STR("skcc ")));
+    T_ASSERT(_skcc_str_starts_with(_skcc_sb_str(&sb), _SKCC_STR("skcc: ")));
 }
 
 void suite_driver_cli(void) {

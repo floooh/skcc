@@ -28,7 +28,6 @@ typedef _SKCC_ARR(_skcc_str_t) str_arr_t;
 
 typedef struct {
     bool help;
-    bool version;
     _skcc_str_t input;
     _skcc_str_t output;
     uint32_t slangs;            // _SKCC_SLANG_BIT() mask
