@@ -11161,11 +11161,12 @@ _SKCC_PRIVATE int _skcc_spv_op_result_kind(uint16_t op) {
 // --- module, ids, lists ---
 
 _SKCC_PRIVATE void _skcc_spv_init(_skcc_spv_module_t* m, _skcc_arena_t* a) {
-    memset(m, 0, sizeof(*m));
-    m->arena = a;
-    m->version = _SKCC_SPV_VERSION_1_0;
-    m->generator = _SKCC_SPV_GENERATOR;
-    m->bound = 1;
+    *m = (_skcc_spv_module_t){
+        .arena = a,
+        .version = _SKCC_SPV_VERSION_1_0,
+        .generator = _SKCC_SPV_GENERATOR,
+        .bound = 1,
+    };
     _skcc_arr_push(a, &m->defs, (_skcc_spv_inst_t*)0);
 }
 
@@ -11182,14 +11183,18 @@ _SKCC_PRIVATE _skcc_spv_inst_t* _skcc_spv_def(const _skcc_spv_module_t* m, uint3
 // instructions and lists
 _SKCC_PRIVATE _skcc_spv_inst_t* _skcc_spv_new_inst(_skcc_spv_module_t* m, uint16_t op, uint32_t type, uint32_t id, const uint32_t* ops, int num_ops) {
     _skcc_spv_inst_t* inst = _SKCC_ARENA_NEW(m->arena, _skcc_spv_inst_t);
-    inst->op = op;
-    inst->type = type;
-    inst->id = id;
-    inst->num_ops = num_ops;
+    uint32_t* inst_ops = 0;
     if (num_ops > 0) {
-        inst->ops = _SKCC_ARENA_NEW_N(m->arena, uint32_t, num_ops);
-        memcpy(inst->ops, ops, sizeof(uint32_t) * (size_t)num_ops);
+        inst_ops = _SKCC_ARENA_NEW_N(m->arena, uint32_t, num_ops);
+        memcpy(inst_ops, ops, sizeof(uint32_t) * (size_t)num_ops);
     }
+    *inst = (_skcc_spv_inst_t){
+        .op = op,
+        .type = type,
+        .id = id,
+        .num_ops = num_ops,
+        .ops = inst_ops,
+    };
     if (id != 0) {
         SKCC_ASSERT(id < (uint32_t)m->defs.len);
         m->defs.items[id] = inst;
@@ -11276,7 +11281,7 @@ _SKCC_PRIVATE void _skcc_spv_capability(_skcc_spv_module_t* m, _skcc_spv_capabil
 
 _SKCC_PRIVATE uint32_t _skcc_spv_glsl_ext(_skcc_spv_module_t* m) {
     if (m->glsl_ext == 0) {
-        _skcc_spv_words_t w = { 0 };
+        _skcc_spv_words_t w = {0};
         _skcc_spv_put_str(m->arena, &w, _SKCC_STR("GLSL.std.450"));
         m->glsl_ext = _skcc_spv_new_id(m);
         _skcc_spv_add(m, _SKCC_SPV_SEC_EXT_INST_IMPORT, _SKCC_SPV_OP_EXT_INST_IMPORT, 0, m->glsl_ext, w.items, w.len);
@@ -11288,14 +11293,14 @@ _SKCC_PRIVATE void _skcc_spv_name(_skcc_spv_module_t* m, uint32_t id, _skcc_str_
     if (name.len == 0) {
         return;
     }
-    _skcc_spv_words_t w = { 0 };
+    _skcc_spv_words_t w = {0};
     _skcc_arr_push(m->arena, &w, id);
     _skcc_spv_put_str(m->arena, &w, name);
     _skcc_spv_add(m, _SKCC_SPV_SEC_DEBUG, _SKCC_SPV_OP_NAME, 0, 0, w.items, w.len);
 }
 
 _SKCC_PRIVATE void _skcc_spv_member_name(_skcc_spv_module_t* m, uint32_t id, int member, _skcc_str_t name) {
-    _skcc_spv_words_t w = { 0 };
+    _skcc_spv_words_t w = {0};
     _skcc_arr_push(m->arena, &w, id);
     _skcc_arr_push(m->arena, &w, (uint32_t)member);
     _skcc_spv_put_str(m->arena, &w, name);
@@ -11427,8 +11432,10 @@ _SKCC_PRIVATE uint32_t _skcc_spv_global_var(_skcc_spv_module_t* m, uint32_t ptr_
 _SKCC_PRIVATE _skcc_spv_func_t* _skcc_spv_func_new(_skcc_spv_module_t* m, uint32_t ret_type, uint32_t func_type, uint32_t id) {
     _skcc_spv_func_t* f = _SKCC_ARENA_NEW(m->arena, _skcc_spv_func_t);
     uint32_t ops[2] = { 0, func_type };
-    f->def = _skcc_spv_new_inst(m, _SKCC_SPV_OP_FUNCTION, ret_type, id, ops, 2);
-    f->prev = m->last_func;
+    *f = (_skcc_spv_func_t){
+        .prev = m->last_func,
+        .def = _skcc_spv_new_inst(m, _SKCC_SPV_OP_FUNCTION, ret_type, id, ops, 2),
+    };
     if (m->last_func) {
         m->last_func->next = f;
     } else {
@@ -11446,8 +11453,7 @@ _SKCC_PRIVATE uint32_t _skcc_spv_func_param(_skcc_spv_module_t* m, _skcc_spv_fun
 
 _SKCC_PRIVATE _skcc_spv_block_t* _skcc_spv_block_new(_skcc_spv_module_t* m, _skcc_spv_func_t* f, uint32_t label) {
     _skcc_spv_block_t* b = _SKCC_ARENA_NEW(m->arena, _skcc_spv_block_t);
-    b->label = label;
-    b->prev = f->last;
+    *b = (_skcc_spv_block_t){ .prev = f->last, .label = label };
     if (f->last) {
         f->last->next = b;
     } else {
@@ -11796,34 +11802,34 @@ _SKCC_PRIVATE void _skcc_spv_put_enum(_skcc_strbuf_t* sb, const _skcc_spv_enum_n
     _skcc_sb_printf(sb, " %u", v);
 }
 
-_SKCC_PRIVATE void _skcc_spv_put_const(const _skcc_spv_module_t* m, _skcc_strbuf_t* sb, const _skcc_spv_inst_t* inst, int* k) {
+// constant value at operand k, returns the next operand index
+_SKCC_PRIVATE int _skcc_spv_put_const(const _skcc_spv_module_t* m, _skcc_strbuf_t* sb, const _skcc_spv_inst_t* inst, int k) {
     const _skcc_spv_inst_t* t = _skcc_spv_def(m, inst->type);
-    if (t && (t->op == _SKCC_SPV_OP_TYPE_FLOAT) && (t->ops[0] == 64) && (*k + 1 < inst->num_ops)) {
-        uint64_t bits = (uint64_t)inst->ops[*k] | ((uint64_t)inst->ops[*k + 1] << 32);
+    if (t && (t->op == _SKCC_SPV_OP_TYPE_FLOAT) && (t->ops[0] == 64) && (k + 1 < inst->num_ops)) {
+        uint64_t bits = (uint64_t)inst->ops[k] | ((uint64_t)inst->ops[k + 1] << 32);
         double d;
         memcpy(&d, &bits, 8);
         _skcc_sb_printf(sb, " %.17g", d);
-        *k += 2;
+        return k + 2;
     } else if (t && (t->op == _SKCC_SPV_OP_TYPE_FLOAT)) {
         float f;
-        memcpy(&f, &inst->ops[*k], 4);
+        memcpy(&f, &inst->ops[k], 4);
         _skcc_sb_printf(sb, " %.9g", (double)f);
-        *k += 1;
     } else if (t && (t->op == _SKCC_SPV_OP_TYPE_INT) && (t->ops[1] == 1)) {
-        _skcc_sb_printf(sb, " %d", (int32_t)inst->ops[*k]);
-        *k += 1;
+        _skcc_sb_printf(sb, " %d", (int32_t)inst->ops[k]);
     } else {
-        _skcc_sb_printf(sb, " %u", inst->ops[*k]);
-        *k += 1;
+        _skcc_sb_printf(sb, " %u", inst->ops[k]);
     }
+    return k + 1;
 }
 
-_SKCC_PRIVATE void _skcc_spv_put_image_ops(_skcc_strbuf_t* sb, const _skcc_spv_inst_t* inst, int* k) {
-    if (*k >= inst->num_ops) {
-        return;
+// image operands from operand k to the end, returns the next operand index
+_SKCC_PRIVATE int _skcc_spv_put_image_ops(_skcc_strbuf_t* sb, const _skcc_spv_inst_t* inst, int k) {
+    if (k >= inst->num_ops) {
+        return k;
     }
     static const char* bits[] = { "Bias", "Lod", "Grad", "ConstOffset", "Offset", "ConstOffsets", "Sample", "MinLod" };
-    uint32_t mask = inst->ops[(*k)++];
+    uint32_t mask = inst->ops[k++];
     _skcc_sb_putc(sb, ' ');
     bool first = true;
     for (int b = 0; b < 8; b++) {
@@ -11832,9 +11838,10 @@ _SKCC_PRIVATE void _skcc_spv_put_image_ops(_skcc_strbuf_t* sb, const _skcc_spv_i
             first = false;
         }
     }
-    for (; *k < inst->num_ops; (*k)++) {
-        _skcc_sb_printf(sb, " %%%u", inst->ops[*k]);
+    for (; k < inst->num_ops; k++) {
+        _skcc_sb_printf(sb, " %%%u", inst->ops[k]);
     }
+    return k;
 }
 
 _SKCC_PRIVATE void _skcc_spv_dump_inst(const _skcc_spv_module_t* m, _skcc_strbuf_t* sb, uint16_t op, const _skcc_spv_inst_t* inst) {
@@ -11931,11 +11938,11 @@ _SKCC_PRIVATE void _skcc_spv_dump_inst(const _skcc_spv_module_t* m, _skcc_strbuf
                 }
                 break;
             case 'o':
-                _skcc_spv_put_image_ops(sb, inst, &k);
+                k = _skcc_spv_put_image_ops(sb, inst, k);
                 break;
             case 'L':
                 while (k < inst->num_ops) {
-                    _skcc_spv_put_const(m, sb, inst, &k);
+                    k = _skcc_spv_put_const(m, sb, inst, k);
                 }
                 break;
             case 'g':
@@ -12043,15 +12050,20 @@ typedef struct {
     _SKCC_ARR(_skcc_lower_tentry_t) tcache;
     _SKCC_ARR(_skcc_lower_var_t) vars;            // by sym id
     _SKCC_ARR(int) preds;             // by label id: number of branches to the label
-    _SKCC_ARR(uint32_t) iface;
     _SKCC_ARR(_skcc_lower_global_init_t) inits;
-    _SKCC_ARR(_skcc_lower_target_t) targets;
-    bool used_loc[2][256];      // explicit locations: inputs, outputs
     uint32_t wg_size;           // gl_WorkGroupSize spec constant, 0: none
+    // stage inputs and outputs
+    struct {
+        _SKCC_ARR(uint32_t) vars;       // interface variables of the entry point
+        bool used_loc[2][256];          // explicit locations: inputs, outputs
+    } iface;
     // current function
-    _skcc_spv_func_t* fn;
-    _skcc_spv_block_t* blk;           // NULL: the code is unreachable
-    _skcc_spv_list_t fvars;           // function variables, go to the first block
+    struct {
+        _skcc_spv_func_t* func;
+        _skcc_spv_block_t* blk;               // NULL: the code is unreachable
+        _skcc_spv_list_t vars;                // function variables, go to the first block
+        _SKCC_ARR(_skcc_lower_target_t) targets;  // break and continue targets
+    } cur;
     bool ok;
 } _skcc_lower_lw_t;
 
@@ -12065,12 +12077,22 @@ typedef struct {
     uint8_t rule;
     bool rm;
     uint32_t format;
-    int num_idx;
-    uint32_t idx[_SKCC_LOWER_MAX_CHAIN];
-    int last_member;            // literal of the last index when it is a struct member, -1
-    int swz_len;
-    uint8_t swz[4];
+    struct {
+        int num;
+        uint32_t idx[_SKCC_LOWER_MAX_CHAIN];
+        int last_member;        // literal of the last index when it is a struct member, -1
+    } chain;
+    struct {
+        int len;                // 0: no swizzle
+        uint8_t comps[4];
+    } swz;
 } _skcc_lower_lval_t;
+
+// result of _skcc_lower_lval()
+typedef struct {
+    bool ok;                    // false: the expression is not an l-value
+    _skcc_lower_lval_t lv;
+} _skcc_lower_lval_res_t;
 
 _SKCC_PRIVATE void _skcc_lower_error(_skcc_lower_lw_t* l, _skcc_src_loc_t loc, const char* fmt, const char* arg) {
     _skcc_diag_error(l->d, loc, fmt, arg);
@@ -12079,8 +12101,7 @@ _SKCC_PRIVATE void _skcc_lower_error(_skcc_lower_lw_t* l, _skcc_src_loc_t loc, c
 
 _SKCC_PRIVATE _skcc_lower_var_t* _skcc_lower_var(_skcc_lower_lw_t* l, const _skcc_sym_t* s) {
     while (l->vars.len <= s->id) {
-        _skcc_lower_var_t v;
-        memset(&v, 0, sizeof(v));
+        _skcc_lower_var_t v = {0};
         _skcc_arr_push(l->a, &l->vars, v);
     }
     return &l->vars.items[s->id];
@@ -12091,15 +12112,15 @@ _SKCC_PRIVATE _skcc_lower_var_t* _skcc_lower_var(_skcc_lower_lw_t* l, const _skc
 #define _SKCC_LOWER_OPS(...) (const uint32_t[]){ __VA_ARGS__ }, (int)(sizeof((uint32_t[]){ __VA_ARGS__ }) / sizeof(uint32_t))
 
 _SKCC_PRIVATE uint32_t _skcc_lower_emit(_skcc_lower_lw_t* l, uint16_t op, uint32_t type, const uint32_t* ops, int n) {
-    SKCC_ASSERT(l->blk);
+    SKCC_ASSERT(l->cur.blk);
     uint32_t id = _skcc_spv_new_id(l->m);
-    _skcc_spv_emit(l->m, l->blk, op, type, id, ops, n);
+    _skcc_spv_emit(l->m, l->cur.blk, op, type, id, ops, n);
     return id;
 }
 
 _SKCC_PRIVATE void _skcc_lower_emit0(_skcc_lower_lw_t* l, uint16_t op, const uint32_t* ops, int n) {
-    SKCC_ASSERT(l->blk);
-    _skcc_spv_emit(l->m, l->blk, op, 0, 0, ops, n);
+    SKCC_ASSERT(l->cur.blk);
+    _skcc_spv_emit(l->m, l->cur.blk, op, 0, 0, ops, n);
 }
 
 _SKCC_PRIVATE uint32_t _skcc_lower_ext(_skcc_lower_lw_t* l, uint32_t type, _skcc_spv_glsl_t inst, const uint32_t* args, int n) {
@@ -12120,7 +12141,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_new_label(_skcc_lower_lw_t* l) {
 }
 
 _SKCC_PRIVATE void _skcc_lower_begin(_skcc_lower_lw_t* l, uint32_t label) {
-    l->blk = _skcc_spv_block_new(l->m, l->fn, label);
+    l->cur.blk = _skcc_spv_block_new(l->m, l->cur.func, label);
 }
 
 // a merge block that nothing branches to only has OpUnreachable
@@ -12128,15 +12149,15 @@ _SKCC_PRIVATE void _skcc_lower_begin_merge(_skcc_lower_lw_t* l, uint32_t label) 
     _skcc_lower_begin(l, label);
     if (l->preds.items[label] == 0) {
         _skcc_lower_emit0(l, _SKCC_SPV_OP_UNREACHABLE, 0, 0);
-        l->blk = 0;
+        l->cur.blk = 0;
     }
 }
 
 _SKCC_PRIVATE void _skcc_lower_branch(_skcc_lower_lw_t* l, uint32_t target) {
-    if (l->blk) {
+    if (l->cur.blk) {
         _skcc_lower_emit0(l, _SKCC_SPV_OP_BRANCH, _SKCC_LOWER_OPS(target));
         l->preds.items[target]++;
-        l->blk = 0;
+        l->cur.blk = 0;
     }
 }
 
@@ -12144,7 +12165,7 @@ _SKCC_PRIVATE void _skcc_lower_branch_cond(_skcc_lower_lw_t* l, uint32_t cond, u
     _skcc_lower_emit0(l, _SKCC_SPV_OP_BRANCH_CONDITIONAL, _SKCC_LOWER_OPS(cond, t, f));
     l->preds.items[t]++;
     l->preds.items[f]++;
-    l->blk = 0;
+    l->cur.blk = 0;
 }
 
 // --- types ---
@@ -12368,7 +12389,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_ty_full(_skcc_lower_lw_t* l, const _skcc_type
         SKCC_ASSERT(t->kind == _SKCC_TYPE_STRUCT);
         id = _skcc_lower_struct_type(l, t, rule, rm);
     }
-    _skcc_lower_tentry_t e = { t, rule, rm, format, id };
+    _skcc_lower_tentry_t e = { .t = t, .rule = rule, .rm = rm, .format = format, .id = id };
     _skcc_arr_push(l->a, &l->tcache, e);
     return id;
 }
@@ -12433,6 +12454,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_const_of(_skcc_lower_lw_t* l, const _skcc_con
 }
 
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_lower_num_val(_skcc_type_kind_t k, double d) {
+    // memset: also the bytes that the set member does not cover are zero
     _skcc_scalar_val_t v;
     memset(&v, 0, sizeof(v));
     switch (k) {
@@ -12512,7 +12534,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_component(_skcc_lower_lw_t* l, uint32_t v, co
 _SKCC_PRIVATE uint32_t _skcc_lower_local_var(_skcc_lower_lw_t* l, uint32_t type, _skcc_str_t name) {
     uint32_t id = _skcc_spv_new_id(l->m);
     uint32_t sc = _SKCC_SPV_SC_FUNCTION;
-    _skcc_spv_list_append(&l->fvars, _skcc_spv_new_inst(l->m, _SKCC_SPV_OP_VARIABLE, _skcc_lower_ptr_type(l, _SKCC_SPV_SC_FUNCTION, type), id, &sc, 1));
+    _skcc_spv_list_append(&l->cur.vars, _skcc_spv_new_inst(l->m, _SKCC_SPV_OP_VARIABLE, _skcc_lower_ptr_type(l, _SKCC_SPV_SC_FUNCTION, type), id, &sc, 1));
     if (name.len > 0) {
         _skcc_spv_name(l->m, id, name);
     }
@@ -12603,15 +12625,15 @@ _SKCC_PRIVATE uint32_t _skcc_lower_convert(_skcc_lower_lw_t* l, uint32_t v, cons
 // --- l-values ---
 
 _SKCC_PRIVATE uint32_t _skcc_lower_lval_ptr(_skcc_lower_lw_t* l, const _skcc_lower_lval_t* lv) {
-    if (lv->num_idx == 0) {
+    if (lv->chain.num == 0) {
         return lv->base;
     }
     uint32_t ops[1 + _SKCC_LOWER_MAX_CHAIN] = { lv->base };
-    for (int i = 0; i < lv->num_idx; i++) {
-        ops[1 + i] = lv->idx[i];
+    for (int i = 0; i < lv->chain.num; i++) {
+        ops[1 + i] = lv->chain.idx[i];
     }
     uint32_t pt = _skcc_lower_ptr_type(l, lv->sc, _skcc_lower_ty_full(l, lv->t, lv->rule, lv->rm, lv->format));
-    return _skcc_lower_emit(l, _SKCC_SPV_OP_ACCESS_CHAIN, pt, ops, 1 + lv->num_idx);
+    return _skcc_lower_emit(l, _SKCC_SPV_OP_ACCESS_CHAIN, pt, ops, 1 + lv->chain.num);
 }
 
 _SKCC_PRIVATE uint32_t _skcc_lower_lval_load(_skcc_lower_lw_t* l, const _skcc_lower_lval_t* lv) {
@@ -12620,8 +12642,8 @@ _SKCC_PRIVATE uint32_t _skcc_lower_lval_load(_skcc_lower_lw_t* l, const _skcc_lo
     }
     uint32_t v = _skcc_lower_load(l, _skcc_lower_ty_full(l, lv->t, lv->rule, lv->rm, lv->format), _skcc_lower_lval_ptr(l, lv));
     v = _skcc_lower_convert_layout(l, v, lv->t, lv->rule, lv->rm, false);
-    if (lv->swz_len > 0) {
-        v = _skcc_lower_swizzle_value(l, v, lv->t, lv->swz, lv->swz_len);
+    if (lv->swz.len > 0) {
+        v = _skcc_lower_swizzle_value(l, v, lv->t, lv->swz.comps, lv->swz.len);
     }
     return v;
 }
@@ -12632,14 +12654,14 @@ _SKCC_PRIVATE void _skcc_lower_lval_store(_skcc_lower_lw_t* l, const _skcc_lower
         return;
     }
     uint32_t ptr = _skcc_lower_lval_ptr(l, lv);
-    if (lv->swz_len > 0) {
+    if (lv->swz.len > 0) {
         uint32_t full = _skcc_lower_convert_layout(l, _skcc_lower_load(l, _skcc_lower_ty_full(l, lv->t, lv->rule, lv->rm, 0), ptr), lv->t, lv->rule, lv->rm, false);
         uint32_t ops[6] = { full, v };
         int n = lv->t->count;
         for (int i = 0; i < n; i++) {
             ops[2 + i] = (uint32_t)i;
-            for (int k = 0; k < lv->swz_len; k++) {
-                if (lv->swz[k] == i) {
+            for (int k = 0; k < lv->swz.len; k++) {
+                if (lv->swz.comps[k] == i) {
                     ops[2 + i] = (uint32_t)(n + k);
                 }
             }
@@ -12650,18 +12672,17 @@ _SKCC_PRIVATE void _skcc_lower_lval_store(_skcc_lower_lw_t* l, const _skcc_lower
 }
 
 _SKCC_PRIVATE void _skcc_lower_lval_push(_skcc_lower_lw_t* l, _skcc_lower_lval_t* lv, uint32_t idx, _skcc_src_loc_t loc) {
-    if (lv->num_idx >= _SKCC_LOWER_MAX_CHAIN) {
+    if (lv->chain.num >= _SKCC_LOWER_MAX_CHAIN) {
         _skcc_lower_error(l, loc, "%s", "access chain is too long");
         return;
     }
-    lv->idx[lv->num_idx++] = idx;
-    lv->last_member = -1;
+    lv->chain.idx[lv->chain.num++] = idx;
+    lv->chain.last_member = -1;
 }
 
-_SKCC_PRIVATE void _skcc_lower_lval_of_value(_skcc_lower_lval_t* lv, uint32_t v) {
-    memset(lv, 0, sizeof(*lv));
-    lv->is_value = true;
-    lv->value = v;
+// l-value that is not addressable, only holds the value v
+_SKCC_PRIVATE _skcc_lower_lval_t _skcc_lower_lval_of_value(uint32_t v) {
+    return (_skcc_lower_lval_t){ .is_value = true, .value = v };
 }
 
 // forward declaration (recursion)
@@ -12669,132 +12690,140 @@ _SKCC_PRIVATE uint32_t _skcc_lower_expr(_skcc_lower_lw_t* l, _skcc_ast_node_t* n
 
 // index into a value: constant indices extract, dynamic ones go through
 // a temporary variable (vectors: OpVectorExtractDynamic)
-_SKCC_PRIVATE void _skcc_lower_index_value(_skcc_lower_lw_t* l, _skcc_ast_node_t* n, uint32_t v, _skcc_lower_lval_t* out) {
+_SKCC_PRIVATE _skcc_lower_lval_t _skcc_lower_index_value(_skcc_lower_lw_t* l, _skcc_ast_node_t* n, uint32_t v) {
     const _skcc_type_t* ta = n->a->ty;
     const _skcc_type_t* rt = n->ty;
     if (n->b->cval && (n->b->constness == _SKCC_AST_CONST_FULL)) {
-        _skcc_lower_lval_of_value(out, _skcc_lower_extract(l, _skcc_lower_ty(l, rt), v, n->b->cval->v[0].i));
-        return;
+        return _skcc_lower_lval_of_value(_skcc_lower_extract(l, _skcc_lower_ty(l, rt), v, n->b->cval->v[0].i));
     }
     uint32_t idx = _skcc_lower_expr(l, n->b);
     if (_skcc_types_is_vector(ta)) {
-        _skcc_lower_lval_of_value(out, _skcc_lower_emit(l, _SKCC_SPV_OP_VECTOR_EXTRACT_DYNAMIC, _skcc_lower_ty(l, rt), _SKCC_LOWER_OPS(v, idx)));
-        return;
+        return _skcc_lower_lval_of_value(_skcc_lower_emit(l, _SKCC_SPV_OP_VECTOR_EXTRACT_DYNAMIC, _skcc_lower_ty(l, rt), _SKCC_LOWER_OPS(v, idx)));
     }
     uint32_t tmp = _skcc_lower_local_var(l, _skcc_lower_ty(l, ta), _SKCC_STR(""));
     _skcc_lower_store(l, tmp, v);
-    memset(out, 0, sizeof(*out));
-    out->base = tmp;
-    out->sc = _SKCC_SPV_SC_FUNCTION;
-    out->t = rt;
-    out->last_member = -1;
-    out->idx[out->num_idx++] = idx;
+    return (_skcc_lower_lval_t){
+        .base = tmp,
+        .sc = _SKCC_SPV_SC_FUNCTION,
+        .t = rt,
+        .chain = { .num = 1, .idx = { idx }, .last_member = -1 },
+    };
 }
 
-_SKCC_PRIVATE bool _skcc_lower_lval(_skcc_lower_lw_t* l, _skcc_ast_node_t* n, _skcc_lower_lval_t* out) {
+_SKCC_PRIVATE _skcc_lower_lval_res_t _skcc_lower_lval(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
     switch (n->kind) {
         case _SKCC_AST_IDENT: {
             _skcc_sym_t* s = n->sym;
-            memset(out, 0, sizeof(*out));
-            out->last_member = -1;
             if (s->block) {
                 _skcc_lower_var_t* bv = _skcc_lower_var(l, s->block);
-                out->base = bv->ptr;
-                out->sc = bv->sc;
-                out->rule = bv->rule;
                 const _skcc_type_t* bt = s->block->type;
-                out->rm = (out->rule != _SKCC_LOWER_RULE_NONE) && bt->members[s->member].row_major;
-                out->t = s->type;
-                out->idx[out->num_idx++] = _skcc_spv_const_int(l->m, s->member);
-                out->last_member = s->member;
-                return true;
+                uint32_t idx = _skcc_spv_const_int(l->m, s->member);
+                return (_skcc_lower_lval_res_t){
+                    .ok = true,
+                    .lv = {
+                        .base = bv->ptr,
+                        .sc = bv->sc,
+                        .rule = bv->rule,
+                        .rm = (bv->rule != _SKCC_LOWER_RULE_NONE) && bt->members[s->member].row_major,
+                        .t = s->type,
+                        .chain = { .num = 1, .idx = { idx }, .last_member = s->member },
+                    },
+                };
             }
             _skcc_lower_var_t* v = _skcc_lower_var(l, s);
             if (v->ptr == 0) {
-                return false;
+                return (_skcc_lower_lval_res_t){0};
             }
-            out->base = v->ptr;
-            out->sc = v->sc;
-            out->rule = v->rule;
-            out->format = v->format;
-            out->t = s->type;
-            return true;
+            return (_skcc_lower_lval_res_t){
+                .ok = true,
+                .lv = {
+                    .base = v->ptr,
+                    .sc = v->sc,
+                    .rule = v->rule,
+                    .format = v->format,
+                    .t = s->type,
+                    .chain = { .last_member = -1 },
+                },
+            };
         }
         case _SKCC_AST_INDEX: {
-            _skcc_lower_lval_t base;
-            if (!_skcc_lower_lval(l, n->a, &base)) {
-                _skcc_lower_index_value(l, n, _skcc_lower_expr(l, n->a), out);
-                return true;
+            _skcc_lower_lval_res_t base = _skcc_lower_lval(l, n->a);
+            if (!base.ok) {
+                return (_skcc_lower_lval_res_t){ .ok = true, .lv = _skcc_lower_index_value(l, n, _skcc_lower_expr(l, n->a)) };
             }
-            if (base.is_value) {
-                _skcc_lower_index_value(l, n, base.value, out);
-                return true;
+            if (base.lv.is_value) {
+                return (_skcc_lower_lval_res_t){ .ok = true, .lv = _skcc_lower_index_value(l, n, base.lv.value) };
             }
-            if (base.swz_len > 0) {
+            if (base.lv.swz.len > 0) {
                 if (n->b->cval && (n->b->constness == _SKCC_AST_CONST_FULL)) {
                     int k = n->b->cval->v[0].i;
-                    *out = base;
-                    out->swz_len = 0;
-                    out->t = n->ty;
-                    _skcc_lower_lval_push(l, out, _skcc_spv_const_int(l->m, base.swz[k]), n->loc);
-                    return true;
+                    _skcc_lower_lval_t lv = base.lv;
+                    lv.swz.len = 0;
+                    lv.t = n->ty;
+                    _skcc_lower_lval_push(l, &lv, _skcc_spv_const_int(l->m, base.lv.swz.comps[k]), n->loc);
+                    return (_skcc_lower_lval_res_t){ .ok = true, .lv = lv };
                 }
-                _skcc_lower_index_value(l, n, _skcc_lower_lval_load(l, &base), out);
-                return true;
+                return (_skcc_lower_lval_res_t){ .ok = true, .lv = _skcc_lower_index_value(l, n, _skcc_lower_lval_load(l, &base.lv)) };
             }
-            *out = base;
+            _skcc_lower_lval_t lv = base.lv;
             uint32_t idx = _skcc_lower_expr(l, n->b);
-            out->t = n->ty;
-            _skcc_lower_lval_push(l, out, idx, n->loc);
-            return true;
+            lv.t = n->ty;
+            _skcc_lower_lval_push(l, &lv, idx, n->loc);
+            return (_skcc_lower_lval_res_t){ .ok = true, .lv = lv };
         }
         case _SKCC_AST_FIELD: {
-            _skcc_lower_lval_t base;
-            bool ok = _skcc_lower_lval(l, n->a, &base);
-            if (!ok || base.is_value) {
-                uint32_t v = ok ? base.value : _skcc_lower_expr(l, n->a);
+            _skcc_lower_lval_res_t base = _skcc_lower_lval(l, n->a);
+            if (!base.ok || base.lv.is_value) {
+                uint32_t v = base.ok ? base.lv.value : _skcc_lower_expr(l, n->a);
                 if (n->member >= 0) {
-                    _skcc_lower_lval_of_value(out, _skcc_lower_extract(l, _skcc_lower_ty(l, n->ty), v, n->member));
-                } else {
-                    _skcc_lower_lval_of_value(out, _skcc_lower_swizzle_value(l, v, n->a->ty, n->swizzle, n->swizzle_len));
+                    return (_skcc_lower_lval_res_t){ .ok = true, .lv = _skcc_lower_lval_of_value(_skcc_lower_extract(l, _skcc_lower_ty(l, n->ty), v, n->member)) };
                 }
-                return true;
+                return (_skcc_lower_lval_res_t){ .ok = true, .lv = _skcc_lower_lval_of_value(_skcc_lower_swizzle_value(l, v, n->a->ty, n->swizzle, n->swizzle_len)) };
             }
-            *out = base;
+            _skcc_lower_lval_t lv = base.lv;
             if (n->member >= 0) {
-                const _skcc_type_t* st = base.t;
-                if (st->is_block && (base.rule != _SKCC_LOWER_RULE_NONE)) {
-                    out->rm = st->members[n->member].row_major;
+                const _skcc_type_t* st = base.lv.t;
+                if (st->is_block && (base.lv.rule != _SKCC_LOWER_RULE_NONE)) {
+                    lv.rm = st->members[n->member].row_major;
                 }
-                out->t = n->ty;
-                _skcc_lower_lval_push(l, out, _skcc_spv_const_int(l->m, n->member), n->loc);
-                out->last_member = n->member;
-                return true;
+                lv.t = n->ty;
+                _skcc_lower_lval_push(l, &lv, _skcc_spv_const_int(l->m, n->member), n->loc);
+                lv.chain.last_member = n->member;
+                return (_skcc_lower_lval_res_t){ .ok = true, .lv = lv };
             }
-            uint8_t swz[4] = { 0 };
+            uint8_t swz[4] = {0};
             for (int i = 0; i < n->swizzle_len; i++) {
-                swz[i] = (base.swz_len > 0) ? base.swz[n->swizzle[i]] : n->swizzle[i];
+                swz[i] = (base.lv.swz.len > 0) ? base.lv.swz.comps[n->swizzle[i]] : n->swizzle[i];
             }
-            if (_skcc_types_is_scalar(base.t)) {
+            if (_skcc_types_is_scalar(base.lv.t)) {
                 // 'f.x' is 'f' itself; longer swizzles of a scalar are values
                 if (n->swizzle_len > 1) {
-                    _skcc_lower_lval_of_value(out, _skcc_lower_swizzle_value(l, _skcc_lower_lval_load(l, &base), base.t, swz, n->swizzle_len));
+                    lv = _skcc_lower_lval_of_value(_skcc_lower_swizzle_value(l, _skcc_lower_lval_load(l, &base.lv), base.lv.t, swz, n->swizzle_len));
                 }
-                return true;
+                return (_skcc_lower_lval_res_t){ .ok = true, .lv = lv };
             }
-            out->swz_len = 0;
+            lv.swz.len = 0;
             if (n->swizzle_len == 1) {
-                out->t = n->ty;
-                _skcc_lower_lval_push(l, out, _skcc_spv_const_int(l->m, swz[0]), n->loc);
+                lv.t = n->ty;
+                _skcc_lower_lval_push(l, &lv, _skcc_spv_const_int(l->m, swz[0]), n->loc);
             } else {
-                out->swz_len = n->swizzle_len;
-                memcpy(out->swz, swz, 4);
+                lv.swz.len = n->swizzle_len;
+                memcpy(lv.swz.comps, swz, 4);
             }
-            return true;
+            return (_skcc_lower_lval_res_t){ .ok = true, .lv = lv };
         }
         default:
-            return false;
+            return (_skcc_lower_lval_res_t){0};
     }
+}
+
+// l-value of an expression that has one (sema checked it)
+_SKCC_PRIVATE _skcc_lower_lval_t _skcc_lower_lval_of(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
+    _skcc_lower_lval_res_t r = _skcc_lower_lval(l, n);
+    if (!r.ok) {
+        SKCC_ASSERT_UNREACHABLE();
+    }
+    return r.lv;
 }
 
 // --- operators ---
@@ -13024,10 +13053,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_unary(_skcc_lower_lw_t* l, _skcc_ast_node_t* 
             return _skcc_lower_emit(l, _SKCC_SPV_OP_NOT, _skcc_lower_ty(l, t), _SKCC_LOWER_OPS(_skcc_lower_expr(l, n->a)));
         case _SKCC_TOK_INC:
         case _SKCC_TOK_DEC: {
-            _skcc_lower_lval_t lv;
-            if (!_skcc_lower_lval(l, n->a, &lv)) {
-                SKCC_ASSERT_UNREACHABLE();
-            }
+            _skcc_lower_lval_t lv = _skcc_lower_lval_of(l, n->a);
             uint32_t old = _skcc_lower_lval_load(l, &lv);
             const _skcc_type_t* st = _skcc_types_scalar(l->ts, _skcc_types_base(t));
             uint32_t one = _skcc_lower_const_scalar(l, st->kind, _skcc_lower_num_val(st->kind, 1));
@@ -13057,10 +13083,7 @@ _SKCC_PRIVATE int _skcc_lower_compound_base_op(int op) {
 }
 
 _SKCC_PRIVATE uint32_t _skcc_lower_assign(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
-    _skcc_lower_lval_t lv;
-    if (!_skcc_lower_lval(l, n->a, &lv)) {
-        SKCC_ASSERT_UNREACHABLE();
-    }
+    _skcc_lower_lval_t lv = _skcc_lower_lval_of(l, n->a);
     uint32_t v = 0;
     if (n->op == _SKCC_TOK_ASSIGN) {
         v = _skcc_lower_expr(l, n->b);
@@ -13166,18 +13189,18 @@ _SKCC_PRIVATE uint32_t _skcc_lower_user_call(_skcc_lower_lw_t* l, _skcc_ast_node
         uint32_t q = f->fn.param_quals[i];
         tmps[i] = 0;
         if (_skcc_types_contains_opaque(pt)) {
-            if (!_skcc_lower_lval(l, arg, &lvs[i]) || lvs[i].is_value || (lvs[i].swz_len > 0)) {
+            _skcc_lower_lval_res_t r = _skcc_lower_lval(l, arg);
+            if (!r.ok || r.lv.is_value || (r.lv.swz.len > 0)) {
                 _skcc_lower_error(l, arg->loc, "%s", "opaque arguments must be variables (a sampler constructor must appear at the point of use)");
                 return 0;
             }
+            lvs[i] = r.lv;
             ops[1 + i] = _skcc_lower_lval_ptr(l, &lvs[i]);
             continue;
         }
         tmps[i] = _skcc_lower_local_var(l, _skcc_lower_ty(l, pt), _SKCC_STR("param"));
         if (q & (_SKCC_QUAL_OUT | _SKCC_QUAL_INOUT)) {
-            if (!_skcc_lower_lval(l, arg, &lvs[i])) {
-                SKCC_ASSERT_UNREACHABLE();
-            }
+            lvs[i] = _skcc_lower_lval_of(l, arg);
             if (q & _SKCC_QUAL_INOUT) {
                 _skcc_lower_store(l, tmps[i], _skcc_lower_lval_load(l, &lvs[i]));
             }
@@ -13198,22 +13221,26 @@ _SKCC_PRIVATE uint32_t _skcc_lower_user_call(_skcc_lower_lw_t* l, _skcc_ast_node
 }
 
 _SKCC_PRIVATE void _skcc_lower_store_out(_skcc_lower_lw_t* l, _skcc_ast_node_t* arg, uint32_t v, const _skcc_type_t* vt) {
-    _skcc_lower_lval_t lv;
-    if (!_skcc_lower_lval(l, arg, &lv)) {
-        SKCC_ASSERT_UNREACHABLE();
-    }
+    _skcc_lower_lval_t lv = _skcc_lower_lval_of(l, arg);
     _skcc_lower_lval_store(l, &lv, _skcc_lower_convert(l, v, vt, arg->ty), arg->loc);
 }
 
+// result of _skcc_lower_arg_ptr()
+typedef struct {
+    uint32_t ptr;               // 0: error
+    _skcc_lower_lval_t lv;
+} _skcc_lower_arg_ptr_t;
+
 // pointer of an l-value argument (atomics, interpolation, image atomics)
-_SKCC_PRIVATE uint32_t _skcc_lower_arg_ptr(_skcc_lower_lw_t* l, _skcc_ast_node_t* arg, _skcc_lower_lval_t* lv) {
-    if (!_skcc_lower_lval(l, arg, lv) || lv->is_value) {
+_SKCC_PRIVATE _skcc_lower_arg_ptr_t _skcc_lower_arg_ptr(_skcc_lower_lw_t* l, _skcc_ast_node_t* arg) {
+    _skcc_lower_lval_res_t r = _skcc_lower_lval(l, arg);
+    if (!r.ok || r.lv.is_value) {
         _skcc_lower_error(l, arg->loc, "%s", "argument must be a variable");
-        return 0;
+        return (_skcc_lower_arg_ptr_t){0};
     }
-    _skcc_lower_lval_t whole = *lv;
-    whole.swz_len = 0;
-    return _skcc_lower_lval_ptr(l, &whole);
+    _skcc_lower_lval_t whole = r.lv;
+    whole.swz.len = 0;
+    return (_skcc_lower_arg_ptr_t){ .ptr = _skcc_lower_lval_ptr(l, &whole), .lv = r.lv };
 }
 
 typedef struct {
@@ -13344,7 +13371,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_texture_call(_skcc_lower_lw_t* l, _skcc_ast_n
     int na = n->list.len;
     const _skcc_type_t* st = args[0]->ty;
     SKCC_ASSERT(na <= _SKCC_LOWER_MAX_ARGS);
-    uint32_t v[_SKCC_LOWER_MAX_ARGS] = { 0 };
+    uint32_t v[_SKCC_LOWER_MAX_ARGS] = {0};
     for (int i = 1; i < na; i++) {
         v[i] = _skcc_lower_expr(l, args[i]);
     }
@@ -13354,8 +13381,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_texture_call(_skcc_lower_lw_t* l, _skcc_ast_n
     bool fs = (l->s->stage == _SKCC_STAGE_FS);
     bool shadow = st->opaque.shadow;
     bool cube_array_shadow = shadow && (st->opaque.dim == _SKCC_DIM_CUBE) && st->opaque.arrayed;
-    _skcc_lower_imgops_t io;
-    memset(&io, 0, sizeof(io));
+    _skcc_lower_imgops_t io = {0};
     uint32_t image = 0;
     if ((fn == _SKCC_BI_TEXELFETCH) || (fn == _SKCC_BI_TEXELFETCHOFFSET) || (fn == _SKCC_BI_TEXTURESIZE) || (fn == _SKCC_BI_TEXTUREQUERYLEVELS) ||
         (fn == _SKCC_BI_TEXTURESAMPLES)) {
@@ -13517,8 +13543,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_image_call(_skcc_lower_lw_t* l, _skcc_ast_nod
     uint32_t rt = _skcc_lower_ty(l, n->ty);
     bool atomic = (fn >= _SKCC_BI_IMAGEATOMICADD) && (fn <= _SKCC_BI_IMAGEATOMICCOMPSWAP);
     if (atomic) {
-        _skcc_lower_lval_t lv;
-        uint32_t ptr = _skcc_lower_arg_ptr(l, args[0], &lv);
+        uint32_t ptr = _skcc_lower_arg_ptr(l, args[0]).ptr;
         if (!ptr) {
             return 0;
         }
@@ -13529,15 +13554,14 @@ _SKCC_PRIVATE uint32_t _skcc_lower_image_call(_skcc_lower_lw_t* l, _skcc_ast_nod
         return _skcc_lower_atomic_ops(l, n, fn, tp, it->opaque.ms ? 3 : 2);
     }
     SKCC_ASSERT(na <= _SKCC_LOWER_MAX_ARGS);
-    uint32_t v[_SKCC_LOWER_MAX_ARGS] = { 0 };
+    uint32_t v[_SKCC_LOWER_MAX_ARGS] = {0};
     for (int i = 1; i < na; i++) {
         v[i] = _skcc_lower_expr(l, args[i]);
     }
     v[0] = _skcc_lower_expr(l, args[0]);
     // format operand of the OpTypeImage
     bool unknown = (_skcc_spv_def(l->m, _skcc_spv_def(l->m, v[0])->type)->ops[6] == 0);
-    _skcc_lower_imgops_t io;
-    memset(&io, 0, sizeof(io));
+    _skcc_lower_imgops_t io = {0};
     switch (fn) {
         case _SKCC_BI_IMAGESIZE:
             _skcc_spv_capability(l->m, _SKCC_SPV_CAP_IMAGE_QUERY);
@@ -13640,21 +13664,20 @@ _SKCC_PRIVATE uint32_t _skcc_lower_builtin_call(_skcc_lower_lw_t* l, _skcc_ast_n
         return _skcc_lower_image_call(l, n, fn);
     }
     if ((fn >= _SKCC_BI_ATOMICADD) && (fn <= _SKCC_BI_ATOMICCOMPSWAP)) {
-        _skcc_lower_lval_t lv;
-        uint32_t ptr = _skcc_lower_arg_ptr(l, args[0], &lv);
+        uint32_t ptr = _skcc_lower_arg_ptr(l, args[0]).ptr;
         return ptr ? _skcc_lower_atomic_ops(l, n, fn, ptr, 1) : 0;
     }
     if ((fn >= _SKCC_BI_INTERPOLATEATCENTROID) && (fn <= _SKCC_BI_INTERPOLATEATOFFSET)) {
         _skcc_spv_capability(l->m, _SKCC_SPV_CAP_INTERPOLATION_FUNCTION);
-        _skcc_lower_lval_t lv;
-        uint32_t ptr = _skcc_lower_arg_ptr(l, args[0], &lv);
-        if (!ptr) {
+        _skcc_lower_arg_ptr_t ap = _skcc_lower_arg_ptr(l, args[0]);
+        if (!ap.ptr) {
             return 0;
         }
+        const _skcc_lower_lval_t* lv = &ap.lv;
         static const _skcc_spv_glsl_t insts[3] = { _SKCC_SPV_GLSL_INTERPOLATE_AT_CENTROID, _SKCC_SPV_GLSL_INTERPOLATE_AT_SAMPLE, _SKCC_SPV_GLSL_INTERPOLATE_AT_OFFSET };
-        uint32_t ops[2] = { ptr, (na > 1) ? _skcc_lower_expr(l, args[1]) : 0 };
-        uint32_t r = _skcc_lower_ext(l, _skcc_lower_ty(l, lv.t), insts[fn - _SKCC_BI_INTERPOLATEATCENTROID], ops, na);
-        return (lv.swz_len > 0) ? _skcc_lower_swizzle_value(l, r, lv.t, lv.swz, lv.swz_len) : r;
+        uint32_t ops[2] = { ap.ptr, (na > 1) ? _skcc_lower_expr(l, args[1]) : 0 };
+        uint32_t r = _skcc_lower_ext(l, _skcc_lower_ty(l, lv->t), insts[fn - _SKCC_BI_INTERPOLATEATCENTROID], ops, na);
+        return (lv->swz.len > 0) ? _skcc_lower_swizzle_value(l, r, lv->t, lv->swz.comps, lv->swz.len) : r;
     }
     switch (fn) {
         case _SKCC_BI_BARRIER:
@@ -13787,16 +13810,17 @@ _SKCC_PRIVATE uint32_t _skcc_lower_builtin_call(_skcc_lower_lw_t* l, _skcc_ast_n
 
 _SKCC_PRIVATE uint32_t _skcc_lower_method(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
     // length() of a run-time array: OpArrayLength on the block
-    _skcc_lower_lval_t lv;
-    if (!_skcc_lower_lval(l, n->a, &lv) || lv.is_value || (lv.last_member < 0)) {
+    _skcc_lower_lval_res_t r = _skcc_lower_lval(l, n->a);
+    if (!r.ok || r.lv.is_value || (r.lv.chain.last_member < 0)) {
         _skcc_lower_error(l, n->loc, "%s", "length() of this array is not supported");
         return 0;
     }
-    _skcc_lower_lval_t st = lv;
-    st.num_idx--;
+    const _skcc_lower_lval_t* lv = &r.lv;
+    _skcc_lower_lval_t st = *lv;
+    st.chain.num--;
     st.t = 0;
     uint32_t sptr = 0;
-    if (st.num_idx == 0) {
+    if (st.chain.num == 0) {
         sptr = st.base;
     } else {
         // the struct type: walk the block type along the indices
@@ -13816,7 +13840,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_method(_skcc_lower_lw_t* l, _skcc_ast_node_t*
         st.rm = false;
         sptr = _skcc_lower_lval_ptr(l, &st);
     }
-    uint32_t len = _skcc_lower_emit(l, _SKCC_SPV_OP_ARRAY_LENGTH, _skcc_lower_ty(l, _skcc_types_scalar(l->ts, _SKCC_TYPE_UINT)), _SKCC_LOWER_OPS(sptr, (uint32_t)lv.last_member));
+    uint32_t len = _skcc_lower_emit(l, _SKCC_SPV_OP_ARRAY_LENGTH, _skcc_lower_ty(l, _skcc_types_scalar(l->ts, _SKCC_TYPE_UINT)), _SKCC_LOWER_OPS(sptr, (uint32_t)lv->chain.last_member));
     return _skcc_lower_emit(l, _SKCC_SPV_OP_BITCAST, _skcc_lower_ty(l, n->ty), _SKCC_LOWER_OPS(len));
 }
 
@@ -13833,10 +13857,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_expr(_skcc_lower_lw_t* l, _skcc_ast_node_t* n
             if (s->builtin && (s->storage == _SKCC_STORAGE_CONST)) {
                 return l->wg_size;
             }
-            _skcc_lower_lval_t lv;
-            if (!_skcc_lower_lval(l, n, &lv)) {
-                SKCC_ASSERT_UNREACHABLE();
-            }
+            _skcc_lower_lval_t lv = _skcc_lower_lval_of(l, n);
             return _skcc_lower_lval_load(l, &lv);
         }
         case _SKCC_AST_UNARY:
@@ -13860,10 +13881,7 @@ _SKCC_PRIVATE uint32_t _skcc_lower_expr(_skcc_lower_lw_t* l, _skcc_ast_node_t* n
             return _skcc_lower_ctor(l, n);
         case _SKCC_AST_INDEX:
         case _SKCC_AST_FIELD: {
-            _skcc_lower_lval_t lv;
-            if (!_skcc_lower_lval(l, n, &lv)) {
-                SKCC_ASSERT_UNREACHABLE();
-            }
+            _skcc_lower_lval_t lv = _skcc_lower_lval_of(l, n);
             return _skcc_lower_lval_load(l, &lv);
         }
         case _SKCC_AST_METHOD:
@@ -13904,8 +13922,8 @@ _SKCC_PRIVATE uint32_t _skcc_lower_cond_value(_skcc_lower_lw_t* l, _skcc_ast_nod
 }
 
 _SKCC_PRIVATE void _skcc_lower_push_target(_skcc_lower_lw_t* l, uint32_t brk, uint32_t cont) {
-    _skcc_lower_target_t t = { brk, cont };
-    _skcc_arr_push(l->a, &l->targets, t);
+    _skcc_lower_target_t t = { .brk = brk, .cont = cont };
+    _skcc_arr_push(l->a, &l->cur.targets, t);
 }
 
 // forward declaration (recursion)
@@ -13930,7 +13948,7 @@ _SKCC_PRIVATE void _skcc_lower_loop(_skcc_lower_lw_t* l, _skcc_ast_node_t* cond,
     _skcc_lower_begin(l, body_lbl);
     _skcc_lower_push_target(l, merge, cont);
     _skcc_lower_stmt(l, body);
-    l->targets.len--;
+    l->cur.targets.len--;
     _skcc_lower_branch(l, cont);
     _skcc_lower_begin(l, cont);
     if (l->preds.items[cont] == 0) {
@@ -13952,7 +13970,7 @@ _SKCC_PRIVATE void _skcc_lower_switch_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t
     int num = n->list.len;
     uint32_t* labels = _SKCC_ARENA_NEW_N(l->a, uint32_t, _SKCC_MAX(num, 1));
     uint32_t def = merge;
-    _SKCC_ARR(uint32_t) ops = { 0 };
+    _SKCC_ARR(uint32_t) ops = {0};
     _skcc_arr_push(l->a, &ops, sel);
     _skcc_arr_push(l->a, &ops, 0u);
     uint32_t cur = 0;
@@ -13981,7 +13999,7 @@ _SKCC_PRIVATE void _skcc_lower_switch_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t
     for (int i = 3; i < ops.len; i += 2) {
         l->preds.items[ops.items[i]]++;
     }
-    l->blk = 0;
+    l->cur.blk = 0;
     _skcc_lower_push_target(l, merge, 0);
     for (int i = 0; i < num; i++) {
         _skcc_ast_node_t* s = n->list.items[i];
@@ -13992,7 +14010,7 @@ _SKCC_PRIVATE void _skcc_lower_switch_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t
             _skcc_lower_stmt(l, s);
         }
     }
-    l->targets.len--;
+    l->cur.targets.len--;
     _skcc_lower_branch(l, merge);
     _skcc_lower_begin_merge(l, merge);
 }
@@ -14001,7 +14019,7 @@ _SKCC_PRIVATE void _skcc_lower_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
     if (!n) {
         return;
     }
-    if (!l->blk) {
+    if (!l->cur.blk) {
         // unreachable code: only make the variables
         if (n->kind == _SKCC_AST_DECL_STMT) {
             for (int i = 0; i < n->list.len; i++) {
@@ -14048,7 +14066,7 @@ _SKCC_PRIVATE void _skcc_lower_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
         }
         case _SKCC_AST_FOR:
             _skcc_lower_stmt(l, n->a);
-            if (l->blk) {
+            if (l->cur.blk) {
                 _skcc_lower_loop(l, n->b, n->c, n->d, false);
             }
             break;
@@ -14062,12 +14080,12 @@ _SKCC_PRIVATE void _skcc_lower_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
             _skcc_lower_switch_stmt(l, n);
             break;
         case _SKCC_AST_BREAK:
-            _skcc_lower_branch(l, _skcc_arr_last(&l->targets).brk);
+            _skcc_lower_branch(l, _skcc_arr_last(&l->cur.targets).brk);
             break;
         case _SKCC_AST_CONTINUE:
-            for (int i = l->targets.len - 1; i >= 0; i--) {
-                if (l->targets.items[i].cont) {
-                    _skcc_lower_branch(l, l->targets.items[i].cont);
+            for (int i = l->cur.targets.len - 1; i >= 0; i--) {
+                if (l->cur.targets.items[i].cont) {
+                    _skcc_lower_branch(l, l->cur.targets.items[i].cont);
                     break;
                 }
             }
@@ -14079,11 +14097,11 @@ _SKCC_PRIVATE void _skcc_lower_stmt(_skcc_lower_lw_t* l, _skcc_ast_node_t* n) {
             } else {
                 _skcc_lower_emit0(l, _SKCC_SPV_OP_RETURN, 0, 0);
             }
-            l->blk = 0;
+            l->cur.blk = 0;
             break;
         case _SKCC_AST_DISCARD:
             _skcc_lower_emit0(l, _SKCC_SPV_OP_KILL, 0, 0);
-            l->blk = 0;
+            l->cur.blk = 0;
             break;
         default:
             break;
@@ -14215,7 +14233,7 @@ _SKCC_PRIVATE void _skcc_lower_collect_locations(_skcc_lower_lw_t* l) {
         if (!s->type || s->builtin || s->block || ((s->storage != _SKCC_STORAGE_IN) && (s->storage != _SKCC_STORAGE_OUT))) {
             continue;
         }
-        bool* used = l->used_loc[(s->storage == _SKCC_STORAGE_IN) ? 0 : 1];
+        bool* used = l->iface.used_loc[(s->storage == _SKCC_STORAGE_IN) ? 0 : 1];
         const _skcc_type_t* bt = _skcc_lower_array_base(s->type);
         if (s->layout.location >= 0) {
             _skcc_lower_mark_locs(used, s->layout.location, _skcc_lower_loc_slots(s->type));
@@ -14285,7 +14303,7 @@ _SKCC_PRIVATE void _skcc_lower_builtin_var(_skcc_lower_lw_t* l, _skcc_sym_t* s) 
     if (s->quals & _SKCC_QUAL_INVARIANT) {
         _skcc_spv_decorate(l->m, v->ptr, _SKCC_SPV_DECO_INVARIANT, 0, 0);
     }
-    _skcc_arr_push(l->a, &l->iface, v->ptr);
+    _skcc_arr_push(l->a, &l->iface.vars, v->ptr);
 }
 
 _SKCC_PRIVATE void _skcc_lower_io_var(_skcc_lower_lw_t* l, _skcc_sym_t* s) {
@@ -14302,7 +14320,7 @@ _SKCC_PRIVATE void _skcc_lower_io_var(_skcc_lower_lw_t* l, _skcc_sym_t* s) {
         if (loc < 0) {
             // the first free range of locations (explicit locations are used)
             int n = _skcc_lower_loc_slots(s->type);
-            bool* used = l->used_loc[in ? 0 : 1];
+            bool* used = l->iface.used_loc[in ? 0 : 1];
             loc = 0;
             while ((loc + n <= 256) && !_skcc_lower_locs_free(used, loc, n)) {
                 loc++;
@@ -14343,7 +14361,7 @@ _SKCC_PRIVATE void _skcc_lower_io_var(_skcc_lower_lw_t* l, _skcc_sym_t* s) {
             }
         }
     }
-    _skcc_arr_push(l->a, &l->iface, v->ptr);
+    _skcc_arr_push(l->a, &l->iface.vars, v->ptr);
 }
 
 _SKCC_PRIVATE void _skcc_lower_resource_var(_skcc_lower_lw_t* l, _skcc_sym_t* s) {
@@ -14414,7 +14432,7 @@ _SKCC_PRIVATE void _skcc_lower_private_var(_skcc_lower_lw_t* l, _skcc_sym_t* s, 
     if (init && init->cval && (init->constness == _SKCC_AST_CONST_FULL)) {
         c = _skcc_lower_const_of(l, init->cval);
     } else if (init) {
-        _skcc_lower_global_init_t gi = { s->decl, s };
+        _skcc_lower_global_init_t gi = { .decl = s->decl, .sym = s };
         _skcc_arr_push(l->a, &l->inits, gi);
     }
     v->sc = sc;
@@ -14485,10 +14503,10 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
     }
     uint32_t ft = _skcc_spv_type(m, _SKCC_SPV_OP_TYPE_FUNCTION, ops, 1 + f->fn.num_params);
     uint32_t fid = _skcc_lower_var(l, f)->value;
-    l->fn = _skcc_spv_func_new(m, _skcc_lower_ty(l, f->type), ft, fid);
+    l->cur.func = _skcc_spv_func_new(m, _skcc_lower_ty(l, f->type), ft, fid);
     _skcc_spv_name(m, fid, f->name);
     for (int i = 0; i < f->fn.num_params; i++) {
-        uint32_t pid = _skcc_spv_func_param(m, l->fn, ptypes[i]);
+        uint32_t pid = _skcc_spv_func_param(m, l->cur.func, ptypes[i]);
         _skcc_ast_node_t* pd = def->list.items[i];
         if (pd->sym) {
             _skcc_lower_var_t* v = _skcc_lower_var(l, pd->sym);
@@ -14500,8 +14518,8 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
             _skcc_spv_name(m, pid, pd->sym->name);
         }
     }
-    memset(&l->fvars, 0, sizeof(l->fvars));
-    l->targets.len = 0;
+    l->cur.vars = (_skcc_spv_list_t){0};
+    l->cur.targets.len = 0;
     _skcc_lower_begin(l, _skcc_lower_new_label(l));
     if (f == l->s->main) {
         for (int i = 0; i < l->inits.len; i++) {
@@ -14510,20 +14528,20 @@ _SKCC_PRIVATE void _skcc_lower_func(_skcc_lower_lw_t* l, _skcc_sym_t* f) {
         }
     }
     _skcc_lower_stmt(l, def->b);
-    if (l->blk) {
+    if (l->cur.blk) {
         if (f->type->kind == _SKCC_TYPE_VOID) {
             _skcc_lower_emit0(l, _SKCC_SPV_OP_RETURN, 0, 0);
         } else {
             uint32_t z = _skcc_spv_constant(m, _SKCC_SPV_OP_CONSTANT_NULL, _skcc_lower_ty(l, f->type), 0, 0);
             _skcc_lower_emit0(l, _SKCC_SPV_OP_RETURN_VALUE, _SKCC_LOWER_OPS(z));
         }
-        l->blk = 0;
+        l->cur.blk = 0;
     }
     // function variables go to the start of the first block
-    _skcc_spv_inst_t* vi = l->fvars.last;
+    _skcc_spv_inst_t* vi = l->cur.vars.last;
     while (vi) {
         _skcc_spv_inst_t* prev = vi->prev;
-        _skcc_spv_list_prepend(&l->fn->first->insts, vi);
+        _skcc_spv_list_prepend(&l->cur.func->first->insts, vi);
         vi = prev;
     }
 }
@@ -14564,14 +14582,14 @@ _SKCC_PRIVATE void _skcc_lower_workgroup_size(_skcc_lower_lw_t* l) {
 
 // lower a checked stage, returns false when there are errors (see the diag)
 _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_spv_module_t* out) {
-    _skcc_lower_lw_t l;
-    memset(&l, 0, sizeof(l));
-    l.s = s;
-    l.a = a;
-    l.d = d;
-    l.m = out;
-    l.ts = &s->types;
-    l.ok = true;
+    _skcc_lower_lw_t l = {
+        .s = s,
+        .a = a,
+        .d = d,
+        .m = out,
+        .ts = &s->types,
+        .ok = true,
+    };
     _skcc_spv_init(out, a);
     _skcc_spv_module_t* m = out;
     _skcc_spv_capability(m, _SKCC_SPV_CAP_SHADER);
@@ -14582,7 +14600,7 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
         _skcc_lower_workgroup_size(&l);
     }
     _skcc_lower_globals(&l);
-    _skcc_sym_list_t funcs = { 0 };
+    _skcc_sym_list_t funcs = {0};
     _skcc_lower_collect_funcs(&l, s->main, &funcs);
     for (int i = 0; i < funcs.len; i++) {
         _skcc_lower_var(&l, funcs.items[i])->value = _skcc_spv_new_id(m);
@@ -14593,12 +14611,12 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
     // entry point and execution modes
     uint32_t main_id = _skcc_lower_var(&l, s->main)->value;
     static const _skcc_spv_exec_model_t models[_SKCC_STAGE_NUM] = { _SKCC_SPV_MODEL_VERTEX, _SKCC_SPV_MODEL_FRAGMENT, _SKCC_SPV_MODEL_GL_COMPUTE };
-    _skcc_spv_words_t ep = { 0 };
+    _skcc_spv_words_t ep = {0};
     _skcc_arr_push(a, &ep, (uint32_t)models[s->stage]);
     _skcc_arr_push(a, &ep, main_id);
     _skcc_spv_put_str(a, &ep, _SKCC_STR("main"));
-    for (int i = 0; i < l.iface.len; i++) {
-        _skcc_arr_push(a, &ep, l.iface.items[i]);
+    for (int i = 0; i < l.iface.vars.len; i++) {
+        _skcc_arr_push(a, &ep, l.iface.vars.items[i]);
     }
     _skcc_spv_add(m, _SKCC_SPV_SEC_ENTRY_POINT, _SKCC_SPV_OP_ENTRY_POINT, 0, 0, ep.items, ep.len);
     if (s->stage == _SKCC_STAGE_FS) {
