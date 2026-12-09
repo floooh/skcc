@@ -7,15 +7,22 @@ LLM maintained.
 - `src/skcc.h`: the compiler as a single-file C library in
   sokol/stb style. The public API is at the top, the implementation follows
   under `#ifdef SKCC_IMPL` (see `12-api.md`).
-- The implementation has one section per module, in dependency order. A
-  section starts with a marker comment `// >>> <group>/<module>.h` (types and
-  prototypes) or `// >>> <group>/<module>.c` (code). All `.h` sections come
-  first, then all `.c` sections, then the sections `job` (the pipeline) and
-  `api` (the public functions). Find a section with
-  `grep -n '^// >>> ' src/skcc.h`.
+- The implementation has sections per module. A section starts with a
+  marker comment: `// >>> <group>/<module>.h` (types, macros and constants
+  that other modules use) or `// >>> <group>/<module>.c` (code, and the
+  types that only the module uses). All `.h` sections come first, then the
+  `.c` sections in dependency order, `job.c` (the pipeline) and `api.c` (the
+  public functions) last. `job.h` and `api.h` have the pipeline types and
+  the global state `_skcc`. A module without shared types has no `.h`
+  section, its description is at the top of the `.c` section. Find a
+  section with `grep -n '^// >>> ' src/skcc.h`.
 - Module groups, in dependency order (a module uses only its own group and
   groups to its left): `base`, `front`, `spirv`, `opt`, `back`, then `job`
   and `api`.
+- No prototypes: a function is defined before its first use. Order the
+  modules and the functions in a module so. Only recursion needs a forward
+  declaration, with the comment `// forward declaration (recursion)` just
+  before the first use.
 - The specs name modules by their section (`spirv/reflect` is the section
   `// >>> spirv/reflect.c`), and private names without the prefix
   (`refl_stage()` is `_skcc_refl_stage()`, `STAGE_VS` is `_SKCC_STAGE_VS`).
@@ -50,7 +57,7 @@ LLM maintained.
 ## skcc.h rules
 
 - No dependencies except the C standard library.
-- No I/O: the only `stdio.h` function is `vsnprintf()` (`_skcc_str_snprintf()`
+- No I/O: the only `stdio.h` function is `vsnprintf()` (`_skcc_snprintf()`
   is the `snprintf()` replacement). Ask before using another I/O function.
   Files come from the include callback, messages go to the result and the
   logger.
