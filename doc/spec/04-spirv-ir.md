@@ -109,6 +109,13 @@ The front end and optimizer keep these rules. Backends assert them.
   stream (for tests and for `--spirv-in` debugging), only for the skcc subset.
 - `spv_dump()` writes a text listing similar to `spirv-dis` for tests and
   debugging.
+- String operands (`OpName`, `OpMemberName`, `OpEntryPoint`,
+  `OpExtInstImport`): `spv_put_str()` packs the characters little-endian
+  into words, as the SPIR-V spec requires. Read them only with
+  `spv_get_str()` (byte by byte from the words, ends at the first 0 byte or
+  at the last operand), never as `(const char*)&ops[k]`: on a big-endian
+  host the bytes of a word are in the other order. On a little-endian host
+  `spv_get_str()` gives a view into the words, else a copy in the arena.
 
 ## Lowering (`spirv/lower`)
 

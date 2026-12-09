@@ -79,6 +79,14 @@ TEST(fold_no_div_by_zero) {
     T_HAS("1.0 / 0.0");
 }
 
+TEST(fold_float_to_int_range) {
+    // conversions out of the integer range stay for the GPU (the front end
+    // folds constant expressions with saturation, see 03-glsl-language.md)
+    T_OK("int toi(float x) { return int(x); }\nuint tou(float x) { return uint(x); }\n",
+        "    c = vec4(float(toi(2.5)), float(toi(1e30)), float(tou(-2.0)), float(tou(7.5)));\n");
+    T_HAS("c = vec4(2.0, float(int(1e+30)), float(uint(-2.0)), 7.0);");
+}
+
 TEST(fold_int_identities) {
     T_OK("int ident(int x, int one, int zero) { return x * one + zero - zero; }\n",
         "    c = vec4(float(ident(mode, 1, 0)));\n");
@@ -125,16 +133,32 @@ TEST(fold_forwarding_limits) {
     T_HAS("float(mode)");
 }
 
+TEST(fold_keeps_loop_headers) {
+    // many 'do { } while (false)': the constant back edges target loop
+    // headers (a table of all headers) and stay
+    char body[4096];
+    int len = snprintf(body, sizeof(body), "    float r = 0.0;\n");
+    for (int i = 0; i < 40; i++) {
+        len += snprintf(body + len, sizeof(body) - (size_t)len, "    do { r += float(mode + %d); } while (false);\n", i);
+    }
+    snprintf(body + len, sizeof(body) - (size_t)len, "    c = vec4(r);\n");
+    T_OK("", body);
+    T_EQ_INT(pipe_count_op(pipe_module(&tp, "fs"), _SKCC_SPV_OP_LOOP_MERGE), 40);
+    T_EQ_INT(pipe_count_op(pipe_module(&tp, "fs"), _SKCC_SPV_OP_BRANCH_CONDITIONAL), 40);
+}
+
 void suite_opt_fold(void) {
     RUN(fold_arith_after_inline);
     RUN(fold_vectors);
     RUN(fold_ext_functions);
     RUN(fold_no_div_by_zero);
+    RUN(fold_float_to_int_range);
     RUN(fold_int_identities);
     RUN(fold_float_no_mul_zero);
     RUN(fold_branches);
     RUN(fold_select_and_logic);
     RUN(fold_forwarding_limits);
+    RUN(fold_keeps_loop_headers);
 }
 
 // unity build: macros are local to this file

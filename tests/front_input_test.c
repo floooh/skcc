@@ -9,9 +9,15 @@ typedef struct {
 
 static const mem_file_t* mem_files;
 
+// file text for a file above the size limit
+static const char mem_too_large[] = "";
+
 static _skcc_input_read_t mem_read(void* user, _skcc_arena_t* a, _skcc_str_t path) {
     (void)user;
     for (int i = 0; mem_files[i].path; i++) {
+        if (_skcc_str_eq_cstr(path, mem_files[i].path) && (mem_files[i].text == mem_too_large)) {
+            return (_skcc_input_read_t){ .too_large = true };
+        }
         if (_skcc_str_eq_cstr(path, mem_files[i].path)) {
             return (_skcc_input_read_t){ .ok = true, .text = _skcc_str_dup(a, _skcc_str_from_cstr(mem_files[i].text)) };
         }
@@ -223,6 +229,65 @@ TEST(input_include_twice) {
     T_EQ_CSTR(input_first_error(), "f1.glsl:2:10: error: Detected @include file cycle: 'f2.glsl'");
 }
 
+TEST(input_too_many_args) {
+    // a tag line has at most 64 words: more is an error (also when the
+    // words after the limit are bad)
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs a\n@glsl_options");
+    for (int i = 0; i < 70; i++) {
+        _skcc_sb_puts(&sb, " flip_vert_y");
+    }
+    _skcc_sb_puts(&sb, " bogus\n@end\n");
+    const mem_file_t files[] = { { "x.glsl", _skcc_sb_str(&sb).ptr }, { 0, 0 } };
+    _skcc_input_t inp;
+    T_ASSERT(!input_parse(&inp, files));
+    T_EQ_CSTR(input_first_error(), "x.glsl:2:0: error: @glsl_options tag has too many args (max 64 words in a tag line).");
+    // 63 options are fine
+    _skcc_sb_clear(&sb);
+    _skcc_sb_puts(&sb, "@vs a\n@glsl_options");
+    for (int i = 0; i < 63; i++) {
+        _skcc_sb_puts(&sb, " flip_vert_y");
+    }
+    _skcc_sb_puts(&sb, "\nvoid main() {}\n@end\n@fs b\nvoid main() {}\n@end\n@program p a b\n");
+    const mem_file_t files2[] = { { "x.glsl", _skcc_sb_str(&sb).ptr }, { 0, 0 } };
+    T_ASSERT(input_parse(&inp, files2));
+    // the '#pragma sokol' words count too
+    _skcc_sb_clear(&sb);
+    _skcc_sb_puts(&sb, "@vs a\n#pragma sokol @glsl_options");
+    for (int i = 0; i < 62; i++) {
+        _skcc_sb_puts(&sb, " flip_vert_y");
+    }
+    _skcc_sb_puts(&sb, " bogus\n@end\n");
+    const mem_file_t files3[] = { { "x.glsl", _skcc_sb_str(&sb).ptr }, { 0, 0 } };
+    T_ASSERT(!input_parse(&inp, files3));
+    T_EQ_CSTR(input_first_error(), "x.glsl:2:0: error: @glsl_options tag has too many args (max 64 words in a tag line).");
+}
+
+TEST(input_size_limits) {
+    _skcc_input_t inp;
+    const mem_file_t root[] = { { "x.glsl", mem_too_large }, { 0, 0 } };
+    T_ASSERT(!input_parse(&inp, root));
+    T_EQ_CSTR(input_first_error(), "x.glsl:0:0: error: file 'x.glsl' is too large (max 268435456 bytes)");
+    const mem_file_t incl[] = { { "x.glsl", "\n@include big.glsl\n" }, { "big.glsl", mem_too_large }, { 0, 0 } };
+    T_ASSERT(!input_parse(&inp, incl));
+    T_EQ_CSTR(input_first_error(), "x.glsl:2:10: error: file 'big.glsl' is too large (max 268435456 bytes)");
+    // @include_block can double the code per block: a line of 1 MB in
+    // 2^8 copies (block b8) is above the limit
+    const int line_len = 1 << 20;
+    char* line = (char*)_skcc_arena_alloc(t_arena(), (size_t)line_len + 1);
+    memset(line, 'x', (size_t)line_len);
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_printf(&sb, "@block b0\n%s\n@end\n", line);
+    for (int i = 1; i <= 9; i++) {
+        _skcc_sb_printf(&sb, "@block b%d\n@include_block b%d\n@include_block b%d\n@end\n", i, i - 1, i - 1);
+    }
+    const mem_file_t blocks[] = { { "x.glsl", _skcc_sb_str(&sb).ptr }, { 0, 0 } };
+    T_ASSERT(!input_parse(&inp, blocks));
+    T_EQ_CSTR(input_first_error(), "x.glsl:34:0: error: @include_block 'b7': code is too large (max 268435456 bytes)");
+}
+
 void suite_front_input(void) {
     RUN(input_basic);
     RUN(input_include_and_block);
@@ -232,4 +297,6 @@ void suite_front_input(void) {
     RUN(input_errors);
     RUN(input_include_cycle);
     RUN(input_include_twice);
+    RUN(input_too_many_args);
+    RUN(input_size_limits);
 }

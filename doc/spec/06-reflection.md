@@ -42,6 +42,16 @@ Reference: `sokol-tools/src/shdc/reflection.cc`, `types/bind_slot_map.h`.
 | storage image | slot, name, image type, access format, writeonly |
 | texture-sampler pair | texture slot, sampler slot, GLSL name `<tex>_<smp>` |
 
+Storage image access: `writeonly` is true for a `writeonly` image and for an
+image that the shader never reads (no `imageLoad`, no image atomic), as the
+sokol-shdc reflection (SPIRV-Cross deduces the access). sokol_gfx uses the
+flag for the GL image binding and the WebGPU bind group layout
+(`write-only`, else `read-write`). An image that the shader never writes is
+`readonly` for the backends only (GLSL `readonly`, MSL `access::read`); the
+sokol reflection has no such flag. An image without reads and writes (only
+`imageSize()`) is `writeonly`. Declared `readonly` storage images are an
+error (see "sokol-shdc rules").
+
 ## Type inference
 
 - Texture sample type: from the texture type (`texture2D` = float,
@@ -104,3 +114,12 @@ themselves.
   compiled: error `uniform block '<name>': too many members for GLSL (<n>,
   maximum is 16)` at the block declaration. sokol-shdc does not check it
   (its C header then writes past `glsl_uniforms[]`).
+- Stage input and output locations: vertex inputs 0..15
+  (`SG_MAX_VERTEX_ATTRIBUTES`), fragment outputs 0..7
+  (`SG_MAX_COLOR_ATTACHMENTS`), other stage inputs and outputs (the
+  vertex-fragment interface) 0..15 (the 16 attribute slots of the
+  reflection, as sokol-shdc). A larger location is an error at the snippet,
+  for example `vertex input 'extra': location 20 is too large (max 15)`,
+  `stage output 'v': location 17 is too large (max 15)`, `fragment output
+  'c': location 8 is too large (max 7)`. Only the first location of a
+  variable is checked. sokol-shdc crashes on such input.

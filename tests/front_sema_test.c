@@ -276,6 +276,29 @@ TEST(sema_constants) {
     T_EQ_CSTR(fs("layout(constant_id=1) const int N = 4; void main() { switch (1) { case N: break; } }"), "case label must be a constant int or uint expression");
 }
 
+// float to integer folding: NaN gives 0, out of range saturates (the
+// same on every host); integer built-ins wrap around
+TEST(sema_fold_float_to_int) {
+    T_EQ_CSTR(sema_expr("", "int(1e30)"), "int = 2147483647");
+    T_EQ_CSTR(sema_expr("", "int(-1e30)"), "int = -2147483648");
+    T_EQ_CSTR(sema_expr("", "int(2147483520.0)"), "int = 2147483520");
+    T_EQ_CSTR(sema_expr("", "int(-2.75)"), "int = -2");
+    T_EQ_CSTR(sema_expr("", "uint(1e30)"), "uint = 4294967295u");
+    T_EQ_CSTR(sema_expr("", "uint(3.5)"), "uint = 3u");
+    // negative values to uint go through int (as glslang)
+    T_EQ_CSTR(sema_expr("", "uint(-1.0)"), "uint = 4294967295u");
+    T_EQ_CSTR(sema_expr("", "uint(-1e30)"), "uint = 2147483648u");
+    T_EQ_CSTR(sema_expr("", "int(sqrt(-1.0))"), "int = 0");
+    T_EQ_CSTR(sema_expr("", "uint(sqrt(-1.0))"), "uint = 0u");
+    T_EQ_CSTR(sema_expr("", "ivec2(vec2(1e30, -1e30))"), "ivec2 = ivec2(2147483647, -2147483648)");
+    T_EQ_CSTR(sema_expr("const float F = 1e30;", "int(F)"), "int = 2147483647");
+    T_EQ_CSTR(sema_expr("", "int(3000000000u)"), "int = -1294967296");
+    T_EQ_CSTR(sema_expr("", "abs(-2147483647 - 1)"), "int = -2147483648");
+    T_EQ_CSTR(sema_expr("", "abs(ivec2(-2147483647 - 1, -3))"), "ivec2 = ivec2(-2147483648, 3)");
+    T_EQ_CSTR(sema_expr("", "clamp(4000000000u, 1u, 4294967295u)"), "uint = 4000000000u");
+    T_EQ_CSTR(fs("float a[int(1e30)]; void main() {}"), "array size 2147483647 is too large (max 4194304)");
+}
+
 TEST(sema_calls) {
     const char* fns = "float f(float x) { return x; } int f(int x) { return x; }";
     T_EQ_CSTR(sema_expr(fns, "f(1)"), "int");
@@ -656,6 +679,7 @@ void suite_front_sema(void) {
     RUN(sema_init_lists);
     RUN(sema_access);
     RUN(sema_constants);
+    RUN(sema_fold_float_to_int);
     RUN(sema_calls);
     RUN(sema_builtin_calls);
     RUN(sema_declarations);

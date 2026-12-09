@@ -56,6 +56,9 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
   where glslang rejects a `#version` that is not first).
 - `#line N` and `#line N S`: change the line number of the next line and
   the source string number (`__FILE__`). Diagnostics use the new line number.
+  N and S are at most 2^30 (error "#line number is too large (max
+  1073741824)"); with the input size limit (`02-input-format.md`) line
+  numbers stay below `INT_MAX`.
 - `#extension name : behavior` (`require`, `enable`, `warn`, `disable`;
   `all` only with `warn` or `disable`): extensions that are core in 4.50 are
   accepted without a message. An unknown extension with `require` is an
@@ -66,6 +69,11 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
 - Macro names starting with `GL_` are reserved (error). `__` in a macro name
   is allowed (glslang only warns).
 - `#if` expressions: integer arithmetic in 64 bits, as in the C preprocessor.
+  Overflow is defined: `+`, `-`, `*`, unary `-` and integer literals wrap
+  around (two's complement), `INT64_MIN / -1` is `INT64_MIN` and
+  `INT64_MIN % -1` is 0 (glslang, with 32-bit values, gives 0 for both),
+  shift amounts are taken modulo 64 (also negative amounts), `>>` is an
+  arithmetic shift. Division by zero is an error ("division by zero in #if").
 - Limits: macro expansion depth 256 (error "macro expansion too deep"),
   `#if` nesting 64 (error "#if nesting too deep"), nesting of `(`, unary
   operators and `?:` in an `#if` expression 256 (the parser limit, error
@@ -222,6 +230,16 @@ Rules:
   `normalize`, ...). Other built-ins with constant arguments give a constant
   without a value. Integer division by zero folds like glslang (int:
   `0x7FFFFFFF`, uint: `0xFFFFFFFF`, `x % 0` is `x`).
+- Float to integer in constant folding (constructors, conversions, constant
+  array sizes): truncate toward zero, NaN gives 0, values out of range
+  saturate (int: `int(1e30)` is `2147483647`, `int(-1e30)` is
+  `-2147483648`; uint: `uint(1e30)` is `4294967295u`). A negative value to
+  uint goes through int (as glslang on x86): `uint(-1.0)` is `4294967295u`,
+  `uint(-1e30)` is `2147483648u`. The result is the same on all hosts (the
+  rule of D3D and WGSL; C casts are undefined here). `types_f2i()` is the
+  one helper for it. Integer built-ins wrap around like GPUs:
+  `abs(-2147483647 - 1)` is `-2147483648`. The optimizer does not fold such
+  conversions (`05-optimizer.md`).
 - Specialization constants fold with their default values (array sizes,
   `gl_WorkGroupSize`). Where the spec requires a compile-time constant
   (case labels, `const` globals), a spec-constant expression is an error.

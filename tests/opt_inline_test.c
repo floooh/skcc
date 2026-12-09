@@ -12,10 +12,9 @@
 
 // fragment shader with 'mode' input and 'c' output; funcs before main
 static _skcc_str_t inline_run(const char* funcs, const char* body) {
-    char buf[4096];
-    snprintf(buf, sizeof(buf), VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n%s}\n@end\n@program p vs fs\n", funcs, body);
-    char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
-    memcpy(src, buf, strlen(buf) + 1);
+    size_t size = strlen(funcs) + strlen(body) + 512;
+    char* src = (char*)_skcc_arena_alloc(t_arena(), size);
+    snprintf(src, size, VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n%s}\n@end\n@program p vs fs\n", funcs, body);
     tp.no_opt = false;
     return pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL300ES), PIPE_BACKEND);
 }
@@ -203,6 +202,36 @@ TEST(inline_big_switch) {
     T_HAS("case 599:");
 }
 
+// a, then n lines from a format with the line number (and the number - 1), then b
+static char* inline_lines(const char* a, int first, int n, const char* fmt, const char* b) {
+    size_t size = strlen(a) + (size_t)n * (strlen(fmt) + 24) + strlen(b) + 1;
+    char* s = (char*)_skcc_arena_alloc(t_arena(), size);
+    size_t len = (size_t)snprintf(s, size, "%s", a);
+    for (int i = first; i < first + n; i++) {
+        len += (size_t)snprintf(s + len, size - len, fmt, i, i - 1);
+    }
+    snprintf(s + len, size - len, "%s", b);
+    return s;
+}
+
+TEST(inline_many_calls) {
+    // many calls of a helper with two returns, one wrapper loop per call
+    // (the inliner goes once over the caller, not once per call)
+    T_OK("float h(float x) { if (x > 4.0) { return x * 0.5; } return x + 1.0; }\n",
+        inline_lines("    float a = float(mode);\n", 0, 300, "    a += h(a + float(%d + %d));\n", "    c = vec4(a);\n"));
+    T_EQ_INT(FS_LOOPS(), 300);
+    T_HAS("* 0.5");
+}
+
+TEST(inline_long_chain) {
+    // f1 .. f200: each calls the one before. The value of a call is the
+    // value of a call that is inlined later: the replacement follows the
+    // chain, and fold gets 2 + 200 for f200(1.0).
+    T_OK(inline_lines("float f0(float x) { return x * 2.0; }\n", 1, 200, "float f%d(float x) { return f%d(x) + 1.0; }\n", ""),
+        "    c = vec4(f200(1.0), f200(float(mode)), 0.0, 1.0);\n");
+    T_HAS("c = vec4(202.0, ");
+}
+
 void suite_opt_inline(void) {
     RUN(inline_single_block);
     RUN(inline_top_level_return);
@@ -220,6 +249,8 @@ void suite_opt_inline(void) {
     RUN(inline_return_after_leaving_if);
     RUN(inline_one_check_per_merge);
     RUN(inline_big_switch);
+    RUN(inline_many_calls);
+    RUN(inline_long_chain);
 }
 
 // unity build: macros are local to this file

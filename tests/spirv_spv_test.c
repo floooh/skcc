@@ -176,6 +176,29 @@ TEST(spv_strings) {
     T_EQ_INT(w.items[0], 0);
 }
 
+TEST(spv_get_str) {
+    // put_str and get_str are inverse, for lengths at and around word ends
+    static const char* names[] = { "", "a", "abc", "abcd", "abcde", "GLSL.std.450" };
+    for (int n = 0; n < 6; n++) {
+        _skcc_spv_words_t w = { 0 };
+        _skcc_arr_push(t_arena(), &w, 7u);
+        _skcc_spv_put_str(t_arena(), &w, _skcc_str_from_cstr(names[n]));
+        _skcc_arr_push(t_arena(), &w, 8u);
+        _skcc_str_t s = _skcc_spv_get_str(t_arena(), w.items, w.len, 1);
+        T_ASSERT(_skcc_str_eq_cstr(s, names[n]));
+    }
+    // the characters are in little-endian order in the words, on every host
+    static const uint32_t words[] = { 0x64636261u, 0x00000065u };
+    _skcc_str_t s = _skcc_spv_get_str(t_arena(), words, 2, 0);
+    T_ASSERT(_skcc_str_eq_cstr(s, "abcde"));
+    // no 0 byte: the string ends with the operands
+    static const uint32_t open_words[] = { 0x64636261u };
+    s = _skcc_spv_get_str(t_arena(), open_words, 1, 0);
+    T_ASSERT(_skcc_str_eq(s, _SKCC_STR("abcd")));
+    // operand index out of range
+    T_EQ_INT(_skcc_spv_get_str(t_arena(), words, 2, 2).len, 0);
+}
+
 TEST(spv_id_operands_strings) {
     // OpEntryPoint: model, function id, name, interface ids; the ids after
     // the name are found for names of 1 to 5 characters (word boundaries)
@@ -349,6 +372,7 @@ void suite_spirv_spv(void) {
     RUN(spv_unique_constants);
     RUN(spv_module_insts);
     RUN(spv_strings);
+    RUN(spv_get_str);
     RUN(spv_id_operands_strings);
     RUN(spv_blocks);
     RUN(spv_write_header);

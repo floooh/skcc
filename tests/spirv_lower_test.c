@@ -91,7 +91,7 @@ static int count_op(uint16_t op) {
 // id with an OpName, 0 when there is none
 static uint32_t named(const char* name) {
     for (const _skcc_spv_inst_t* i = lower_mod.sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
-        if ((i->op == _SKCC_SPV_OP_NAME) && (strcmp((const char*)&i->ops[1], name) == 0)) {
+        if ((i->op == _SKCC_SPV_OP_NAME) && _skcc_str_eq_cstr(_skcc_spv_get_str(t_arena(), i->ops, i->num_ops, 1), name)) {
             return i->ops[0];
         }
     }
@@ -239,7 +239,7 @@ TEST(lower_block_layout) {
     // std140, std430 and plain (value) copies of s_t are distinct types
     int structs = 0;
     for (const _skcc_spv_inst_t* i = lower_mod.sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
-        structs += ((i->op == _SKCC_SPV_OP_NAME) && (strcmp((const char*)&i->ops[1], "s_t") == 0)) ? 1 : 0;
+        structs += ((i->op == _SKCC_SPV_OP_NAME) && _skcc_str_eq_cstr(_skcc_spv_get_str(t_arena(), i->ops, i->num_ops, 1), "s_t")) ? 1 : 0;
     }
     T_EQ_INT(structs, 3);
     int strides = 0;

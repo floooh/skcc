@@ -113,6 +113,10 @@ TEST(pp_errors) {
         { "#define C(a) ## a\n", "'##' can't be at the start or end of a macro" },
         { "#define C(a, b) a ## b\nC(+, /)\n", "pasting '+' and '/' does not give a valid token" },
         { "#line\n", "#line needs a line number and an optional source string number" },
+        { "#line 1073741825\n", "#line number is too large (max 1073741824)" },
+        { "#line 2147483647\na\nb\n", "#line number is too large (max 1073741824)" },
+        { "#line 1 1073741825\n", "#line number is too large (max 1073741824)" },
+        { "#line 99999999999999999999\n", "#line number is too large (max 1073741824)" },
         { "#extension GL_EXT_foo : require\n", "extension 'GL_EXT_foo' is not supported" },
         { "#extension all : enable\n", "'#extension all' allows only warn or disable" },
         { "#extension GL_ARB_gpu_shader5 : maybe\n", "unknown #extension behavior 'maybe' (must be require, enable, warn or disable)" },
@@ -121,6 +125,7 @@ TEST(pp_errors) {
         { "#define GL_X 1\n", "macro name 'GL_X' is reserved" },
         { "#if 1 +\n#endif\n", "invalid #if expression" },
         { "#if 1 / 0\n#endif\n", "division by zero in #if" },
+        { "#if (-9223372036854775807 - 1) % 0\n#endif\n", "division by zero in #if" },
         { "#undef __VERSION__\n", "predefined macro '__VERSION__' can't be changed" },
     };
     for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
@@ -250,6 +255,47 @@ TEST(pp_line_directive) {
     T_EQ_INT(diag.msgs.items[0].loc.line, 50);
 }
 
+// #if arithmetic wraps around on overflow (no undefined behaviour)
+TEST(pp_if_overflow) {
+    bool ok;
+    static const char* cases[] = {
+        "(-9223372036854775807 - 1) / -1 == -9223372036854775807 - 1",
+        "(-9223372036854775807 - 1) % -1 == 0",
+        "9223372036854775807 * 2 == -2",
+        "9223372036854775807 + 1 == -9223372036854775807 - 1",
+        "-9223372036854775807 - 2 == 9223372036854775807",
+        "-(-9223372036854775807 - 1) == -9223372036854775807 - 1",
+        "18446744073709551615 == -1",
+        "1 << 63 == -9223372036854775807 - 1",
+        "1 << 64 == 1",
+        "1 << -1 == -9223372036854775807 - 1",
+        "-8 >> 1 == -4",
+        "-1 >> 63 == -1",
+        "-8 >> 65 == -4",
+        "7 / -2 == -3 && 7 % -2 == 1",
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
+        char src[256];
+        _skcc_snprintf(src, sizeof(src), "#if %s\nyes\n#else\nno\n#endif\n", cases[i]);
+        T_EQ_CSTR(pp(src, &ok), "yes");
+        T_ASSERT(ok);
+    }
+}
+
+TEST(pp_line_max) {
+    bool ok;
+    _skcc_diag_init(&diag, t_arena());
+    _skcc_token_arr_t raw = { 0 };
+    T_ASSERT(_skcc_lex_run(t_arena(), &diag, _SKCC_STR("#line 1073741824 7\na\nb\n"), 0, 0, &raw));
+    _skcc_token_arr_t out = { 0 };
+    T_ASSERT(_skcc_pp_run(t_arena(), &diag, &raw, &out));
+    T_ASSERT(out.len >= 2);
+    T_EQ_INT(out.items[0].loc.line, 1073741824);
+    T_EQ_INT(out.items[1].loc.line, 1073741825);
+    pp("#line 1073741824 1073741824\nx\n", &ok);
+    T_ASSERT(ok);
+}
+
 TEST(pp_extensions) {
     bool ok;
     T_EQ_CSTR(pp("#extension GL_ARB_separate_shader_objects : enable\n#extension all : warn\nx\n", &ok), "x");
@@ -277,4 +323,6 @@ void suite_front_pp(void) {
     RUN(pp_line_continuation);
     RUN(pp_expansion_errors_once);
     RUN(pp_if_expression_depth);
+    RUN(pp_if_overflow);
+    RUN(pp_line_max);
 }

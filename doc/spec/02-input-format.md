@@ -23,6 +23,13 @@ The module is `front/input`.
    included twice) is the error "Detected @include file cycle: 'path'".
 4. Every line keeps its origin: file index and 1-based line number.
    Diagnostics always use the origin.
+5. Size limit: 256 MB (`_SKCC_MAX_TEXT_LEN`, 2^28 bytes) for each file
+   ("file 'path' is too large (max 268435456 bytes)", also from the
+   command line tool's file reader and for `skcc_compile_desc_t.source`)
+   and for all files together ("input is too large with 'path' (max
+   268435456 bytes in all files)"). The code of a block with its
+   `@include_block` code has the same limit (see the rules below). Sizes
+   and line numbers so stay far from `INT_MAX`.
 
 ## Tag detection
 
@@ -32,6 +39,8 @@ The module is `front/input`.
   `#` and `pragma` is allowed. `#pragma sokol` without `@tag` is an error.
   Other `#pragma` lines are normal GLSL lines.
 - An unknown tag is an error: `unknown meta tag: @xyz`.
+- A tag line has at most 64 words (with `#pragma sokol`). More words are
+  the error "@tag tag has too many args (max 64 words in a tag line).".
 
 ## Tags
 
@@ -57,6 +66,10 @@ Rules:
 
 - Names of `@block`, `@vs`, `@fs`, `@cs` share one name space and are unique.
 - `@include_block` can only reference a block that is closed already.
+  A block can include a block more than once, so the code can double per
+  level: when the code of the current block gets larger than 256 MB, it is
+  the error "@include_block 'name': code is too large (max 268435456
+  bytes)".
 - `@program` must reference existing shaders of the correct stage. Program
   names are unique. At least one `@program` must exist.
 - The file must not end inside a block: `final @end missing.`

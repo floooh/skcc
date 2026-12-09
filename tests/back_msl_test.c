@@ -187,14 +187,22 @@ TEST(msl_storage_images) {
         "layout(local_size_x=8, local_size_y=8) in;\n"
         "layout(binding=0, rgba8) uniform image2D src;\n"
         "layout(binding=1, rgba8) uniform writeonly image2D dst;\n"
+        "layout(binding=2, rgba8) uniform image2D dst2;\n"
+        "layout(binding=3, r32f) uniform image2D rw;\n"
         "void main() {\n"
         "    ivec2 p = ivec2(gl_GlobalInvocationID.xy);\n"
         "    imageStore(dst, p, imageLoad(src, imageSize(src) - p - 1));\n"
+        "    imageStore(dst2, p, vec4(1.0));\n"
+        "    imageStore(rw, p, imageLoad(rw, p + 1));\n"
         "}\n"
         "@end\n"
         "@program p cs\n", _SKCC_SLANG_BIT(MAC)), "");
-    T_SRC_HAS(MAC, "cs", "texture2d<float, access::read_write> src [[texture(0)]]");
+    // access::read for an image without writes (read_write needs tier 2 for
+    // rgba8), access::write for an image without reads
+    T_SRC_HAS(MAC, "cs", "texture2d<float, access::read> src [[texture(0)]]");
     T_SRC_HAS(MAC, "cs", "texture2d<float, access::write> dst [[texture(1)]]");
+    T_SRC_HAS(MAC, "cs", "texture2d<float, access::write> dst2 [[texture(2)]]");
+    T_SRC_HAS(MAC, "cs", "texture2d<float, access::read_write> rw [[texture(3)]]");
     T_SRC_HAS(MAC, "cs", "dst.write(src.read(uint2(");
     T_SRC_HAS(MAC, "cs", "int2(src.get_width(), src.get_height())");
     T_ASSERT(pipe_src_valid(&tp));

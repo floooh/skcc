@@ -51,7 +51,10 @@ before their instruction is folded. Folded instructions stay until dce.
   transcendental functions (results can differ from GPU results).
 - Integer folding uses wrap-around arithmetic. Integer division by zero,
   `INT_MIN / -1`, float division by zero and out-of-range float to int
-  conversions are not folded. Float folding uses `float` (32-bit) arithmetic.
+  conversions (also NaN) are not folded: the GPU decides at run time. The
+  front end must give such constant expressions a value and saturates
+  (`03-glsl-language.md`, constant folding). Float folding uses `float`
+  (32-bit) arithmetic.
 - Identities with one constant operand, only for integers and bools:
   `x + 0`, `x - 0`, `x * 1`, `x * 0`, `true && x`, `false && x`,
   `false || x`, `true || x` (float `x * 0` is not 0 for NaN/Inf). Only
@@ -84,6 +87,27 @@ before their instruction is folded. Folded instructions stay until dce.
   of the entry point stay, also unused ones (reflection needs them, as
   spirv-opt `AggressiveDCE(preserveInterface)`).
 - Remove names and decorations of ids that are gone.
+
+## Cost
+
+The passes are linear in the size of the module (the inlined code
+included), so large shaders (thousands of calls, long call chains) do not
+take quadratic time or memory:
+
+- inline: one scan over the caller. After a call is inlined, the scan
+  continues at the inlined code (the code before it has no calls). The
+  id map, the functions by id, and the names and decorations of each
+  callee are tables made once (the callees do not change); the map
+  entries of a callee are reset after each call. New variables go after
+  the last variable (a cursor). Uses of call results are recorded and
+  replaced in one pass at the end (a value can be the result of a later
+  inlined call: the replacement follows the chain). The split of a call
+  block moves the list tail at once.
+- fold: a table of the loop headers, made once per run.
+- dce: a label to block table per function for the reachability walk.
+
+The callee analysis (dominators, constructs) is done per call; its cost
+depends on the size of the callee only.
 
 ## Not done
 

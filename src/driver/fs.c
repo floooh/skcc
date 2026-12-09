@@ -12,7 +12,9 @@ _skcc_input_read_t fs_read_file(_skcc_arena_t* a, _skcc_str_t path) {
     _skcc_input_read_t res = { .ok = false };
     if (0 == fseek(fp, 0, SEEK_END)) {
         long size = ftell(fp);
-        if ((size >= 0) && (size < (1L << 30)) && (0 == fseek(fp, 0, SEEK_SET))) {
+        if (size > (long)_SKCC_MAX_TEXT_LEN) {
+            res.too_large = true;
+        } else if ((size >= 0) && (0 == fseek(fp, 0, SEEK_SET))) {
             char* buf = (char*)_skcc_arena_alloc(a, (size_t)size + 1);
             if (fread(buf, 1, (size_t)size, fp) == (size_t)size) {
                 buf[size] = 0;

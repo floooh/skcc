@@ -25,7 +25,7 @@ skcc -i <input.glsl> -o <output> -l <slang>[:<slang>...] [options]
 | `-g`, `--genver <n>` | version number in the output header comment, default 1 (as sokol-shdc) |
 | `-d`, `--dump` | not implemented: error "option '--dump' is not implemented" |
 | `--ifdef` | wrap each backend in `#if defined(SOKOL_<BACKEND>)` |
-| `--defines <a:b:c>` | extra preprocessor defines |
+| `--defines <a:b:c>` | extra preprocessor defines; each name must be an identifier (error "invalid define name 'A=1' (must be an identifier)") |
 | `-m`, `--module <name>` | overrides the `@module` name (as sokol-shdc) |
 | `-r`, `--reflection` | write reflection functions |
 | `--save-intermediate-spirv` | write `<output>_<snippet>_<slang>.spv` files |

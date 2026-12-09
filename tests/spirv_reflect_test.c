@@ -183,6 +183,48 @@ TEST(reflect_storage_buffer) {
     T_EQ_INT(tp.refl.sbuf_structs.len, 1);
 }
 
+TEST(reflect_storage_image_access) {
+    // an image without reads is writeonly, an image without writes is
+    // readonly (backends only), as the sokol-shdc reflection
+    REFLECT(
+        "@cs cs\n"
+        "layout(local_size_x=8, local_size_y=8) in;\n"
+        "layout(binding=0, rgba8) uniform image2D img_r;\n"
+        "layout(binding=1, rgba8) uniform image2D img_w;\n"
+        "layout(binding=2, r32f) uniform image2D img_rw;\n"
+        "layout(binding=3, rgba8) uniform writeonly image2D img_wo;\n"
+        "layout(binding=4, r32ui) uniform uimage2D img_a;\n"
+        "layout(binding=5, rgba8) uniform image2D img_size;\n"
+        "void main() {\n"
+        "    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + imageSize(img_size);\n"
+        "    imageStore(img_w, p, imageLoad(img_r, p));\n"
+        "    imageStore(img_wo, p, vec4(1.0));\n"
+        "    imageStore(img_rw, p, imageLoad(img_rw, p + 1));\n"
+        "    imageAtomicAdd(img_a, p, 1u);\n"
+        "}\n"
+        "@end\n"
+        "@program p cs\n");
+    const _skcc_refl_program_t* prog = pipe_program(&tp, "p");
+    T_ASSERT(prog);
+    T_EQ_INT(prog->bindings.simgs.len, 6);
+    static const struct { const char* name; bool writeonly; bool readonly; } exp[] = {
+        { "img_r", false, true }, { "img_w", true, false }, { "img_rw", false, false },
+        { "img_wo", true, false }, { "img_a", false, false }, { "img_size", true, false },
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(exp); i++) {
+        bool found = false;
+        for (int k = 0; k < prog->bindings.simgs.len; k++) {
+            const _skcc_refl_simg_t* si = &prog->bindings.simgs.items[k];
+            if (_skcc_str_eq(si->name, _skcc_str_from_cstr(exp[i].name))) {
+                found = true;
+                T_EQ_INT(si->writeonly, exp[i].writeonly);
+                T_EQ_INT(si->readonly, exp[i].readonly);
+            }
+        }
+        T_ASSERT(found);
+    }
+}
+
 TEST(reflect_errors) {
     static const struct { const char* src; const char* err; } cases[] = {
         {
@@ -233,10 +275,40 @@ TEST(reflect_errors) {
             "@cs cs\nlayout(local_size_x=7) in;\nvoid main() { }\n@end\n@program p cs\n",
             "compute shader (local_size_x * local_size_y * local_size_z) must be a multiple of 32",
         },
+        {
+            // sokol_gfx limits of the stage interface (SG_MAX_VERTEX_ATTRIBUTES,
+            // SG_MAX_COLOR_ATTACHMENTS, 16 reflection slots)
+            "@vs vs\nlayout(location=0) in vec4 pos;\nlayout(location=20) in vec4 extra;\n"
+            "void main() { gl_Position = pos + extra; }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "vertex input 'extra': location 20 is too large (max 15)",
+        },
+        {
+            "@vs vs\nlayout(location=17) out vec4 v;\nvoid main() { gl_Position = vec4(0.0); v = vec4(1.0); }\n@end\n"
+            "@fs fs\nlayout(location=17) in vec4 v;\nout vec4 c;\nvoid main() { c = v; }\n@end\n@program p vs fs\n",
+            "stage output 'v': location 17 is too large (max 15)",
+        },
+        {
+            "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+            "@fs fs\nlayout(location=16) in vec4 v;\nout vec4 c;\nvoid main() { c = v; }\n@end\n@program p vs fs\n",
+            "stage input 'v': location 16 is too large (max 15)",
+        },
+        {
+            "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
+            "@fs fs\nlayout(location=8) out vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "fragment output 'c': location 8 is too large (max 7)",
+        },
     };
     for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
         REFLECT_ERR(cases[i].src, cases[i].err);
     }
+}
+
+// the highest locations that sokol_gfx allows
+TEST(reflect_location_limits) {
+    REFLECT("@vs vs\nlayout(location=15) in vec4 pos;\nlayout(location=15) out vec4 v;\n"
+        "void main() { gl_Position = pos; v = pos; }\n@end\n"
+        "@fs fs\nlayout(location=15) in vec4 v;\nlayout(location=7) out vec4 c;\nvoid main() { c = v; }\n@end\n@program p vs fs\n");
 }
 
 // interface blocks: the vs outputs and fs inputs match by the block name, not
@@ -341,7 +413,9 @@ void suite_spirv_reflect(void) {
     RUN(reflect_used_only);
     RUN(reflect_tags);
     RUN(reflect_storage_buffer);
+    RUN(reflect_storage_image_access);
     RUN(reflect_errors);
+    RUN(reflect_location_limits);
     RUN(reflect_interface_block_names);
     RUN(reflect_program_order);
     RUN(reflect_reserved_names);

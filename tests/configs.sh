@@ -3,7 +3,8 @@
 # Builds src/skcc.h with each backend alone (SKCC_ENABLE_*) and runs
 # tests/configs_main.c: the enabled shader language compiles, the others give
 # the 'not enabled' error. Warnings are errors. Without any SKCC_ENABLE_*
-# the build must fail with the #error. Exit 1 on a failure.
+# the build must fail with the #error. With <iso646.h> included first, the
+# build must work. Exit 1 on a failure.
 # Usage: tests/configs.sh
 # Env: CC (default: cc)
 cd "$(dirname "$0")/.." || exit 1
@@ -31,6 +32,16 @@ elif grep -q "define at least one of SKCC_ENABLE_" "$OUT/none.txt"; then
 else
     echo "configs: no backend: FAILED (other error)"
     cat "$OUT/none.txt"
+    FAIL=1
+fi
+# <iso646.h> before the implementation: no 'and', 'or', 'not', ... identifiers
+ALL="-DSKCC_ENABLE_GLSL -DSKCC_ENABLE_HLSL -DSKCC_ENABLE_MSL -DSKCC_ENABLE_WGSL -DSKCC_ENABLE_SPIRV_VK"
+# shellcheck disable=SC2086
+if $CC $FLAGS $ALL -include iso646.h -fsyntax-only tests/configs_main.c > "$OUT/iso646.txt" 2>&1; then
+    echo "configs: iso646.h: ok"
+else
+    echo "configs: iso646.h: FAILED"
+    cat "$OUT/iso646.txt"
     FAIL=1
 fi
 exit $FAIL

@@ -24,7 +24,22 @@ TEST(fs_read_write) {
     T_ASSERT(!fs_read_file(t_arena(), path).ok);
 }
 
+TEST(fs_read_too_large) {
+    // a sparse file one byte above the size limit
+    const char* path = SKCC_TEST_DIR "/../.fibs/skcc-fs-big.txt";
+    FILE* fp = fopen(path, "wb");
+    T_ASSERT(fp);
+    T_ASSERT(0 == fseek(fp, _SKCC_MAX_TEXT_LEN, SEEK_SET));
+    T_ASSERT(fputc('x', fp) == 'x');
+    T_ASSERT(0 == fclose(fp));
+    _skcc_input_read_t f = fs_read_file(t_arena(), _skcc_str_from_cstr(path));
+    remove(path);
+    T_ASSERT(!f.ok);
+    T_ASSERT(f.too_large);
+}
+
 void suite_driver_fs(void) {
     RUN(fs_paths);
     RUN(fs_read_write);
+    RUN(fs_read_too_large);
 }

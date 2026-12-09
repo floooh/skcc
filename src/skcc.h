@@ -474,6 +474,7 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 #endif
 #include <string.h>
 #include <stdarg.h>
+#include <limits.h>     // INT_MAX
 #include <stdlib.h>     // malloc, free, abort, strtod, strtof, qsort, bsearch
 #include <stdio.h>      // vsnprintf (the only stdio function in skcc.h)
 #include <math.h>
@@ -528,6 +529,9 @@ typedef struct {
 } _skcc_arena_t;
 
 #define _SKCC_ARENA_DEFAULT_CHUNK_SIZE (1 << 20)
+// largest single allocation (internal invariant: sizes from user input are
+// limited before, see _SKCC_MAX_TEXT_LEN)
+#define _SKCC_ARENA_MAX_ALLOC (SIZE_MAX / 4)
 
 #define _SKCC_ARENA_NEW(a, T) ((T*)_skcc_arena_alloc((a), sizeof(T)))
 #define _SKCC_ARENA_NEW_N(a, T, n) ((T*)_skcc_arena_alloc((a), sizeof(T) * (size_t)(n)))
@@ -1089,6 +1093,7 @@ typedef struct {
     _skcc_str_t name;
     _skcc_src_loc_t loc;
     _skcc_int_arr_t lines;    // indices into input_t.lines
+    int size;                 // bytes of the lines with line ends
     uint32_t opts[_SKCC_OPTS_NUM];
     bool closed;
 } _skcc_input_snippet_t;
@@ -1120,9 +1125,15 @@ typedef struct {
     _skcc_src_loc_t loc;
 } _skcc_input_const_t;
 
+// size limit of an input text (source, @include file, all files together,
+// the code of a snippet with its @include_block code), keeps sizes and
+// line numbers far from INT_MAX
+#define _SKCC_MAX_TEXT_LEN (1 << 28)
+
 // result of a file reader, !ok when the file can't be read
 typedef struct {
     bool ok;
+    bool too_large;         // !ok: longer than _SKCC_MAX_TEXT_LEN
     _skcc_str_t text;
 } _skcc_input_read_t;
 
@@ -1138,6 +1149,7 @@ typedef struct {
         void* user;
         _skcc_str_t root_path;
         _skcc_str_t base_dir;       // base of @include paths
+        int size;                   // bytes of the files read
     } read;
     _skcc_str_t module;
     _SKCC_ARR(_skcc_input_line_t) lines;
@@ -1774,6 +1786,7 @@ enum {
     _SKCC_REFL_MAX_SAMPLERS = 14,
     _SKCC_REFL_MAX_PAIRS = 32,
     _SKCC_REFL_MAX_ATTRS = 16,
+    _SKCC_REFL_MAX_COLOR_ATTACHMENTS = 8,
 };
 
 typedef enum {
@@ -1881,7 +1894,8 @@ typedef struct {
     _skcc_str_t name;
     _skcc_refl_image_type_t type;
     uint32_t format;        // SPIR-V image format
-    bool writeonly;
+    bool writeonly;         // writeonly, or never read
+    bool readonly;          // never written (backends only, not in the sokol reflection)
     struct {
         int hlsl_u, msl_texture, wgsl_binding, spirv_binding, glsl_binding;
         int wgsl_group, spirv_set;
@@ -2340,6 +2354,7 @@ struct _skcc_arena_chunk_t {
 };
 
 _SKCC_PRIVATE size_t _skcc_arena_align_up(size_t v) {
+    SKCC_ASSERT(v <= _SKCC_ARENA_MAX_ALLOC);
     return (v + (_SKCC_ARENA_ALIGN - 1)) & ~(size_t)(_SKCC_ARENA_ALIGN - 1);
 }
 
@@ -2371,7 +2386,7 @@ _SKCC_PRIVATE _skcc_arena_chunk_t* _skcc_arena_new_chunk(_skcc_arena_t* a, size_
 
 // zero-initialized memory, 16-byte aligned, never returns NULL
 _SKCC_PRIVATE void* _skcc_arena_alloc(_skcc_arena_t* a, size_t size) {
-    SKCC_ASSERT(a && (a->chunk_size > 0));
+    SKCC_ASSERT(a && (a->chunk_size > 0) && (size <= _SKCC_ARENA_MAX_ALLOC));
     size = _skcc_arena_align_up(_SKCC_MAX(size, (size_t)1));
     _skcc_arena_chunk_t* c = a->head;
     if (!c || ((c->size - c->used) < size)) {
@@ -2387,7 +2402,7 @@ _SKCC_PRIVATE void* _skcc_arena_alloc(_skcc_arena_t* a, size_t size) {
 
 // grow in place when ptr is the last allocation, else allocate and copy
 _SKCC_PRIVATE void* _skcc_arena_realloc(_skcc_arena_t* a, void* ptr, size_t old_size, size_t new_size) {
-    SKCC_ASSERT(a);
+    SKCC_ASSERT(a && (new_size <= _SKCC_ARENA_MAX_ALLOC));
     if (!ptr) {
         return _skcc_arena_alloc(a, new_size);
     }
@@ -2426,7 +2441,10 @@ _SKCC_PRIVATE void _skcc_arr_grow_(_skcc_arena_t* a, void* items_ptr, int* cap, 
 
 // >>> base/str.c
 _SKCC_PRIVATE _skcc_str_t _skcc_str_from_cstr(const char* s) {
-    return (_skcc_str_t){ .ptr = s, .len = s ? (int)strlen(s) : 0 };
+    size_t len = s ? strlen(s) : 0;
+    // user texts are limited before (_SKCC_MAX_TEXT_LEN)
+    SKCC_ASSERT(len <= (size_t)INT_MAX);
+    return (_skcc_str_t){ .ptr = s, .len = (int)len };
 }
 
 _SKCC_PRIVATE bool _skcc_str_eq(_skcc_str_t a, _skcc_str_t b) {
@@ -2494,6 +2512,7 @@ _SKCC_PRIVATE int _skcc_str_rfind_char(_skcc_str_t s, char c) {
 
 // null-terminated copy in the arena
 _SKCC_PRIVATE _skcc_str_t _skcc_str_dup(_skcc_arena_t* a, _skcc_str_t s) {
+    SKCC_ASSERT((s.len >= 0) && (s.len < INT_MAX));
     char* p = (char*)_skcc_arena_alloc(a, (size_t)s.len + 1);
     if (s.len > 0) {
         memcpy(p, s.ptr, (size_t)s.len);
@@ -2957,6 +2976,10 @@ _SKCC_PRIVATE bool _skcc_input_load_file(_skcc_input_t* inp, _skcc_str_t path, _
         return false;
     }
     _skcc_input_read_t file_text = inp->read.fn(inp->read.user, inp->arena, path);
+    if (!file_text.ok && file_text.too_large) {
+        _skcc_diag_error(inp->diag, (depth == 0) ? (_skcc_src_loc_t){ .file = file } : incl_loc, "file '%.*s' is too large (max %d bytes)", _SKCC_STR_ARG(path), _SKCC_MAX_TEXT_LEN);
+        return false;
+    }
     if (!file_text.ok) {
         if (depth == 0) {
             _skcc_diag_error(inp->diag, (_skcc_src_loc_t){ .file = file }, "Failed to open input file '%.*s'", _SKCC_STR_ARG(path));
@@ -2965,6 +2988,12 @@ _SKCC_PRIVATE bool _skcc_input_load_file(_skcc_input_t* inp, _skcc_str_t path, _
         }
         return false;
     }
+    SKCC_ASSERT((file_text.text.len >= 0) && (inp->read.size <= _SKCC_MAX_TEXT_LEN));
+    if (file_text.text.len > (_SKCC_MAX_TEXT_LEN - inp->read.size)) {
+        _skcc_diag_error(inp->diag, (depth == 0) ? (_skcc_src_loc_t){ .file = file } : incl_loc, "input is too large with '%.*s' (max %d bytes in all files)", _SKCC_STR_ARG(path), _SKCC_MAX_TEXT_LEN);
+        return false;
+    }
+    inp->read.size += file_text.text.len;
     _skcc_str_t text = _skcc_input_strip_comments(inp->arena, file_text.text);
     _skcc_arr_push(inp->arena, loaded, file);
     int line_nr = 1;
@@ -3223,7 +3252,8 @@ _SKCC_PRIVATE bool _skcc_input_parse_options_tag(_skcc_input_t* inp, const _skcc
         return false;
     }
     _skcc_opts_lang_t lang = _skcc_str_eq_cstr(toks[0], "@glsl_options") ? _SKCC_OPTS_GLSL : (_skcc_str_eq_cstr(toks[0], "@hlsl_options") ? _SKCC_OPTS_HLSL : _SKCC_OPTS_MSL);
-    for (int i = 1; i < _SKCC_MIN(n, _SKCC_INPUT_MAX_TOKS); i++) {
+    SKCC_ASSERT(n <= _SKCC_INPUT_MAX_TOKS);
+    for (int i = 1; i < n; i++) {
         if (_skcc_str_eq_cstr(toks[i], "fixup_clipspace")) {
             inp->snippets.items[cur].opts[lang] |= _SKCC_INPUT_OPT_FIXUP_CLIPSPACE;
         } else if (_skcc_str_eq_cstr(toks[i], "flip_vert_y")) {
@@ -3317,17 +3347,24 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
     _skcc_diag_t* d = inp->diag;
     const _skcc_input_line_t* line = &inp->lines.items[line_index];
     _skcc_str_t toks[_SKCC_INPUT_MAX_TOKS];
-    int n = _skcc_input_normalize_pragma(inp, line, toks, _skcc_input_split_tokens(line->text, toks, _SKCC_INPUT_MAX_TOKS));
+    int num_toks = _skcc_input_split_tokens(line->text, toks, _SKCC_INPUT_MAX_TOKS);
+    int n = _skcc_input_normalize_pragma(inp, line, toks, num_toks);
     if (n < 0) {
         return false;
     }
     if ((n == 0) || (toks[0].ptr[0] != '@')) {
         if (*cur >= 0) {
             _skcc_arr_push(inp->arena, &inp->snippets.items[*cur].lines, line_index);
+            inp->snippets.items[*cur].size += line->text.len + 1;
         }
         return true;
     }
     _skcc_str_t tag = toks[0];
+    // toks has the first _SKCC_INPUT_MAX_TOKS words of the line
+    if (num_toks > _SKCC_INPUT_MAX_TOKS) {
+        _skcc_diag_error(d, line->loc, "%.*s tag has too many args (max %d words in a tag line).", _SKCC_STR_ARG(tag), _SKCC_INPUT_MAX_TOKS);
+        return false;
+    }
     if (_skcc_str_eq_cstr(tag, "@module")) {
         if (n != 2) {
             _skcc_diag_error(d, line->loc, "@module tag must have exactly one arg (@lib name)");
@@ -3393,9 +3430,15 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
             _skcc_diag_error(d, line->loc, "@block '%.*s' not found for including.", _SKCC_STR_ARG(toks[1]));
             return false;
         }
+        // a block can include a block more than once: limit the size
+        if (inp->snippets.items[src].size > (_SKCC_MAX_TEXT_LEN - inp->snippets.items[*cur].size)) {
+            _skcc_diag_error(d, line->loc, "@include_block '%.*s': code is too large (max %d bytes)", _SKCC_STR_ARG(toks[1]), _SKCC_MAX_TEXT_LEN);
+            return false;
+        }
         for (int i = 0; i < inp->snippets.items[src].lines.len; i++) {
             _skcc_arr_push(inp->arena, &inp->snippets.items[*cur].lines, inp->snippets.items[src].lines.items[i]);
         }
+        inp->snippets.items[*cur].size += inp->snippets.items[src].size;
     } else if (_skcc_str_eq_cstr(tag, "@end")) {
         if (n != 1) {
             _skcc_diag_error(d, line->loc, "@end tag must be the only word in a line.");
@@ -3922,6 +3965,8 @@ _SKCC_PRIVATE void _skcc_lex_dump_text(const _skcc_token_arr_t* toks, _skcc_strb
 
 #define _SKCC_PP_MAX_COND_DEPTH (64)
 #define _SKCC_PP_MAX_EXPANSION_DEPTH (256)
+// largest #line number (with _SKCC_MAX_TEXT_LEN, line numbers fit in int)
+#define _SKCC_PP_MAX_LINE (1 << 30)
 
 typedef struct {
     _skcc_str_t name;
@@ -4459,6 +4504,27 @@ _SKCC_PRIVATE bool _skcc_pp_cx_enter(_skcc_pp_cexpr_t* c) {
     return true;
 }
 
+// arithmetic of #if: wraps around on overflow (two's complement, no
+// undefined behaviour), shift amounts are taken modulo 64
+_SKCC_PRIVATE int64_t _skcc_pp_wrap(uint64_t v) {
+    // the conversion to int64_t of a value above INT64_MAX is implementation-defined
+    return (v <= (uint64_t)INT64_MAX) ? (int64_t)v : -(int64_t)(~v) - 1;
+}
+
+_SKCC_PRIVATE int64_t _skcc_pp_shr(int64_t v, int64_t amount) {
+    int s = (int)(amount & 63);
+    // arithmetic shift, also for negative values
+    return (v < 0) ? ~(~v >> s) : (v >> s);
+}
+
+_SKCC_PRIVATE int64_t _skcc_pp_div(int64_t a, int64_t b, bool mod) {
+    SKCC_ASSERT(b != 0);
+    if ((a == INT64_MIN) && (b == -1)) {
+        return mod ? 0 : INT64_MIN;
+    }
+    return mod ? (a % b) : (a / b);
+}
+
 // integer literal text (decimal, octal, hex, optional u suffix)
 _SKCC_PRIVATE _skcc_pp_value_t _skcc_pp_parse_int_text(_skcc_str_t s) {
     int64_t v = 0;
@@ -4488,7 +4554,7 @@ _SKCC_PRIVATE _skcc_pp_value_t _skcc_pp_parse_int_text(_skcc_str_t s) {
         if (d >= base) {
             return (_skcc_pp_value_t){0};
         }
-        v = (int64_t)((uint64_t)v * (uint64_t)base + (uint64_t)d);
+        v = _skcc_pp_wrap((uint64_t)v * (uint64_t)base + (uint64_t)d);
     }
     return (_skcc_pp_value_t){ .ok = true, .value = v };
 }
@@ -4523,7 +4589,7 @@ _SKCC_PRIVATE int64_t _skcc_pp_cx_binary(_skcc_pp_cexpr_t* c, int min_prec) {
         c->pos++;
         int64_t rhs = _skcc_pp_cx_binary(c, prec + 1);
         switch (t->kind) {
-            case _SKCC_TOK_STAR: lhs = lhs * rhs; break;
+            case _SKCC_TOK_STAR: lhs = _skcc_pp_wrap((uint64_t)lhs * (uint64_t)rhs); break;
             case _SKCC_TOK_SLASH:
             case _SKCC_TOK_PERCENT:
                 if (rhs == 0) {
@@ -4531,13 +4597,13 @@ _SKCC_PRIVATE int64_t _skcc_pp_cx_binary(_skcc_pp_cexpr_t* c, int min_prec) {
                     c->error = true;
                     lhs = 0;
                 } else {
-                    lhs = (t->kind == _SKCC_TOK_SLASH) ? (lhs / rhs) : (lhs % rhs);
+                    lhs = _skcc_pp_div(lhs, rhs, t->kind == _SKCC_TOK_PERCENT);
                 }
                 break;
-            case _SKCC_TOK_PLUS: lhs = lhs + rhs; break;
-            case _SKCC_TOK_MINUS: lhs = lhs - rhs; break;
-            case _SKCC_TOK_SHL: lhs = (int64_t)((uint64_t)lhs << (rhs & 63)); break;
-            case _SKCC_TOK_SHR: lhs = lhs >> (rhs & 63); break;
+            case _SKCC_TOK_PLUS: lhs = _skcc_pp_wrap((uint64_t)lhs + (uint64_t)rhs); break;
+            case _SKCC_TOK_MINUS: lhs = _skcc_pp_wrap((uint64_t)lhs - (uint64_t)rhs); break;
+            case _SKCC_TOK_SHL: lhs = _skcc_pp_wrap((uint64_t)lhs << (rhs & 63)); break;
+            case _SKCC_TOK_SHR: lhs = _skcc_pp_shr(lhs, rhs); break;
             case _SKCC_TOK_LT: lhs = lhs < rhs; break;
             case _SKCC_TOK_GT: lhs = lhs > rhs; break;
             case _SKCC_TOK_LE: lhs = lhs <= rhs; break;
@@ -4620,7 +4686,7 @@ _SKCC_PRIVATE int64_t _skcc_pp_cx_unary(_skcc_pp_cexpr_t* c, const _skcc_token_t
     int64_t v = _skcc_pp_cx_primary(c);
     c->depth--;
     switch (t->kind) {
-        case _SKCC_TOK_MINUS: return -v;
+        case _SKCC_TOK_MINUS: return _skcc_pp_wrap(0 - (uint64_t)v);
         case _SKCC_TOK_TILDE: return ~v;
         case _SKCC_TOK_NOT: return !v;
         default: return v;
@@ -4858,6 +4924,11 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
         }
         if (!line.ok || (line.value < 0) || !file_number.ok || (file_number.value < 0)) {
             _skcc_diag_error(pp->d, loc, "#line needs a line number and an optional source string number");
+            return false;
+        }
+        // with the source size limit, line numbers stay below INT_MAX
+        if ((line.value > _SKCC_PP_MAX_LINE) || (file_number.value > _SKCC_PP_MAX_LINE)) {
+            _skcc_diag_error(pp->d, loc, "#line number is too large (max %d)", _SKCC_PP_MAX_LINE);
             return false;
         }
         // the line after the directive gets the number 'line'
@@ -5624,6 +5695,29 @@ _SKCC_PRIVATE _skcc_type_kind_t _skcc_types_flat_kind(const _skcc_type_t* t, int
     SKCC_ASSERT_UNREACHABLE();
 }
 
+// float to integer for constant folding (C casts are undefined for NaN and
+// values out of range): truncate, NaN gives 0, saturate to lo..hi. The
+// same result on all hosts (also the rule of D3D and WGSL).
+_SKCC_PRIVATE int64_t _skcc_types_f2i(double d, int64_t lo, int64_t hi) {
+    if (isnan(d)) {
+        return 0;
+    }
+    // (double)INT64_MAX is 2^63, larger values saturate
+    if (d <= (double)lo) {
+        return lo;
+    }
+    if (d >= (double)hi) {
+        return hi;
+    }
+    return (int64_t)d;
+}
+
+// low 32 bits as int32 (wrap-around, two's complement)
+_SKCC_PRIVATE int32_t _skcc_types_wrap_i32(int64_t v) {
+    uint32_t u = (uint32_t)((uint64_t)v & 0xFFFFFFFFu);
+    return (u <= (uint32_t)INT32_MAX) ? (int32_t)u : (int32_t)(u - 0x80000000u) + INT32_MIN;
+}
+
 // value as double / int64 for any scalar kind
 _SKCC_PRIVATE double _skcc_types_val_as_double(_skcc_type_kind_t k, _skcc_scalar_val_t v) {
     switch (k) {
@@ -5641,8 +5735,8 @@ _SKCC_PRIVATE int64_t _skcc_types_val_as_int(_skcc_type_kind_t k, _skcc_scalar_v
         case _SKCC_TYPE_BOOL: return v.b ? 1 : 0;
         case _SKCC_TYPE_INT: return v.i;
         case _SKCC_TYPE_UINT: return v.u;
-        case _SKCC_TYPE_FLOAT: return (int64_t)v.f;
-        case _SKCC_TYPE_DOUBLE: return (int64_t)v.d;
+        case _SKCC_TYPE_FLOAT: return _skcc_types_f2i((double)v.f, INT64_MIN, INT64_MAX);
+        case _SKCC_TYPE_DOUBLE: return _skcc_types_f2i(v.d, INT64_MIN, INT64_MAX);
         default: SKCC_ASSERT_UNREACHABLE();
     }
 }
@@ -5661,13 +5755,17 @@ _SKCC_PRIVATE _skcc_scalar_val_t _skcc_types_val_convert(_skcc_type_kind_t from,
             r.b = from_float ? (_skcc_types_val_as_double(from, v) != 0.0) : (_skcc_types_val_as_int(from, v) != 0);
             break;
         case _SKCC_TYPE_INT:
-            r.i = (from == _SKCC_TYPE_UINT) ? (int32_t)v.u : (int32_t)_skcc_types_val_as_int(from, v);
+            if (from_float) {
+                r.i = (int32_t)_skcc_types_f2i(_skcc_types_val_as_double(from, v), INT32_MIN, INT32_MAX);
+            } else {
+                r.i = _skcc_types_wrap_i32(_skcc_types_val_as_int(from, v));
+            }
             break;
         case _SKCC_TYPE_UINT:
             if (from_float) {
                 // negative float to uint: through int, as most compilers do
                 double d = _skcc_types_val_as_double(from, v);
-                r.u = (d < 0.0) ? (uint32_t)(int32_t)d : (uint32_t)d;
+                r.u = (d < 0.0) ? (uint32_t)_skcc_types_f2i(d, INT32_MIN, 0) : (uint32_t)_skcc_types_f2i(d, 0, UINT32_MAX);
             } else {
                 r.u = (uint32_t)_skcc_types_val_as_int(from, v);
             }
@@ -9667,12 +9765,14 @@ _SKCC_PRIVATE _skcc_const_val_t* _skcc_sema_fold_builtin(_skcc_sema_ctx_t* c, _s
                 break;
             }
         }
+        // integer results: the arguments are integers, r is exact; it is out
+        // of range only for abs(INT_MIN), which wraps to INT_MIN (as GPUs)
         if (_skcc_sema_is_float_kind(k)) {
             cv->v[i] = _skcc_sema_from_double(k, r);
         } else if (k == _SKCC_TYPE_INT) {
-            cv->v[i].i = (int32_t)r;
+            cv->v[i].i = _skcc_types_wrap_i32(_skcc_types_f2i(r, INT64_MIN, INT64_MAX));
         } else if (k == _SKCC_TYPE_UINT) {
-            cv->v[i].u = (uint32_t)r;
+            cv->v[i].u = (uint32_t)_skcc_types_f2i(r, 0, UINT32_MAX);
         } else {
             return 0;
         }
@@ -11850,6 +11950,32 @@ _SKCC_PRIVATE void _skcc_spv_put_str(_skcc_arena_t* a, _skcc_spv_words_t* w, _sk
     }
 }
 
+// string literal at operand k (the inverse of put_str). SPIR-V packs the
+// characters little-endian into the words: on a little-endian host the
+// result is a view into the words, else a copy in the arena. The string
+// ends at the first 0 byte or at the end of the operands.
+_SKCC_PRIVATE _skcc_str_t _skcc_spv_get_str(_skcc_arena_t* a, const uint32_t* ops, int num_ops, int k) {
+    if ((k < 0) || (k >= num_ops)) {
+        return _SKCC_STR("");
+    }
+    const int max_len = (num_ops - k) * 4;
+    int len = 0;
+    while ((len < max_len) && (((ops[k + len / 4] >> (8 * (len % 4))) & 0xFFu) != 0)) {
+        len++;
+    }
+    const uint32_t probe = 1;
+    uint8_t first_byte;
+    memcpy(&first_byte, &probe, 1);
+    if (first_byte == 1) {
+        return (_skcc_str_t){ .ptr = (const char*)&ops[k], .len = len };
+    }
+    char* buf = (char*)_skcc_arena_alloc(a, (size_t)len + 1);
+    for (int i = 0; i < len; i++) {
+        buf[i] = (char)((ops[k + i / 4] >> (8 * (i % 4))) & 0xFFu);
+    }
+    return (_skcc_str_t){ .ptr = buf, .len = len };
+}
+
 // --- module level instructions ---
 
 // module level
@@ -12308,8 +12434,11 @@ _SKCC_PRIVATE bool _skcc_spv_read(_skcc_spv_module_t* m, _skcc_arena_t* a, const
             _skcc_spv_list_append(&block->insts, _skcc_spv_new_inst(m, op, type, id, w, n));
         } else {
             _skcc_spv_inst_t* inst = _skcc_spv_add(m, _skcc_spv_section_of(op), op, type, id, w, n);
-            if ((op == _SKCC_SPV_OP_EXT_INST_IMPORT) && (n >= 3) && (memcmp(w, "GLSL.std.450", 12) == 0)) {
-                m->glsl_ext = inst->id;
+            if (op == _SKCC_SPV_OP_EXT_INST_IMPORT) {
+                _skcc_str_t ext = _skcc_spv_get_str(m->arena, inst->ops, inst->num_ops, 0);
+                if (_skcc_str_eq_cstr(ext, "GLSL.std.450")) {
+                    m->glsl_ext = inst->id;
+                }
             }
         }
     }
@@ -15473,14 +15602,14 @@ _SKCC_PRIVATE const _skcc_spv_inst_t* _skcc_reflect_def(const _skcc_reflect_rc_t
     return _skcc_spv_def(c->m, id);
 }
 
-_SKCC_PRIVATE _skcc_str_t _skcc_reflect_inst_str(const _skcc_spv_inst_t* i, int k) {
-    return (k < i->num_ops) ? _skcc_str_from_cstr((const char*)&i->ops[k]) : _SKCC_STR("");
+_SKCC_PRIVATE _skcc_str_t _skcc_reflect_inst_str(const _skcc_spv_module_t* m, const _skcc_spv_inst_t* i, int k) {
+    return _skcc_spv_get_str(m->arena, i->ops, i->num_ops, k);
 }
 
 _SKCC_PRIVATE _skcc_str_t _skcc_reflect_name_of(const _skcc_spv_module_t* m, uint32_t id) {
     for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
         if ((i->op == _SKCC_SPV_OP_NAME) && (i->ops[0] == id)) {
-            return _skcc_reflect_inst_str(i, 1);
+            return _skcc_reflect_inst_str(m, i, 1);
         }
     }
     return _SKCC_STR("");
@@ -15489,7 +15618,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_reflect_name_of(const _skcc_spv_module_t* m, uin
 _SKCC_PRIVATE _skcc_str_t _skcc_reflect_member_name(const _skcc_spv_module_t* m, uint32_t sid, int idx) {
     for (const _skcc_spv_inst_t* i = m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
         if ((i->op == _SKCC_SPV_OP_MEMBER_NAME) && (i->ops[0] == sid) && (i->ops[1] == (uint32_t)idx)) {
-            return _skcc_reflect_inst_str(i, 2);
+            return _skcc_reflect_inst_str(m, i, 2);
         }
     }
     return _SKCC_STR("");
@@ -15756,6 +15885,30 @@ _SKCC_PRIVATE uint32_t _skcc_reflect_root_var(const _skcc_reflect_rc_t* c, uint3
     return 0;
 }
 
+typedef struct {
+    bool read;      // imageLoad or an image atomic
+    bool written;   // imageStore or an image atomic
+} _skcc_reflect_image_use_t;
+
+// how the module uses a storage image variable (as the SPIRV-Cross access
+// deduction that sokol-shdc gets)
+_SKCC_PRIVATE _skcc_reflect_image_use_t _skcc_reflect_image_use(const _skcc_reflect_rc_t* c, uint32_t var) {
+    _skcc_reflect_image_use_t use = {0};
+    for (const _skcc_spv_func_t* f = c->m->first_func; f; f = f->next) {
+        for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+            for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+                bool read = (i->op == _SKCC_SPV_OP_IMAGE_READ) || (i->op == _SKCC_SPV_OP_IMAGE_TEXEL_POINTER);
+                bool written = (i->op == _SKCC_SPV_OP_IMAGE_WRITE) || (i->op == _SKCC_SPV_OP_IMAGE_TEXEL_POINTER);
+                if ((read || written) && (_skcc_reflect_root_var(c, i->ops[0]) == var)) {
+                    use.read |= read;
+                    use.written |= written;
+                }
+            }
+        }
+    }
+    return use;
+}
+
 _SKCC_PRIVATE bool _skcc_reflect_is_dref(uint16_t op) {
     return (op == _SKCC_SPV_OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD) || (op == _SKCC_SPV_OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD) ||
            (op == _SKCC_SPV_OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD) || (op == _SKCC_SPV_OP_IMAGE_SAMPLE_PROJ_DREF_EXPLICIT_LOD) ||
@@ -15869,7 +16022,17 @@ _SKCC_PRIVATE void _skcc_reflect_scan_interface(_skcc_reflect_rc_t* c, _skcc_ref
             name = _skcc_reflect_name_of(c->m, tid);
         }
     }
-    if ((loc < 0) || (loc >= _SKCC_REFL_MAX_ATTRS)) {
+    if (loc < 0) {
+        return;
+    }
+    // limits of sokol_gfx: SG_MAX_VERTEX_ATTRIBUTES, SG_MAX_COLOR_ATTACHMENTS,
+    // and the 16 attribute slots of the reflection for the vs-fs interface
+    const bool fs_out = !in && (out->stage == _SKCC_STAGE_FS);
+    const bool vs_in = in && (out->stage == _SKCC_STAGE_VS);
+    const int max_loc = fs_out ? (_SKCC_REFL_MAX_COLOR_ATTACHMENTS - 1) : (_SKCC_REFL_MAX_ATTRS - 1);
+    if (loc > max_loc) {
+        const char* what = vs_in ? "vertex input" : fs_out ? "fragment output" : in ? "stage input" : "stage output";
+        _skcc_reflect_error(c, "%s '%.*s': location %d is too large (max %d)", what, _SKCC_STR_ARG(name), loc, max_loc);
         return;
     }
     _skcc_refl_type_t type = { .name = name, .cols = 1, .rows = 1 };
@@ -15990,7 +16153,7 @@ _SKCC_PRIVATE bool _skcc_reflect_sbuf_equal(const _skcc_refl_sbuf_t* a, const _s
 
 _SKCC_PRIVATE bool _skcc_reflect_simg_equal(const _skcc_refl_simg_t* a, const _skcc_refl_simg_t* b) {
     return (a->stage == b->stage) && (a->slot == b->slot) && _skcc_str_eq(a->name, b->name) && (a->type == b->type) &&
-           (a->format == b->format) && (a->writeonly == b->writeonly);
+           (a->format == b->format) && (a->writeonly == b->writeonly) && (a->readonly == b->readonly);
 }
 
 _SKCC_PRIVATE bool _skcc_reflect_tex_equal(const _skcc_refl_texture_t* a, const _skcc_refl_texture_t* b) {
@@ -16453,13 +16616,19 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 _skcc_reflect_error(&c, "storage image '%.*s': unsupported access format", _SKCC_STR_ARG(vname));
                 break;
             }
+            // an image that is never read is writeonly, an image that is
+            // never written is readonly (as sokol-shdc); writeonly wins
+            // for an image without reads and writes
+            _skcc_reflect_image_use_t use = _skcc_reflect_image_use(&c, v->id);
+            bool writeonly = _skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_READABLE).ok || !use.read;
             _skcc_refl_simg_t s = {
                 .stage = out.stage,
                 .slot = _skcc_reflect_declared_binding(&c, vname, false),
                 .name = vname,
                 .type = _skcc_reflect_image_type(t),
                 .format = t->ops[6],
-                .writeonly = _skcc_reflect_deco(m, v->id, _SKCC_SPV_DECO_NON_READABLE).ok,
+                .writeonly = writeonly,
+                .readonly = !writeonly && !use.written,
                 .var = v->id,
             };
             if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, s.slot, vname, 1)) {
@@ -16660,13 +16829,14 @@ _SKCC_PRIVATE void _skcc_dce_dead_functions(_skcc_dce_t* c) {
 
 // --- blocks ---
 
-_SKCC_PRIVATE _skcc_spv_block_t* _skcc_dce_find_block(_skcc_spv_func_t* f, uint32_t label) {
+// label -> block of a function, size m->bound
+_SKCC_PRIVATE _skcc_spv_block_t** _skcc_dce_block_table(_skcc_dce_t* c, _skcc_spv_func_t* f) {
+    _skcc_spv_block_t** r = _SKCC_ARENA_NEW_N(c->a, _skcc_spv_block_t*, c->m->bound);
     for (_skcc_spv_block_t* b = f->first; b; b = b->next) {
-        if (b->label == label) {
-            return b;
-        }
+        SKCC_ASSERT(b->label < c->m->bound);
+        r[b->label] = b;
     }
-    return 0;
+    return r;
 }
 
 _SKCC_PRIVATE void _skcc_dce_set_only(_skcc_dce_t* c, _skcc_spv_block_t* b, uint16_t op, const uint32_t* ops, int num_ops) {
@@ -16689,6 +16859,7 @@ _SKCC_PRIVATE void _skcc_dce_dead_blocks(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     uint32_t bound = c->m->bound;
     uint8_t* state = _SKCC_ARENA_NEW_N(c->a, uint8_t, bound);   // 1 reachable, 2 merge, 3 continue (of a reachable header)
     uint32_t* cont_header = _SKCC_ARENA_NEW_N(c->a, uint32_t, bound);
+    _skcc_spv_block_t** block_of = _skcc_dce_block_table(c, f);
     SKCC_ASSERT(f->first);
     int sp = 0;
     stack[sp++] = f->first;
@@ -16715,7 +16886,7 @@ _SKCC_PRIVATE void _skcc_dce_dead_blocks(_skcc_dce_t* c, _skcc_spv_func_t* f) {
             uint32_t target = t->ops[k];
             if (state[target] != 1) {
                 state[target] = 1;
-                _skcc_spv_block_t* s = _skcc_dce_find_block(f, target);
+                _skcc_spv_block_t* s = (target < bound) ? block_of[target] : 0;
                 SKCC_ASSERT(s);
                 stack[sp++] = s;
             }
@@ -17067,6 +17238,7 @@ typedef struct {
     uint32_t* stored;
     uint32_t* stamp;            // block number of 'stored'
     uint32_t block_num;
+    bool* loop_header;          // label -> block with OpLoopMerge (fold does not change them)
     bool changed;
 } _skcc_fold_t;
 
@@ -17587,17 +17759,24 @@ _SKCC_PRIVATE uint32_t _skcc_fold_inst(_skcc_fold_t* c, const _skcc_spv_inst_t* 
 
 // --- branches ---
 
-_SKCC_PRIVATE bool _skcc_fold_is_loop_header(const _skcc_spv_func_t* f, uint32_t label) {
-    for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
-        if (b->label == label) {
+// loop headers of all functions (labels are unique in the module)
+_SKCC_PRIVATE bool* _skcc_fold_loop_headers(_skcc_spv_module_t* m) {
+    bool* r = _SKCC_ARENA_NEW_N(m->arena, bool, m->bound);
+    for (const _skcc_spv_func_t* f = m->first_func; f; f = f->next) {
+        for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
             const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(b);
-            return t && t->prev && (t->prev->op == _SKCC_SPV_OP_LOOP_MERGE);
+            SKCC_ASSERT(b->label < m->bound);
+            r[b->label] = t && t->prev && (t->prev->op == _SKCC_SPV_OP_LOOP_MERGE);
         }
     }
-    return false;
+    return r;
 }
 
-_SKCC_PRIVATE void _skcc_fold_branch(_skcc_fold_t* c, const _skcc_spv_func_t* f, _skcc_spv_block_t* b) {
+_SKCC_PRIVATE bool _skcc_fold_is_loop_header(const _skcc_fold_t* c, uint32_t label) {
+    return (label < c->map_len) && c->loop_header[label];
+}
+
+_SKCC_PRIVATE void _skcc_fold_branch(_skcc_fold_t* c, _skcc_spv_block_t* b) {
     _skcc_spv_inst_t* t = _skcc_spv_block_terminator(b);
     if (!t) {
         return;
@@ -17610,7 +17789,7 @@ _SKCC_PRIVATE void _skcc_fold_branch(_skcc_fold_t* c, const _skcc_spv_func_t* f,
         }
         uint32_t target = v.v[0] ? t->ops[1] : t->ops[2];
         // keep loop headers (no merge before the branch) and back edges
-        if ((mi && (mi->op == _SKCC_SPV_OP_LOOP_MERGE)) || _skcc_fold_is_loop_header(f, t->ops[1]) || _skcc_fold_is_loop_header(f, t->ops[2])) {
+        if ((mi && (mi->op == _SKCC_SPV_OP_LOOP_MERGE)) || _skcc_fold_is_loop_header(c, t->ops[1]) || _skcc_fold_is_loop_header(c, t->ops[2])) {
             return;
         }
         if (mi && (mi->op == _SKCC_SPV_OP_SELECTION_MERGE)) {
@@ -17700,6 +17879,7 @@ _SKCC_PRIVATE bool _skcc_fold_run(_skcc_spv_module_t* m) {
         .map_len = m->bound,
         .stored = stored,
         .stamp = stamp,
+        .loop_header = _skcc_fold_loop_headers(m),
     };
     int buf[64];
     for (_skcc_spv_func_t* f = m->first_func; f; f = f->next) {
@@ -17723,7 +17903,7 @@ _SKCC_PRIVATE bool _skcc_fold_run(_skcc_spv_module_t* m) {
                     }
                 }
             }
-            _skcc_fold_branch(&c, f, b);
+            _skcc_fold_branch(&c, b);
         }
     }
     return c.changed;
@@ -17750,8 +17930,17 @@ typedef struct {
         bool* breakable;            // header of a loop or switch
         int* parent;                // enclosing construct of a header, -1: none, -2: not known yet
     } callee;
-    uint32_t* map;              // callee id -> caller id (0: not mapped)
+    // tables of the module before inlining, ids < map_len (callees do not change)
+    uint32_t* map;              // callee id -> caller id (0: not mapped), reset after each call
     uint32_t map_len;
+    _skcc_spv_func_t** func_of; // function id -> function
+    int* owner;                 // label or result id -> function number + 1, 0: none
+    int* debug_start;           // names of the ids of function number f: debug[debug_start[f] .. debug_start[f + 1]]
+    const _skcc_spv_inst_t** debug;
+    int* anno_start;            // decorations of the ids of function number f, as debug
+    const _skcc_spv_inst_t** anno;
+    _skcc_spv_inst_t* last_var; // last variable at the start of the caller's first block, NULL: none
+    _SKCC_ARR(uint32_t) repl;   // pairs (call result, value): uses of call results to replace
 } _skcc_inline_il_t;
 
 // --- helpers ---
@@ -17801,17 +17990,38 @@ _SKCC_PRIVATE _skcc_spv_inst_t* _skcc_inline_clone_inst(_skcc_inline_il_t* c, co
     return n;
 }
 
-// replaces id 'from' with 'to' in all operands of a function
-_SKCC_PRIVATE void _skcc_inline_replace_uses(_skcc_spv_func_t* f, _skcc_arena_t* a, uint32_t from, uint32_t to) {
+// uses of 'from' in the caller become 'to'. Recorded here, replaced in one
+// pass at the end (_skcc_inline_apply_repl()): a scan per call is quadratic.
+_SKCC_PRIVATE void _skcc_inline_replace_uses(_skcc_inline_il_t* c, uint32_t from, uint32_t to) {
+    _skcc_arr_push(c->a, &c->repl, from);
+    _skcc_arr_push(c->a, &c->repl, to);
+}
+
+// replaces the recorded call results in all operands of the caller. A value
+// can be the result of a call that was inlined later: follow the chain.
+_SKCC_PRIVATE void _skcc_inline_apply_repl(_skcc_inline_il_t* c) {
+    if (c->repl.len == 0) {
+        return;
+    }
+    uint32_t bound = c->m->bound;
+    uint32_t* to = _SKCC_ARENA_NEW_N(c->a, uint32_t, bound);
+    for (int k = 0; k < c->repl.len; k += 2) {
+        SKCC_ASSERT((c->repl.items[k] < bound) && (c->repl.items[k + 1] < bound));
+        to[c->repl.items[k]] = c->repl.items[k + 1];
+    }
     int idx[64];
-    for (_skcc_spv_block_t* b = f->first; b; b = b->next) {
+    for (_skcc_spv_block_t* b = c->caller->first; b; b = b->next) {
         for (_skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
-            int* ix = (i->num_ops <= 64) ? idx : _SKCC_ARENA_NEW_N(a, int, i->num_ops);
+            int* ix = (i->num_ops <= 64) ? idx : _SKCC_ARENA_NEW_N(c->a, int, i->num_ops);
             int num = _skcc_spv_id_operands(i, ix);
             for (int k = 0; k < num; k++) {
-                if (i->ops[ix[k]] == from) {
-                    i->ops[ix[k]] = to;
+                uint32_t id = i->ops[ix[k]];
+                // each step goes to a newer call result or ends: no cycles
+                for (int step = 0; (id < bound) && to[id]; step++) {
+                    SKCC_ASSERT(step < c->repl.len);
+                    id = to[id];
                 }
+                i->ops[ix[k]] = id;
             }
         }
     }
@@ -17821,16 +18031,15 @@ _SKCC_PRIVATE void _skcc_inline_replace_uses(_skcc_spv_func_t* f, _skcc_arena_t*
 _SKCC_PRIVATE void _skcc_inline_add_var(_skcc_inline_il_t* c, uint32_t ptr_type, uint32_t id) {
     uint32_t sc = _SKCC_SPV_SC_FUNCTION;
     _skcc_spv_inst_t* v = _skcc_spv_new_inst(c->m, _SKCC_SPV_OP_VARIABLE, ptr_type, id, &sc, 1);
-    _skcc_spv_block_t* first = c->caller->first;
-    _skcc_spv_inst_t* at = first->insts.first;
-    while (at && (at->op == _SKCC_SPV_OP_VARIABLE)) {
-        at = at->next;
-    }
-    if (at) {
-        _skcc_spv_list_insert_before(&first->insts, at, v);
+    _skcc_spv_list_t* insts = &c->caller->first->insts;
+    if (!c->last_var) {
+        _skcc_spv_list_prepend(insts, v);
+    } else if (c->last_var->next) {
+        _skcc_spv_list_insert_before(insts, c->last_var->next, v);
     } else {
-        _skcc_spv_list_append(&first->insts, v);
+        _skcc_spv_list_append(insts, v);
     }
+    c->last_var = v;
 }
 
 _SKCC_PRIVATE uint32_t _skcc_inline_new_var(_skcc_inline_il_t* c, uint32_t type) {
@@ -18060,24 +18269,103 @@ _SKCC_PRIVATE bool _skcc_inline_is_return(uint16_t op) {
     return (op == _SKCC_SPV_OP_RETURN) || (op == _SKCC_SPV_OP_RETURN_VALUE);
 }
 
-// copies names and decorations of callee ids to the mapped ids
-_SKCC_PRIVATE void _skcc_inline_copy_debug(_skcc_inline_il_t* c, const bool* local) {
-    for (const _skcc_spv_inst_t* i = c->m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
-        if ((i->op == _SKCC_SPV_OP_NAME) && (i->ops[0] < c->map_len) && local[i->ops[0]]) {
-            _skcc_spv_inst_t* n = _skcc_spv_new_inst(c->m, i->op, 0, 0, i->ops, i->num_ops);
-            n->ops[0] = c->map[i->ops[0]];
-            _skcc_spv_list_append(&c->m->sections[_SKCC_SPV_SEC_DEBUG], n);
+// copies names and decorations of the callee's labels and results to the
+// mapped ids (lists of _skcc_inline_tables(), in section order)
+_SKCC_PRIVATE void _skcc_inline_copy_debug(_skcc_inline_il_t* c, int fn) {
+    for (int k = c->debug_start[fn]; k < c->debug_start[fn + 1]; k++) {
+        const _skcc_spv_inst_t* i = c->debug[k];
+        _skcc_spv_inst_t* n = _skcc_spv_new_inst(c->m, i->op, 0, 0, i->ops, i->num_ops);
+        n->ops[0] = c->map[i->ops[0]];
+        _skcc_spv_list_append(&c->m->sections[_SKCC_SPV_SEC_DEBUG], n);
+    }
+    for (int k = c->anno_start[fn]; k < c->anno_start[fn + 1]; k++) {
+        const _skcc_spv_inst_t* i = c->anno[k];
+        _skcc_spv_inst_t* n = _skcc_spv_new_inst(c->m, i->op, 0, 0, i->ops, i->num_ops);
+        n->ops[0] = c->map[i->ops[0]];
+        _skcc_spv_list_append(&c->m->sections[_SKCC_SPV_SEC_ANNOTATION], n);
+    }
+}
+
+// the labels and results of function number fn: owner[id] = fn + 1
+_SKCC_PRIVATE void _skcc_inline_own(_skcc_inline_il_t* c, const _skcc_spv_func_t* f, int fn) {
+    for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+        SKCC_ASSERT(b->label < c->map_len);
+        c->owner[b->label] = fn + 1;
+        for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+            if (i->id) {
+                SKCC_ASSERT(i->id < c->map_len);
+                c->owner[i->id] = fn + 1;
+            }
         }
     }
-    _skcc_spv_inst_t* last = c->m->sections[_SKCC_SPV_SEC_ANNOTATION].last;
-    for (const _skcc_spv_inst_t* i = c->m->sections[_SKCC_SPV_SEC_ANNOTATION].first; i; i = i->next) {
-        if ((i->op == _SKCC_SPV_OP_DECORATE) && (i->ops[0] < c->map_len) && local[i->ops[0]]) {
-            _skcc_spv_inst_t* n = _skcc_spv_new_inst(c->m, i->op, 0, 0, i->ops, i->num_ops);
-            n->ops[0] = c->map[i->ops[0]];
-            _skcc_spv_list_append(&c->m->sections[_SKCC_SPV_SEC_ANNOTATION], n);
+}
+
+// instructions of a list with opcode op that target an owned id, by
+// function number in list order: items[start[fn] .. start[fn + 1]]
+typedef struct {
+    int* start;
+    const _skcc_spv_inst_t** items;
+} _skcc_inline_groups_t;
+
+_SKCC_PRIVATE _skcc_inline_groups_t _skcc_inline_group(_skcc_inline_il_t* c, const _skcc_spv_list_t* l, uint16_t op, int num_funcs) {
+    _skcc_inline_groups_t g = { .start = _SKCC_ARENA_NEW_N(c->a, int, num_funcs + 1) };
+    int* fill = _SKCC_ARENA_NEW_N(c->a, int, num_funcs + 1);
+    int total = 0;
+    for (const _skcc_spv_inst_t* i = l->first; i; i = i->next) {
+        if ((i->op == op) && (i->ops[0] < c->map_len) && c->owner[i->ops[0]]) {
+            g.start[c->owner[i->ops[0]]]++;
+            total++;
         }
-        if (i == last) {
-            break;
+    }
+    for (int fn = 0; fn < num_funcs; fn++) {
+        g.start[fn + 1] += g.start[fn];
+        fill[fn] = g.start[fn];
+    }
+    g.items = _SKCC_ARENA_NEW_N(c->a, const _skcc_spv_inst_t*, _SKCC_MAX(total, 1));
+    for (const _skcc_spv_inst_t* i = l->first; i; i = i->next) {
+        if ((i->op == op) && (i->ops[0] < c->map_len) && c->owner[i->ops[0]]) {
+            g.items[fill[c->owner[i->ops[0]] - 1]++] = i;
+        }
+    }
+    return g;
+}
+
+// tables of the module before inlining (the callees do not change): id
+// map, functions by id, owners of ids, names and decorations by function
+_SKCC_PRIVATE void _skcc_inline_tables(_skcc_inline_il_t* c) {
+    _skcc_spv_module_t* m = c->m;
+    c->map_len = m->bound;
+    c->map = _SKCC_ARENA_NEW_N(c->a, uint32_t, c->map_len);
+    c->func_of = _SKCC_ARENA_NEW_N(c->a, _skcc_spv_func_t*, c->map_len);
+    c->owner = _SKCC_ARENA_NEW_N(c->a, int, c->map_len);
+    int num_funcs = 0;
+    for (_skcc_spv_func_t* f = m->first_func; f; f = f->next, num_funcs++) {
+        SKCC_ASSERT(f->def->id < c->map_len);
+        c->func_of[f->def->id] = f;
+        _skcc_inline_own(c, f, num_funcs);
+    }
+    _skcc_inline_groups_t names = _skcc_inline_group(c, &m->sections[_SKCC_SPV_SEC_DEBUG], _SKCC_SPV_OP_NAME, num_funcs);
+    _skcc_inline_groups_t decos = _skcc_inline_group(c, &m->sections[_SKCC_SPV_SEC_ANNOTATION], _SKCC_SPV_OP_DECORATE, num_funcs);
+    c->debug_start = names.start;
+    c->debug = names.items;
+    c->anno_start = decos.start;
+    c->anno = decos.items;
+    for (_skcc_spv_inst_t* i = c->caller->first->insts.first; i && (i->op == _SKCC_SPV_OP_VARIABLE); i = i->next) {
+        c->last_var = i;
+    }
+}
+
+// map entries of a callee back to 0 (for the next call)
+_SKCC_PRIVATE void _skcc_inline_unmap(_skcc_inline_il_t* c, const _skcc_spv_func_t* callee) {
+    for (const _skcc_spv_inst_t* p = callee->params.first; p; p = p->next) {
+        c->map[p->id] = 0;
+    }
+    for (const _skcc_spv_block_t* b = callee->first; b; b = b->next) {
+        c->map[b->label] = 0;
+        for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+            if (i->id) {
+                c->map[i->id] = 0;
+            }
         }
     }
 }
@@ -18091,18 +18379,15 @@ _SKCC_PRIVATE void _skcc_inline_set_terminator(_skcc_spv_module_t* m, _skcc_spv_
     _skcc_inline_append(m, b, op, 0, 0, ops, num_ops);
 }
 
-_SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* blk, _skcc_spv_inst_t* call) {
+// map entries are reset by _skcc_inline_call()
+_SKCC_PRIVATE void _skcc_inline_call_body(_skcc_inline_il_t* c, _skcc_spv_block_t* blk, _skcc_spv_inst_t* call, const _skcc_spv_func_t* callee) {
     _skcc_spv_module_t* m = c->m;
-    const _skcc_spv_func_t* callee = _skcc_inline_find_func(m, call->ops[0]);
-    SKCC_ASSERT(callee);
     c->callee.func = callee;
-    c->map_len = m->bound;
-    c->map = _SKCC_ARENA_NEW_N(c->a, uint32_t, c->map_len);
-    bool* local = _SKCC_ARENA_NEW_N(c->a, bool, c->map_len);
 
     // parameters are the argument pointers
     int k = 1;
     for (const _skcc_spv_inst_t* p = callee->params.first; p; p = p->next, k++) {
+        SKCC_ASSERT(p->id < c->map_len);
         c->map[p->id] = call->ops[k];
     }
     // new ids for labels and results
@@ -18117,11 +18402,9 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     for (const _skcc_spv_block_t* b = callee->first; b; b = b->next) {
         c->callee.blocks[nb] = b;
         c->map[b->label] = _skcc_spv_new_id(m);
-        local[b->label] = true;
         for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
             if (i->id) {
                 c->map[i->id] = _skcc_spv_new_id(m);
-                local[i->id] = true;
             }
             if (_skcc_inline_is_return(i->op)) {
                 num_returns++;
@@ -18130,7 +18413,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
         }
         nb++;
     }
-    _skcc_inline_copy_debug(c, local);
+    _skcc_inline_copy_debug(c, c->owner[callee->first->label] - 1);
 
     // callee variables go to the first block of the caller
     SKCC_ASSERT(callee->first);
@@ -18164,18 +18447,19 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
         _skcc_spv_list_remove(&blk->insts, call);
         m->defs.items[call->id] = 0;
         if (!is_void) {
-            _skcc_inline_replace_uses(c->caller, c->a, call->id, value);
+            _skcc_inline_replace_uses(c, call->id, value);
         }
         return;
     }
 
-    // split the call block: the rest goes to 'after'
+    // split the call block: the rest goes to 'after' (move the list tail
+    // at once, a move per instruction is quadratic for many calls)
     _skcc_spv_block_t* after = _skcc_inline_new_block(m, _skcc_spv_new_id(m));
-    for (_skcc_spv_inst_t* i = call->next; i;) {
-        _skcc_spv_inst_t* nx = i->next;
-        _skcc_spv_list_remove(&blk->insts, i);
-        _skcc_spv_list_append(&after->insts, i);
-        i = nx;
+    if (call->next) {
+        after->insts = (_skcc_spv_list_t){ .first = call->next, .last = blk->insts.last };
+        call->next->prev = 0;
+        call->next = 0;
+        blk->insts.last = call;
     }
     _skcc_spv_list_remove(&blk->insts, call);
     m->defs.items[call->id] = 0;    // form 3 defines it again (the result load)
@@ -18235,7 +18519,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
         uint32_t value = (t->op == _SKCC_SPV_OP_RETURN_VALUE) ? _skcc_inline_map_id(c, t->ops[0]) : 0;
         if (!wrap) {
             if (value) {
-                _skcc_inline_replace_uses(c->caller, c->a, call->id, value);
+                _skcc_inline_replace_uses(c, call->id, value);
             }
             _skcc_inline_set_terminator(m, nbk, _SKCC_SPV_OP_BRANCH, &after->label, 1);
             continue;
@@ -18312,6 +18596,14 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     }
 }
 
+_SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* blk, _skcc_spv_inst_t* call) {
+    SKCC_ASSERT(call->ops[0] < c->map_len);
+    const _skcc_spv_func_t* callee = c->func_of[call->ops[0]];
+    SKCC_ASSERT(callee && callee->first && (callee != c->caller));
+    _skcc_inline_call_body(c, blk, call, callee);
+    _skcc_inline_unmap(c, callee);
+}
+
 // inlines every OpFunctionCall of the entry point function, also the calls
 // in inlined code; the other functions stay (opt/dce removes them)
 _SKCC_PRIVATE void _skcc_inline_run(_skcc_spv_module_t* m) {
@@ -18324,22 +18616,30 @@ _SKCC_PRIVATE void _skcc_inline_run(_skcc_spv_module_t* m) {
         .a = m->arena,
         .caller = _skcc_inline_find_func(m, ep->ops[1]),
     };
-    if (!c.caller) {
+    if (!c.caller || !c.caller->first) {
         return;
     }
-    // the first call each time: inlined code can have calls too
-    for (bool found = true; found;) {
-        found = false;
-        for (_skcc_spv_block_t* b = c.caller->first; b && !found; b = b->next) {
-            for (_skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
-                if (i->op == _SKCC_SPV_OP_FUNCTION_CALL) {
-                    _skcc_inline_call(&c, b, i);
-                    found = true;
-                    break;
-                }
-            }
+    _skcc_inline_tables(&c);
+    // calls in order. The code before a call has no calls: after inlining,
+    // continue at the first instruction after the one before the call (the
+    // inlined code can have calls too).
+    _skcc_spv_block_t* b = c.caller->first;
+    _skcc_spv_inst_t* i = b->insts.first;
+    while (b) {
+        if (!i) {
+            b = b->next;
+            i = b ? b->insts.first : 0;
+            continue;
         }
+        if (i->op != _SKCC_SPV_OP_FUNCTION_CALL) {
+            i = i->next;
+            continue;
+        }
+        _skcc_spv_inst_t* prev = i->prev;
+        _skcc_inline_call(&c, b, i);
+        i = prev ? prev->next : b->insts.first;
     }
+    _skcc_inline_apply_repl(&c);
 }
 
 // >>> opt/opt.c
@@ -18415,15 +18715,15 @@ _SKCC_PRIVATE const _skcc_spv_inst_t* _skcc_tg_def(const _skcc_tg_t* g, uint32_t
 }
 
 // string literal operand
-_SKCC_PRIVATE _skcc_str_t _skcc_tg_string(const _skcc_spv_inst_t* inst, int op_idx) {
-    return (op_idx < inst->num_ops) ? _skcc_str_from_cstr((const char*)&inst->ops[op_idx]) : _SKCC_STR("");
+_SKCC_PRIVATE _skcc_str_t _skcc_tg_string(const _skcc_tg_t* g, const _skcc_spv_inst_t* inst, int op_idx) {
+    return _skcc_spv_get_str(g->a, inst->ops, inst->num_ops, op_idx);
 }
 
 // OpName or ""
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_opname(const _skcc_tg_t* g, uint32_t id) {
     for (const _skcc_spv_inst_t* i = g->m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
         if ((i->op == _SKCC_SPV_OP_NAME) && (i->ops[0] == id)) {
-            return _skcc_tg_string(i, 1);
+            return _skcc_tg_string(g, i, 1);
         }
     }
     return _SKCC_STR("");
@@ -18433,7 +18733,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_tg_opname(const _skcc_tg_t* g, uint32_t id) {
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_member_name(const _skcc_tg_t* g, uint32_t sid, int idx) {
     for (const _skcc_spv_inst_t* i = g->m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
         if ((i->op == _SKCC_SPV_OP_MEMBER_NAME) && (i->ops[0] == sid) && (i->ops[1] == (uint32_t)idx)) {
-            _skcc_str_t s = _skcc_tg_string(i, 2);
+            _skcc_str_t s = _skcc_tg_string(g, i, 2);
             if (s.len > 0) {
                 bool (*reserved)(_skcc_str_t) = g->hooks.reserved_member ? g->hooks.reserved_member : g->hooks.reserved;
                 bool rename = !g->opts.keep_member_names && reserved && reserved(s);
@@ -18758,7 +19058,7 @@ _SKCC_PRIVATE void _skcc_tg_assign_names(_skcc_tg_t* g) {
         if ((i->op != _SKCC_SPV_OP_NAME) || (i->ops[0] > g->bound) || (g->names[i->ops[0]].len > 0)) {
             continue;
         }
-        _skcc_str_t s = _skcc_tg_string(i, 1);
+        _skcc_str_t s = _skcc_tg_string(g, i, 1);
         if (s.len > 0) {
             g->names[i->ops[0]] = _skcc_tg_unique(g, s, i->ops[0]);
         }
@@ -21634,21 +21934,6 @@ _SKCC_PRIVATE void _skcc_glsl_struct_decls(_skcc_glsl_gl_t* c, const bool* used)
     }
 }
 
-// true when a storage image is written (imageStore or an image atomic)
-_SKCC_PRIVATE bool _skcc_glsl_image_written(_skcc_glsl_gl_t* c, uint32_t var) {
-    for (const _skcc_spv_func_t* f = c->g.m->first_func; f; f = f->next) {
-        for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
-            for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
-                bool write = (i->op == _SKCC_SPV_OP_IMAGE_WRITE) || (i->op == _SKCC_SPV_OP_IMAGE_TEXEL_POINTER);
-                if (write && (_skcc_tg_root_var(&c->g, i->ops[0]) == var)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
 _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used) {
     _skcc_tg_t* g = &c->g;
     const _skcc_refl_bindings_t* b = &c->refl->bindings;
@@ -21703,9 +21988,9 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
             _skcc_tg_error(g, "storage image format '%s' is not supported by %s", fmt ? fmt : "unknown", _skcc_slang_name(c->slang));
         }
         _skcc_str_t tn = _skcc_glsl_base_name(c, it->id);
-        // GLES 3.1 needs readonly or writeonly for most formats; readonly for an
-        // image that is never written (as SPIRV-Cross)
-        const char* access = si->writeonly ? "writeonly " : !_skcc_glsl_image_written(c, si->var) ? "readonly " : "";
+        // GLES 3.1 needs readonly or writeonly for most formats (see
+        // spirv/reflect for the access of images without qualifier)
+        const char* access = si->writeonly ? "writeonly " : si->readonly ? "readonly " : "";
         _skcc_tg_line(g, "layout(binding = %d, %s) uniform %s%s%.*s %.*s;", si->bind.glsl_binding, fmt ? fmt : "INVALID", access,
             _skcc_glsl_precision(c, it->id), _SKCC_STR_ARG(tn), _SKCC_STR_ARG(si->name));
         any = true;
@@ -24440,7 +24725,8 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
         const _skcc_refl_simg_t* si = &b->simgs.items[k];
         const _skcc_spv_inst_t* it = _skcc_tg_pointee(g, _skcc_msl_def(c, si->var)->type);
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture2d_array" : "texture2d";
-        const char* acc = si->writeonly ? "write" : _skcc_tg_deco(g, si->var, _SKCC_SPV_DECO_NON_WRITABLE).ok ? "read" : "read_write";
+        // read_write needs read-write texture tier 2 for most formats
+        const char* acc = si->writeonly ? "write" : si->readonly ? "read" : "read_write";
         const char* scalar = _skcc_msl_scalar_name(c, it->ops[0]);
         _skcc_str_t vname = _skcc_tg_name(g, si->var);
         _skcc_sb_printf(_skcc_msl_param(c), "%s<%s, access::%s> %.*s [[texture(%d)]]", dim, scalar, acc, _SKCC_STR_ARG(vname), si->bind.msl_texture);
@@ -25025,10 +25311,10 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_shift(_skcc_wgsl_wg_t* c, const _skcc_s
 // logical and/or: '&&'/'||' for scalars, '&'/'|' for vectors; no mixing without parentheses
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_logical(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
-    bool and = i->op == _SKCC_SPV_OP_LOGICAL_AND;
+    bool is_and = i->op == _SKCC_SPV_OP_LOGICAL_AND;
     bool vec = _skcc_tg_vec_size(g, i->type) > 1;
-    const char* op = vec ? (and ? "&" : "|") : (and ? "&&" : "||");
-    int prec = vec ? _SKCC_TG_PREC_ASSIGN : and ? _SKCC_TG_PREC_LAND : _SKCC_TG_PREC_LOR;
+    const char* op = vec ? (is_and ? "&" : "|") : (is_and ? "&&" : "||");
+    int prec = vec ? _SKCC_TG_PREC_ASSIGN : is_and ? _SKCC_TG_PREC_LAND : _SKCC_TG_PREC_LOR;
     _skcc_tg_expr_t ea = _skcc_tg_value(g, i->ops[0]);
     _skcc_str_t a = (!vec && (ea.prec == prec)) ? ea.s : _skcc_tg_paren(g, ea, vec ? _SKCC_TG_PREC_UNARY : _SKCC_TG_PREC_EQ);
     _skcc_str_t b = _skcc_tg_operand(g, i->ops[1], vec ? _SKCC_TG_PREC_UNARY : _SKCC_TG_PREC_EQ);
@@ -25949,7 +26235,10 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
             fmt = "INVALID";
         }
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture_storage_3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture_storage_2d_array" : "texture_storage_2d";
-        const char* acc = si->writeonly ? "write" : _skcc_tg_deco(g, si->var, _SKCC_SPV_DECO_NON_WRITABLE).ok ? "read" : "read_write";
+        // read_write also for an image that is never written: the access must
+        // match the bind group layout, and sokol_gfx makes it read-write for
+        // each storage image that is not writeonly
+        const char* acc = si->writeonly ? "write" : "read_write";
         _skcc_str_t vname = _skcc_tg_name(g, si->var);
         _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s<%s, %s>;", si->bind.wgsl_group, si->bind.wgsl_binding, _SKCC_STR_ARG(vname), dim, fmt, acc);
         any = true;
@@ -26210,6 +26499,35 @@ _SKCC_PRIVATE bool _skcc_job_is_stage_snippet(const _skcc_input_snippet_t* s) {
 }
 
 // run the pipeline, false on errors (messages in job->diag)
+// the defines go into '#define NAME (1)' lines: each must be one identifier
+_SKCC_PRIVATE bool _skcc_job_check_defines(_skcc_job_t* job) {
+    bool ok = true;
+    for (int i = 0; i < job->desc.num_defines; i++) {
+        _skcc_str_t name = job->desc.defines[i];
+        if ((name.len <= _SKCC_MAX_TEXT_LEN) && _skcc_str_is_ident(name)) {
+            continue;
+        }
+        // message text: at most 64 characters, control characters escaped
+        _skcc_strbuf_t sb;
+        _skcc_sb_init(&sb, &job->arena);
+        for (int k = 0; k < _SKCC_MIN(name.len, 64); k++) {
+            unsigned char ch = (unsigned char)name.ptr[k];
+            if ((ch < 0x20) || (ch == 0x7f)) {
+                _skcc_sb_printf(&sb, "\\x%02x", ch);
+            } else {
+                _skcc_sb_putc(&sb, (char)ch);
+            }
+        }
+        if (name.len > 64) {
+            _skcc_sb_puts(&sb, "...");
+        }
+        _skcc_str_t shown = _skcc_sb_str(&sb);
+        _skcc_diag_error(&job->diag, _skcc_job_no_loc, "invalid define name '%.*s' (must be an identifier)", _SKCC_STR_ARG(shown));
+        ok = false;
+    }
+    return ok;
+}
+
 _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
     // shader languages of backends that are not compiled in
     bool enabled = true;
@@ -26220,7 +26538,7 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             enabled = false;
         }
     }
-    if (!enabled) {
+    if (!enabled || !_skcc_job_check_defines(job)) {
         return false;
     }
     if (!_skcc_input_parse(&job->res.input, &job->arena, &job->diag, job->desc.path, job->desc.read_fn, job->desc.read_user)) {
@@ -26509,8 +26827,13 @@ _SKCC_PRIVATE _skcc_input_read_t _skcc_read_file(void* user, _skcc_arena_t* a, _
     if (!text) {
         return (_skcc_input_read_t){0};
     }
+    size_t len = strlen(text);
+    if (len > (size_t)_SKCC_MAX_TEXT_LEN) {
+        return (_skcc_input_read_t){ .too_large = true };
+    }
     // copy: names in the result point into the text
-    return (_skcc_input_read_t){ .ok = true, .text = _skcc_str_dup(a, _skcc_str_from_cstr(text)) };
+    _skcc_str_t view = { .ptr = text, .len = (int)len };
+    return (_skcc_input_read_t){ .ok = true, .text = _skcc_str_dup(a, view) };
 }
 
 // _SKCC_SLANG_BIT() mask of skcc_compile_desc_t.slangs
@@ -26578,7 +26901,9 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
     _skcc_str_t* defines = _SKCC_ARENA_NEW_N(&job->arena, _skcc_str_t, SKCC_MAX_DEFINES);
     int num_defines = 0;
     for (int i = 0; (i < SKCC_MAX_DEFINES) && desc->defines[i]; i++) {
-        defines[num_defines++] = _skcc_str_from_cstr(desc->defines[i]);
+        // a name above the text limit is an error in _skcc_job_run()
+        size_t len = strlen(desc->defines[i]);
+        defines[num_defines++] = (_skcc_str_t){ .ptr = desc->defines[i], .len = (int)_SKCC_MIN(len, (size_t)_SKCC_MAX_TEXT_LEN + 1) };
     }
     job->desc = (_skcc_job_desc_t){
         .path = _skcc_str_from_cstr(desc->source_path ? desc->source_path : "shader.glsl"),

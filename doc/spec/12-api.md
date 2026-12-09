@@ -64,16 +64,17 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 
 | Field | Meaning |
 |-------|---------|
-| `source` | annotated GLSL, null-terminated; NULL is an error ("no source") |
+| `source` | annotated GLSL, null-terminated; NULL is an error ("no source"); at most 256 MB (error "file '<source_path>' is too large (max 268435456 bytes)", `02-input-format.md`) |
 | `source_path` | path in messages and base directory of `@include`, default `"shader.glsl"` |
 | `slangs` | `skcc_slangs_t`, one `bool` per shader language (`.slangs = { .metal_macos = true, .wgsl = true }`); all false is an error ("no target shader language") |
-| `defines[SKCC_MAX_DEFINES]` | extra preprocessor defines (names, defined as `(1)`), as `--defines` |
+| `defines[SKCC_MAX_DEFINES]` | extra preprocessor defines (names, defined as `(1)`), as `--defines`; each name must be an identifier (`[A-Za-z_][A-Za-z0-9_]*`), else the error "invalid define name 'A=1' (must be an identifier)" (at most 64 characters shown, control characters as `\xNN`); the job checks it, so `--defines` too |
 | `no_opt` | skip the optimizer, as `--x-no-opt` |
 | `include.func`, `include.user_data` | `@include` callback |
 
 The include callback gets the joined path (`source_path` directory and the
 `@include` path, as `02-input-format.md`) and returns the null-terminated
-file text or NULL (error "can't read file"). skcc copies the text. The
+file text or NULL (error "can't read file"). skcc copies the text. A text
+above 256 MB is an error, as for `source`. The
 text must stay valid until `skcc_compile()` returns. skcc also copies
 `source`.
 

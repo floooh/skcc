@@ -114,6 +114,9 @@ LLM maintained.
 - The arena chunks come from `skcc_desc_t.allocator` (default `malloc()` and
   `free()`).
 - No `free()` of single objects. No reference counting.
+- One allocation is at most `SIZE_MAX / 4` bytes (`SKCC_ASSERT()`). Sizes
+  from user input are limited before (input texts: 256 MB, see
+  `02-input-format.md`), so string lengths and counts fit in `int`.
 - Growable arrays: `base/arr` macros on arena memory.
 - Strings: `str_t` (pointer + length), not null-terminated by default.
   `str_cstr()` makes a null-terminated copy in the arena.

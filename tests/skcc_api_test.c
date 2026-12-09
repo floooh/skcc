@@ -164,6 +164,27 @@ TEST(api_defines_and_no_opt) {
     T_EQ_INT(skcc_num_programs(), 1);
 }
 
+TEST(api_invalid_defines) {
+    // a define name goes into '#define NAME (1)': it must be an identifier
+    static const struct { const char* name; const char* text; } cases[] = {
+        { "A=1", "invalid define name 'A=1' (must be an identifier)" },
+        { "X\n#error injected", "invalid define name 'X\\x0a#error injected' (must be an identifier)" },
+        { "", "invalid define name '' (must be an identifier)" },
+        { "1A", "invalid define name '1A' (must be an identifier)" },
+        { "A B", "invalid define name 'A B' (must be an identifier)" },
+        { "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+          "invalid define name 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...' (must be an identifier)" },
+    };
+    api_setup();
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
+        T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true }, .defines = { "RED", cases[i].name } }));
+        T_EQ_INT(skcc_num_messages(), 1);
+        T_EQ_CSTR(_skcc_str_from_cstr(skcc_message(0).text), cases[i].text);
+        T_EQ_INT(skcc_message(0).line, 0);
+    }
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = true }, .defines = { "_RED_2", "b" } }));
+}
+
 TEST(api_errors) {
     api_setup();
     const char* bad = "@vs vs\nvoid main() { gl_Position = foo; }\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n";
@@ -408,6 +429,7 @@ void suite_skcc_api(void) {
     RUN(api_compile_glsl);
     RUN(api_compile_all_families);
     RUN(api_defines_and_no_opt);
+    RUN(api_invalid_defines);
     RUN(api_errors);
     RUN(api_too_many_errors);
     RUN(api_gl_uniform_members);

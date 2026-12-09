@@ -379,21 +379,25 @@ TEST(glsl_vertex_shadow_lookups) {
 }
 
 TEST(glsl_readonly_images) {
-    // storage images that are never written are readonly (as sokol-shdc)
+    // storage images that are never written are readonly, images that are
+    // never read are writeonly (as sokol-shdc)
     const char* src =
         "@cs cs\nlayout(local_size_x=8, local_size_y=8) in;\n"
         "layout(binding=0, rgba8) uniform image2D src;\nlayout(binding=1, rgba8) uniform writeonly image2D dst;\n"
         "layout(binding=2, r32ui) uniform uimage2D cnt;\nlayout(binding=3, r32f) uniform image2D rw;\n"
+        "layout(binding=4, rgba8) uniform image2D dst2;\n"
         "void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec4 c = imageLoad(src, p) + imageLoad(rw, p);\n"
-        "    imageStore(dst, p, c); imageStore(rw, p, c); imageAtomicAdd(cnt, p, 1u); }\n@end\n@program p cs\n";
+        "    imageStore(dst, p, c); imageStore(rw, p, c); imageAtomicAdd(cnt, p, 1u); imageStore(dst2, p, c); }\n@end\n@program p cs\n";
     T_EQ_CSTR(glsl_gen(src, _SKCC_SLANG_GLSL430), "");
     T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 0, rgba8) uniform readonly image2D src;");
     T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 1, rgba8) uniform writeonly image2D dst;");
     T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 2, r32ui) uniform uimage2D cnt;");
     T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 3, r32f) uniform image2D rw;");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 4, rgba8) uniform writeonly image2D dst2;");
     T_ASSERT(pipe_src_valid(&tp));
     T_EQ_CSTR(glsl_gen(src, _SKCC_SLANG_GLSL310ES), "");
     T_SRC_HAS(_SKCC_SLANG_GLSL310ES, "cs", "uniform readonly highp image2D src;");
+    T_SRC_HAS(_SKCC_SLANG_GLSL310ES, "cs", "uniform writeonly highp image2D dst2;");
     T_ASSERT(pipe_src_valid(&tp));
 }
 
