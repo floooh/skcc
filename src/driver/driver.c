@@ -24,9 +24,11 @@ void driver_print_diags(const _skcc_diag_t* d, FILE* fp) {
     _skcc_arena_free(&tmp);
 }
 
-static bool read_file(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out_text) {
+static _skcc_input_read_t read_file(void* user, _skcc_arena_t* a, _skcc_str_t path) {
     (void)user;
-    return fs_read_file(a, path, out_text);
+    _skcc_input_read_t r = {0};
+    r.ok = fs_read_file(a, path, &r.text);
+    return r;
 }
 
 static int finish(_skcc_job_t* job, int code) {

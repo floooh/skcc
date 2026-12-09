@@ -1089,16 +1089,25 @@ typedef struct {
     _skcc_src_loc_t loc;
 } _skcc_input_const_t;
 
-// file reader, returns false when the file can't be read
-typedef bool (*_skcc_input_read_fn)(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out_text);
+// result of a file reader, !ok when the file can't be read
+typedef struct {
+    bool ok;
+    _skcc_str_t text;
+} _skcc_input_read_t;
+
+// file reader
+typedef _skcc_input_read_t (*_skcc_input_read_fn)(void* user, _skcc_arena_t* a, _skcc_str_t path);
 
 typedef struct {
     _skcc_arena_t* arena;
     _skcc_diag_t* diag;
-    _skcc_input_read_fn read_fn;
-    void* read_user;
-    _skcc_str_t root_path;
-    _skcc_str_t base_dir;
+    // the root file and the @include files
+    struct {
+        _skcc_input_read_fn fn;
+        void* user;
+        _skcc_str_t root_path;
+        _skcc_str_t base_dir;       // base of @include paths
+    } read;
     _skcc_str_t module;
     _SKCC_ARR(_skcc_input_line_t) lines;
     _SKCC_ARR(_skcc_input_snippet_t) snippets;
@@ -2667,8 +2676,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_input_strip_comments(_skcc_arena_t* a, _skcc_str
         }
     }
     buf[text.len] = 0;
-    _skcc_str_t r = { buf, text.len };
-    return r;
+    return (_skcc_str_t){ .ptr = buf, .len = text.len };
 }
 
 _SKCC_PRIVATE bool _skcc_input_is_ws(char c) {
@@ -2699,33 +2707,31 @@ _SKCC_PRIVATE int _skcc_input_split_tokens(_skcc_str_t line, _skcc_str_t* toks, 
 }
 
 _SKCC_PRIVATE _skcc_src_loc_t _skcc_input_tok_loc(_skcc_src_loc_t line_loc, _skcc_str_t line, _skcc_str_t tok) {
-    _skcc_src_loc_t loc = line_loc;
-    loc.col = (int)(tok.ptr - line.ptr) + 1;
-    return loc;
+    return (_skcc_src_loc_t){ .file = line_loc.file, .line = line_loc.line, .col = (int)(tok.ptr - line.ptr) + 1 };
 }
 
-// remove a '#pragma sokol' prefix, returns false on error
-_SKCC_PRIVATE bool _skcc_input_normalize_pragma(_skcc_input_t* inp, const _skcc_input_line_t* line, _skcc_str_t* toks, int* n) {
+// remove a '#pragma sokol' prefix from the n tokens, returns the new
+// token count, or -1 on error
+_SKCC_PRIVATE int _skcc_input_normalize_pragma(_skcc_input_t* inp, const _skcc_input_line_t* line, _skcc_str_t* toks, int n) {
     int skip = 0;
-    if ((*n >= 2) && _skcc_str_eq_cstr(toks[0], "#pragma") && _skcc_str_eq_cstr(toks[1], "sokol")) {
+    if ((n >= 2) && _skcc_str_eq_cstr(toks[0], "#pragma") && _skcc_str_eq_cstr(toks[1], "sokol")) {
         skip = 2;
-    } else if ((*n >= 3) && _skcc_str_eq_cstr(toks[0], "#") && _skcc_str_eq_cstr(toks[1], "pragma") && _skcc_str_eq_cstr(toks[2], "sokol")) {
+    } else if ((n >= 3) && _skcc_str_eq_cstr(toks[0], "#") && _skcc_str_eq_cstr(toks[1], "pragma") && _skcc_str_eq_cstr(toks[2], "sokol")) {
         skip = 3;
     }
     if (skip == 0) {
-        return true;
+        return n;
     }
-    if ((*n <= skip) || (toks[skip].ptr[0] != '@')) {
-        _skcc_str_t got = (*n > skip) ? toks[skip] : _SKCC_STR("");
+    if ((n <= skip) || (toks[skip].ptr[0] != '@')) {
+        _skcc_str_t got = (n > skip) ? toks[skip] : _SKCC_STR("");
         _skcc_diag_error(inp->diag, line->loc, "'#pragma sokol' should be followed by a @tag, got `%.*s`.", _SKCC_STR_ARG(got));
-        return false;
+        return -1;
     }
-    int num = _SKCC_MIN(*n, _SKCC_INPUT_MAX_TOKS);
+    int num = _SKCC_MIN(n, _SKCC_INPUT_MAX_TOKS);
     for (int i = skip; i < num; i++) {
         toks[i - skip] = toks[i];
     }
-    *n -= skip;
-    return true;
+    return n - skip;
 }
 
 _SKCC_PRIVATE bool _skcc_input_load_file(_skcc_input_t* inp, _skcc_str_t path, _skcc_src_loc_t incl_loc, int* stack, int depth) {
@@ -2740,17 +2746,16 @@ _SKCC_PRIVATE bool _skcc_input_load_file(_skcc_input_t* inp, _skcc_str_t path, _
         _skcc_diag_error(inp->diag, incl_loc, "@include nesting too deep: '%.*s'", _SKCC_STR_ARG(path));
         return false;
     }
-    _skcc_str_t text;
-    if (!inp->read_fn(inp->read_user, inp->arena, path, &text)) {
+    _skcc_input_read_t file_text = inp->read.fn(inp->read.user, inp->arena, path);
+    if (!file_text.ok) {
         if (depth == 0) {
-            _skcc_src_loc_t loc = { file, 0, 0 };
-            _skcc_diag_error(inp->diag, loc, "Failed to open input file '%.*s'", _SKCC_STR_ARG(path));
+            _skcc_diag_error(inp->diag, (_skcc_src_loc_t){ .file = file }, "Failed to open input file '%.*s'", _SKCC_STR_ARG(path));
         } else {
             _skcc_diag_error(inp->diag, incl_loc, "Failed to open @include file '%.*s'", _SKCC_STR_ARG(path));
         }
         return false;
     }
-    text = _skcc_input_strip_comments(inp->arena, text);
+    _skcc_str_t text = _skcc_input_strip_comments(inp->arena, file_text.text);
     stack[depth] = file;
     int line_nr = 1;
     int start = 0;
@@ -2765,10 +2770,13 @@ _SKCC_PRIVATE bool _skcc_input_load_file(_skcc_input_t* inp, _skcc_str_t path, _
         if ((end > start) && (text.ptr[end - 1] == '\r')) {
             end--;
         }
-        _skcc_input_line_t line = { _skcc_str_sub(text, start, end - start), { file, line_nr, 0 } };
+        _skcc_input_line_t line = {
+            .text = _skcc_str_sub(text, start, end - start),
+            .loc = { .file = file, .line = line_nr },
+        };
         _skcc_str_t toks[_SKCC_INPUT_MAX_TOKS];
-        int n = _skcc_input_split_tokens(line.text, toks, _SKCC_INPUT_MAX_TOKS);
-        if (!_skcc_input_normalize_pragma(inp, &line, toks, &n)) {
+        int n = _skcc_input_normalize_pragma(inp, &line, toks, _skcc_input_split_tokens(line.text, toks, _SKCC_INPUT_MAX_TOKS));
+        if (n < 0) {
             return false;
         }
         if ((n > 0) && _skcc_str_eq_cstr(toks[0], "@include")) {
@@ -2776,7 +2784,7 @@ _SKCC_PRIVATE bool _skcc_input_load_file(_skcc_input_t* inp, _skcc_str_t path, _
                 _skcc_diag_error(inp->diag, line.loc, "@include tag must have exactly one arg (@include filename).");
                 return false;
             }
-            _skcc_str_t incl_path = _skcc_str_path_join(inp->arena, inp->base_dir, toks[1]);
+            _skcc_str_t incl_path = _skcc_str_path_join(inp->arena, inp->read.base_dir, toks[1]);
             if (!_skcc_input_load_file(inp, incl_path, _skcc_input_tok_loc(line.loc, line.text, toks[1]), stack, depth + 1)) {
                 return false;
             }
@@ -2847,7 +2855,14 @@ _SKCC_PRIVATE int _skcc_input_find_name(const char** names, int num, _skcc_str_t
     return -1;
 }
 
-_SKCC_PRIVATE bool _skcc_input_parse_int_value(_skcc_str_t s, bool allow_neg, int64_t min, int64_t max, int64_t* out) {
+// result of _skcc_input_parse_int_value()
+typedef struct {
+    bool ok;
+    int64_t value;
+} _skcc_input_int_t;
+
+// decimal or hex integer in [min, max]
+_SKCC_PRIVATE _skcc_input_int_t _skcc_input_parse_int_value(_skcc_str_t s, bool allow_neg, int64_t min, int64_t max) {
     bool neg = false;
     if (allow_neg && (s.len > 0) && (s.ptr[0] == '-')) {
         neg = true;
@@ -2859,7 +2874,7 @@ _SKCC_PRIVATE bool _skcc_input_parse_int_value(_skcc_str_t s, bool allow_neg, in
         s = _skcc_str_sub(s, 2, s.len - 2);
     }
     if ((s.len == 0) || (s.len > 20)) {
-        return false;
+        return (_skcc_input_int_t){0};
     }
     int64_t v = 0;
     for (int i = 0; i < s.len; i++) {
@@ -2872,21 +2887,20 @@ _SKCC_PRIVATE bool _skcc_input_parse_int_value(_skcc_str_t s, bool allow_neg, in
         } else if ((base == 16) && (c >= 'A') && (c <= 'F')) {
             d = c - 'A' + 10;
         } else {
-            return false;
+            return (_skcc_input_int_t){0};
         }
         v = v * base + d;
         if (v > (int64_t)0xFFFFFFFF + 1) {
-            return false;
+            return (_skcc_input_int_t){0};
         }
     }
     if (neg) {
         v = -v;
     }
     if ((v < min) || (v > max)) {
-        return false;
+        return (_skcc_input_int_t){0};
     }
-    *out = v;
-    return true;
+    return (_skcc_input_int_t){ .ok = true, .value = v };
 }
 
 _SKCC_PRIVATE bool _skcc_input_parse_const_tag(_skcc_input_t* inp, const _skcc_input_line_t* line, const _skcc_str_t* toks, int n, bool in_snippet) {
@@ -2899,7 +2913,7 @@ _SKCC_PRIVATE bool _skcc_input_parse_const_tag(_skcc_input_t* inp, const _skcc_i
         _skcc_diag_error(d, line->loc, "@const tag cannot be inside a tag block (missing @end?).");
         return false;
     }
-    _skcc_input_const_t c = { _SKCC_CONST_TYPE_INT, toks[2], 0, line->loc };
+    _skcc_input_const_t c = { .type = _SKCC_CONST_TYPE_INT, .name = toks[2], .loc = line->loc };
     if (_skcc_str_eq_cstr(toks[1], "int")) {
         c.type = _SKCC_CONST_TYPE_INT;
     } else if (_skcc_str_eq_cstr(toks[1], "uint")) {
@@ -2934,18 +2948,24 @@ _SKCC_PRIVATE bool _skcc_input_parse_const_tag(_skcc_input_t* inp, const _skcc_i
                 _skcc_diag_error(d, line->loc, "value of bool @const '%.*s' must be 'true' or 'false' (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
             }
             break;
-        case _SKCC_CONST_TYPE_INT:
-            ok = _skcc_input_parse_int_value(val, true, INT32_MIN, INT32_MAX, &c.value);
+        case _SKCC_CONST_TYPE_INT: {
+            _skcc_input_int_t r = _skcc_input_parse_int_value(val, true, INT32_MIN, INT32_MAX);
+            ok = r.ok;
+            c.value = r.value;
             if (!ok) {
                 _skcc_diag_error(d, line->loc, "value of int @const '%.*s' must be a valid 32-bit integer (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
             }
             break;
-        case _SKCC_CONST_TYPE_UINT:
-            ok = _skcc_input_parse_int_value(val, false, 0, UINT32_MAX, &c.value);
+        }
+        case _SKCC_CONST_TYPE_UINT: {
+            _skcc_input_int_t r = _skcc_input_parse_int_value(val, false, 0, UINT32_MAX);
+            ok = r.ok;
+            c.value = r.value;
             if (!ok) {
                 _skcc_diag_error(d, line->loc, "value of uint @const '%.*s' must be a valid 32-bit integer (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
             }
             break;
+        }
         default:
             SKCC_ASSERT_UNREACHABLE();
             break;
@@ -2965,7 +2985,7 @@ _SKCC_PRIVATE bool _skcc_input_parse_type_tag(_skcc_input_t* inp, const _skcc_in
         _skcc_diag_error(d, line->loc, "%s must have 2 args (%s [%s] %s)", tag, tag, what, valid);
         return false;
     }
-    _skcc_input_type_tag_t t = { toks[1], 0, line->loc };
+    _skcc_input_type_tag_t t = { .name = toks[1], .loc = line->loc };
     _skcc_input_type_tag_arr_t* tags = is_sampler ? &inp->sampler_types : &inp->image_sample_types;
     for (int i = 0; i < tags->len; i++) {
         if (_skcc_str_eq(tags->items[i].name, t.name)) {
@@ -3006,39 +3026,36 @@ _SKCC_PRIVATE bool _skcc_input_parse_options_tag(_skcc_input_t* inp, const _skcc
     return true;
 }
 
-_SKCC_PRIVATE bool _skcc_input_open_snippet(_skcc_input_t* inp, const _skcc_input_line_t* line, const _skcc_str_t* toks, int n, int* cur, _skcc_snippet_kind_t kind) {
+// open a snippet, cur is the open snippet or -1. Returns the new
+// snippet index, or -1 on error.
+_SKCC_PRIVATE int _skcc_input_open_snippet(_skcc_input_t* inp, const _skcc_input_line_t* line, const _skcc_str_t* toks, int n, int cur, _skcc_snippet_kind_t kind) {
     _skcc_diag_t* d = inp->diag;
     const char* tag = (kind == _SKCC_SNIPPET_BLOCK) ? "@block" : (kind == _SKCC_SNIPPET_VS) ? "@vs" : (kind == _SKCC_SNIPPET_FS) ? "@fs" : "@cs";
     if (n != 2) {
         _skcc_diag_error(d, line->loc, "%s tag must have exactly one arg (%s name).", tag, tag);
-        return false;
+        return -1;
     }
-    if (*cur >= 0) {
+    if (cur >= 0) {
         _skcc_diag_error(d, line->loc, "%s tag cannot be inside other tag block (missing @end?).", tag);
-        return false;
+        return -1;
     }
     if (_skcc_input_find_snippet(inp, toks[1]) >= 0) {
         _skcc_diag_error(d, line->loc, "@block, @vs, @fs and @cs tag names must be unique (%s %.*s).", tag, _SKCC_STR_ARG(toks[1]));
-        return false;
+        return -1;
     }
-    _skcc_input_snippet_t s;
-    memset(&s, 0, sizeof(s));
-    s.kind = kind;
-    s.name = toks[1];
-    s.loc = line->loc;
+    _skcc_input_snippet_t s = { .kind = kind, .name = toks[1], .loc = line->loc };
     _skcc_arr_push(inp->arena, &inp->snippets, s);
-    *cur = inp->snippets.len - 1;
-    return true;
+    return inp->snippets.len - 1;
 }
 
-_SKCC_PRIVATE bool _skcc_input_find_stage(_skcc_input_t* inp, const _skcc_input_line_t* line, _skcc_str_t name, _skcc_snippet_kind_t kind, _skcc_str_t prog, int* out) {
+// closed snippet of a @program, returns the snippet index, or -1 on error
+_SKCC_PRIVATE int _skcc_input_find_stage(_skcc_input_t* inp, const _skcc_input_line_t* line, _skcc_str_t name, _skcc_snippet_kind_t kind, _skcc_str_t prog) {
     int i = _skcc_input_find_snippet(inp, name);
     if ((i < 0) || (inp->snippets.items[i].kind != kind) || !inp->snippets.items[i].closed) {
         _skcc_diag_error(inp->diag, line->loc, "@%s '%.*s' not found for @program '%.*s'.", _skcc_snippet_kind_name(kind), _SKCC_STR_ARG(name), _SKCC_STR_ARG(prog));
-        return false;
+        return -1;
     }
-    *out = i;
-    return true;
+    return i;
 }
 
 _SKCC_PRIVATE bool _skcc_input_parse_program_tag(_skcc_input_t* inp, const _skcc_input_line_t* line, const _skcc_str_t* toks, int n, int cur) {
@@ -3057,13 +3074,19 @@ _SKCC_PRIVATE bool _skcc_input_parse_program_tag(_skcc_input_t* inp, const _skcc
             return false;
         }
     }
-    _skcc_input_program_t p = { toks[1], -1, -1, -1, line->loc };
+    _skcc_input_program_t p = { .name = toks[1], .vs = -1, .fs = -1, .cs = -1, .loc = line->loc };
     if (n == 4) {
-        if (!_skcc_input_find_stage(inp, line, toks[2], _SKCC_SNIPPET_VS, p.name, &p.vs) || !_skcc_input_find_stage(inp, line, toks[3], _SKCC_SNIPPET_FS, p.name, &p.fs)) {
+        p.vs = _skcc_input_find_stage(inp, line, toks[2], _SKCC_SNIPPET_VS, p.name);
+        if (p.vs < 0) {
+            return false;
+        }
+        p.fs = _skcc_input_find_stage(inp, line, toks[3], _SKCC_SNIPPET_FS, p.name);
+        if (p.fs < 0) {
             return false;
         }
     } else {
-        if (!_skcc_input_find_stage(inp, line, toks[2], _SKCC_SNIPPET_CS, p.name, &p.cs)) {
+        p.cs = _skcc_input_find_stage(inp, line, toks[2], _SKCC_SNIPPET_CS, p.name);
+        if (p.cs < 0) {
             return false;
         }
     }
@@ -3079,12 +3102,13 @@ _SKCC_PRIVATE bool _skcc_input_outside_block_check(_skcc_input_t* inp, const _sk
     return true;
 }
 
+// cur: the open snippet or -1, changed by @vs, @fs, @cs, @block and @end
 _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, int* cur) {
     _skcc_diag_t* d = inp->diag;
     const _skcc_input_line_t* line = &inp->lines.items[line_index];
     _skcc_str_t toks[_SKCC_INPUT_MAX_TOKS];
-    int n = _skcc_input_split_tokens(line->text, toks, _SKCC_INPUT_MAX_TOKS);
-    if (!_skcc_input_normalize_pragma(inp, line, toks, &n)) {
+    int n = _skcc_input_normalize_pragma(inp, line, toks, _skcc_input_split_tokens(line->text, toks, _SKCC_INPUT_MAX_TOKS));
+    if (n < 0) {
         return false;
     }
     if ((n == 0) || (toks[0].ptr[0] != '@')) {
@@ -3125,7 +3149,7 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
                 return false;
             }
         }
-        _skcc_input_ctype_t ct = { toks[1], toks[2], line->loc };
+        _skcc_input_ctype_t ct = { .glsl_type = toks[1], .c_type = toks[2], .loc = line->loc };
         _skcc_arr_push(inp->arena, &inp->ctypes, ct);
     } else if (_skcc_str_eq_cstr(tag, "@header")) {
         if (n < 2) {
@@ -3136,16 +3160,15 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
             return false;
         }
         const char* rest = tag.ptr + tag.len;
-        _skcc_str_t text = { rest, (int)((line->text.ptr + line->text.len) - rest) };
+        _skcc_str_t text = { .ptr = rest, .len = (int)((line->text.ptr + line->text.len) - rest) };
         _skcc_arr_push(inp->arena, &inp->headers, _skcc_str_trim(text));
-    } else if (_skcc_str_eq_cstr(tag, "@block")) {
-        return _skcc_input_open_snippet(inp, line, toks, n, cur, _SKCC_SNIPPET_BLOCK);
-    } else if (_skcc_str_eq_cstr(tag, "@vs")) {
-        return _skcc_input_open_snippet(inp, line, toks, n, cur, _SKCC_SNIPPET_VS);
-    } else if (_skcc_str_eq_cstr(tag, "@fs")) {
-        return _skcc_input_open_snippet(inp, line, toks, n, cur, _SKCC_SNIPPET_FS);
-    } else if (_skcc_str_eq_cstr(tag, "@cs")) {
-        return _skcc_input_open_snippet(inp, line, toks, n, cur, _SKCC_SNIPPET_CS);
+    } else if (_skcc_str_eq_cstr(tag, "@block") || _skcc_str_eq_cstr(tag, "@vs") || _skcc_str_eq_cstr(tag, "@fs") || _skcc_str_eq_cstr(tag, "@cs")) {
+        _skcc_snippet_kind_t kind = _skcc_str_eq_cstr(tag, "@block") ? _SKCC_SNIPPET_BLOCK : _skcc_str_eq_cstr(tag, "@vs") ? _SKCC_SNIPPET_VS : _skcc_str_eq_cstr(tag, "@fs") ? _SKCC_SNIPPET_FS : _SKCC_SNIPPET_CS;
+        int s = _skcc_input_open_snippet(inp, line, toks, n, *cur, kind);
+        if (s < 0) {
+            return false;
+        }
+        *cur = s;
     } else if (_skcc_str_eq_cstr(tag, "@include_block")) {
         if (n != 2) {
             _skcc_diag_error(d, line->loc, "@include_block tag must have exactly one arg (@include_block block_name).");
@@ -3193,17 +3216,21 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
 
 // read and parse a file with read_fn
 _SKCC_PRIVATE bool _skcc_input_parse(_skcc_input_t* inp, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_str_t path, _skcc_input_read_fn read_fn, void* user) {
-    memset(inp, 0, sizeof(*inp));
-    inp->arena = a;
-    inp->diag = d;
     SKCC_ASSERT(read_fn);
-    inp->read_fn = read_fn;
-    inp->read_user = user;
-    inp->root_path = _skcc_str_dup(a, path);
-    inp->base_dir = _skcc_str_path_dirname(inp->root_path);
+    _skcc_str_t root_path = _skcc_str_dup(a, path);
+    *inp = (_skcc_input_t){
+        .arena = a,
+        .diag = d,
+        .read = {
+            .fn = read_fn,
+            .user = user,
+            .root_path = root_path,
+            .base_dir = _skcc_str_path_dirname(root_path),
+        },
+    };
     int stack[_SKCC_INPUT_MAX_INCLUDE_DEPTH];
-    _skcc_src_loc_t no_loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
-    if (!_skcc_input_load_file(inp, inp->root_path, no_loc, stack, 0)) {
+    const _skcc_src_loc_t no_loc = { .file = _SKCC_DIAG_FILE_SKCC };
+    if (!_skcc_input_load_file(inp, inp->read.root_path, no_loc, stack, 0)) {
         return false;
     }
     int cur = -1;
@@ -3218,34 +3245,34 @@ _SKCC_PRIVATE bool _skcc_input_parse(_skcc_input_t* inp, _skcc_arena_t* a, _skcc
         return false;
     }
     if (inp->programs.len == 0) {
-        _skcc_src_loc_t loc = { _skcc_diag_add_file(d, inp->root_path), 0, 0 };
+        _skcc_src_loc_t loc = { .file = _skcc_diag_add_file(d, inp->read.root_path) };
         _skcc_diag_error(d, loc, "no @program tag found (at least one is required).");
         return false;
     }
     return true;
 }
 
-_SKCC_PRIVATE void _skcc_input_add_line(_skcc_strbuf_t* sb, _skcc_input_source_t* out, _skcc_arena_t* a, _skcc_str_t text, _skcc_src_loc_t loc) {
+_SKCC_PRIVATE void _skcc_input_add_line(_skcc_strbuf_t* sb, _skcc_input_source_t* src, _skcc_arena_t* a, _skcc_str_t text, _skcc_src_loc_t loc) {
     _skcc_sb_put(sb, text);
     _skcc_sb_putc(sb, '\n');
-    _skcc_arr_push(a, &out->line_locs, loc);
+    _skcc_arr_push(a, &src->line_locs, loc);
 }
 
 // make the source text for a snippet (see spec: shader source assembly)
-_SKCC_PRIVATE void _skcc_input_assemble(const _skcc_input_t* inp, int snippet, _skcc_family_t family, const _skcc_str_t* defines, int num_defines, _skcc_arena_t* a, _skcc_input_source_t* out) {
+_SKCC_PRIVATE _skcc_input_source_t _skcc_input_assemble(const _skcc_input_t* inp, int snippet, _skcc_family_t family, const _skcc_str_t* defines, int num_defines, _skcc_arena_t* a) {
     SKCC_ASSERT((snippet >= 0) && (snippet < inp->snippets.len));
-    memset(out, 0, sizeof(*out));
+    _skcc_input_source_t src = {0};
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, a);
-    _skcc_src_loc_t loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
+    _skcc_src_loc_t loc = { .file = _SKCC_DIAG_FILE_SKCC };
     const char* def = _skcc_family_define(family);
     if (def) {
         loc.line++;
-        _skcc_input_add_line(&sb, out, a, _skcc_str_fmt(a, "#define %s (1)", def), loc);
+        _skcc_input_add_line(&sb, &src, a, _skcc_str_fmt(a, "#define %s (1)", def), loc);
     }
     for (int i = 0; i < num_defines; i++) {
         loc.line++;
-        _skcc_input_add_line(&sb, out, a, _skcc_str_fmt(a, "#define %.*s (1)", _SKCC_STR_ARG(defines[i])), loc);
+        _skcc_input_add_line(&sb, &src, a, _skcc_str_fmt(a, "#define %.*s (1)", _SKCC_STR_ARG(defines[i])), loc);
     }
     for (int i = 0; i < inp->consts.len; i++) {
         const _skcc_input_const_t* c = &inp->consts.items[i];
@@ -3264,14 +3291,15 @@ _SKCC_PRIVATE void _skcc_input_assemble(const _skcc_input_t* inp, int snippet, _
                 SKCC_ASSERT_UNREACHABLE();
                 break;
         }
-        _skcc_input_add_line(&sb, out, a, line, c->loc);
+        _skcc_input_add_line(&sb, &src, a, line, c->loc);
     }
     const _skcc_input_snippet_t* s = &inp->snippets.items[snippet];
     for (int i = 0; i < s->lines.len; i++) {
         const _skcc_input_line_t* l = &inp->lines.items[s->lines.items[i]];
-        _skcc_input_add_line(&sb, out, a, l->text, l->loc);
+        _skcc_input_add_line(&sb, &src, a, l->text, l->loc);
     }
-    out->text = _skcc_sb_str(&sb);
+    src.text = _skcc_sb_str(&sb);
+    return src;
 }
 
 _SKCC_PRIVATE void _skcc_input_dump_loc(const _skcc_input_t* inp, _skcc_strbuf_t* sb, _skcc_src_loc_t loc) {
@@ -3406,12 +3434,9 @@ typedef struct {
 } _skcc_lex_lexer_t;
 
 _SKCC_PRIVATE _skcc_src_loc_t _skcc_lex_make_loc(const _skcc_lex_lexer_t* l, int pos) {
-    _skcc_src_loc_t loc;
+    _skcc_src_loc_t loc = { .file = _SKCC_DIAG_FILE_SKCC, .line = l->line + 1 };
     if (l->line_locs && (l->line < l->num_line_locs)) {
         loc = l->line_locs[l->line];
-    } else {
-        loc.file = _SKCC_DIAG_FILE_SKCC;
-        loc.line = l->line + 1;
     }
     loc.col = pos - l->line_start + 1;
     return loc;
@@ -3534,14 +3559,11 @@ _SKCC_PRIVATE _skcc_tok_kind_t _skcc_lex_number(_skcc_lex_lexer_t* l) {
 // tokenize text, line_locs gives the origin of each 0-based line (NULL:
 // file 0, line numbers from 1). Appends tokens and a final TOK_EOF to out.
 _SKCC_PRIVATE bool _skcc_lex_run(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_str_t text, const _skcc_src_loc_t* line_locs, int num_line_locs, _skcc_token_arr_t* out) {
-    _skcc_lex_lexer_t l = { a, d, text, line_locs, num_line_locs, 0, 0, 0 };
+    _skcc_lex_lexer_t l = { .a = a, .d = d, .text = text, .line_locs = line_locs, .num_line_locs = num_line_locs };
     int num_errors = d->num_errors;
     uint16_t flags = _skcc_lex_skip_space(&l) | _SKCC_TOKF_BOL;
     while (l.pos < text.len) {
-        _skcc_token_t t;
-        memset(&t, 0, sizeof(t));
-        t.flags = flags;
-        t.loc = _skcc_lex_make_loc(&l, l.pos);
+        _skcc_token_t t = { .flags = flags, .loc = _skcc_lex_make_loc(&l, l.pos) };
         int start = l.pos;
         char c = _skcc_lex_peek(&l, 0);
         if (_skcc_lex_is_alpha(c)) {
@@ -3569,12 +3591,12 @@ _SKCC_PRIVATE bool _skcc_lex_run(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_str_t 
         _skcc_arr_push(a, out, t);
         flags = _skcc_lex_skip_space(&l);
     }
-    _skcc_token_t eof;
-    memset(&eof, 0, sizeof(eof));
-    eof.kind = _SKCC_TOK_EOF;
-    eof.flags = _SKCC_TOKF_BOL;
-    eof.loc = _skcc_lex_make_loc(&l, l.pos);
-    eof.text = _SKCC_STR("");
+    _skcc_token_t eof = {
+        .kind = _SKCC_TOK_EOF,
+        .flags = _SKCC_TOKF_BOL,
+        .text = _SKCC_STR(""),
+        .loc = _skcc_lex_make_loc(&l, l.pos),
+    };
     _skcc_arr_push(a, out, eof);
     return d->num_errors == num_errors;
 }
@@ -3666,23 +3688,34 @@ typedef struct {
     _skcc_arena_t* a;
     _skcc_diag_t* d;
     _SKCC_ARR(_skcc_pp_macro_t) macros;
-    _SKCC_ARR(_skcc_pp_line_delta_t) line_deltas;
-    int file_number;        // value of __FILE__ (set by '#line N S')
     _SKCC_ARR(_skcc_pp_source_t) srcs;     // srcs.items[0] holds the file tokens
     int barrier;            // lowest source the current expansion can read
-    _skcc_pp_cond_t conds[_SKCC_PP_MAX_COND_DEPTH];
-    int num_conds;
-    _skcc_token_arr_t* out;
+    // state of '#line'
+    struct {
+        _SKCC_ARR(_skcc_pp_line_delta_t) deltas;
+        int file_number;    // value of __FILE__ (set by '#line N S')
+    } line;
+    // stack of the open conditionals
+    struct {
+        _skcc_pp_cond_t items[_SKCC_PP_MAX_COND_DEPTH];
+        int len;
+    } conds;
 } _skcc_pp_t;
 
+// result of the token readers, !ok when there is no token
+typedef struct {
+    bool ok;
+    _skcc_token_t tok;
+} _skcc_pp_next_t;
+
+// result of an integer or #if expression, !ok on error
+typedef struct {
+    bool ok;
+    int64_t value;
+} _skcc_pp_value_t;
+
 _SKCC_PRIVATE _skcc_token_t _skcc_pp_make_tok(_skcc_tok_kind_t kind, _skcc_str_t text, _skcc_src_loc_t loc) {
-    _skcc_token_t t;
-    memset(&t, 0, sizeof(t));
-    t.kind = (uint16_t)kind;
-    t.text = text;
-    t.loc = loc;
-    t.flags = _SKCC_TOKF_SPACE;
-    return t;
+    return (_skcc_token_t){ .kind = (uint16_t)kind, .flags = _SKCC_TOKF_SPACE, .text = text, .loc = loc };
 }
 
 _SKCC_PRIVATE int _skcc_pp_find_macro(const _skcc_pp_t* pp, _skcc_str_t name) {
@@ -3695,43 +3728,46 @@ _SKCC_PRIVATE int _skcc_pp_find_macro(const _skcc_pp_t* pp, _skcc_str_t name) {
 }
 
 _SKCC_PRIVATE bool _skcc_pp_is_active(const _skcc_pp_t* pp) {
-    SKCC_ASSERT(pp->num_conds >= 0);
-    return (pp->num_conds == 0) || pp->conds[pp->num_conds - 1].active;
+    SKCC_ASSERT(pp->conds.len >= 0);
+    return (pp->conds.len == 0) || pp->conds.items[pp->conds.len - 1].active;
 }
 
-_SKCC_PRIVATE void _skcc_pp_adjust_loc(const _skcc_pp_t* pp, _skcc_src_loc_t* loc) {
-    for (int i = 0; i < pp->line_deltas.len; i++) {
-        if (pp->line_deltas.items[i].file == loc->file) {
-            loc->line += pp->line_deltas.items[i].delta;
-            return;
+// loc with the '#line' changes applied
+_SKCC_PRIVATE _skcc_src_loc_t _skcc_pp_adjust_loc(const _skcc_pp_t* pp, _skcc_src_loc_t loc) {
+    for (int i = 0; i < pp->line.deltas.len; i++) {
+        if (pp->line.deltas.items[i].file == loc.file) {
+            loc.line += pp->line.deltas.items[i].delta;
+            break;
         }
     }
+    return loc;
 }
 
 _SKCC_PRIVATE void _skcc_pp_set_line_delta(_skcc_pp_t* pp, int file, int delta) {
-    for (int i = 0; i < pp->line_deltas.len; i++) {
-        if (pp->line_deltas.items[i].file == file) {
-            pp->line_deltas.items[i].delta = delta;
+    for (int i = 0; i < pp->line.deltas.len; i++) {
+        if (pp->line.deltas.items[i].file == file) {
+            pp->line.deltas.items[i].delta = delta;
             return;
         }
     }
-    _skcc_pp_line_delta_t ld = { file, delta };
-    _skcc_arr_push(pp->a, &pp->line_deltas, ld);
+    _skcc_pp_line_delta_t ld = { .file = file, .delta = delta };
+    _skcc_arr_push(pp->a, &pp->line.deltas, ld);
 }
 
-_SKCC_PRIVATE bool _skcc_pp_raw_next(_skcc_pp_t* pp, _skcc_token_t* out) {
+// next raw token above the barrier, !ok at the end
+_SKCC_PRIVATE _skcc_pp_next_t _skcc_pp_raw_next(_skcc_pp_t* pp) {
     for (;;) {
         int top = pp->srcs.len - 1;
         _skcc_pp_source_t* s = &pp->srcs.items[top];
         if (s->pos < s->len) {
-            *out = s->toks[s->pos++];
+            _skcc_token_t t = s->toks[s->pos++];
             if (top == 0) {
-                _skcc_pp_adjust_loc(pp, &out->loc);
+                t.loc = _skcc_pp_adjust_loc(pp, t.loc);
             }
-            return true;
+            return (_skcc_pp_next_t){ .ok = true, .tok = t };
         }
         if (top <= pp->barrier) {
-            return false;
+            return (_skcc_pp_next_t){0};
         }
         if (s->macro >= 0) {
             pp->macros.items[s->macro].disabled = false;
@@ -3754,15 +3790,15 @@ _SKCC_PRIVATE void _skcc_pp_pop_done(_skcc_pp_t* pp) {
     }
 }
 
-_SKCC_PRIVATE bool _skcc_pp_raw_peek(const _skcc_pp_t* pp, _skcc_token_t* out) {
+// next raw token without consuming it, !ok at the end
+_SKCC_PRIVATE _skcc_pp_next_t _skcc_pp_raw_peek(const _skcc_pp_t* pp) {
     for (int i = pp->srcs.len - 1; i >= pp->barrier; i--) {
         const _skcc_pp_source_t* s = &pp->srcs.items[i];
         if (s->pos < s->len) {
-            *out = s->toks[s->pos];
-            return true;
+            return (_skcc_pp_next_t){ .ok = true, .tok = s->toks[s->pos] };
         }
     }
-    return false;
+    return (_skcc_pp_next_t){0};
 }
 
 typedef struct {
@@ -3775,10 +3811,11 @@ typedef _SKCC_ARR(_skcc_pp_range_t) _skcc_pp_range_arr_t;
 // collect the arguments of a function-like macro call, '(' is consumed
 _SKCC_PRIVATE bool _skcc_pp_collect_args(_skcc_pp_t* pp, const _skcc_pp_macro_t* m, _skcc_src_loc_t loc, _skcc_token_arr_t* toks, _skcc_pp_range_arr_t* args) {
     int depth = 0;
-    _skcc_pp_range_t cur = { 0, 0 };
-    _skcc_token_t t;
+    _skcc_pp_range_t cur = {0};
     for (;;) {
-        if (!_skcc_pp_raw_next(pp, &t) || (t.kind == _SKCC_TOK_EOF)) {
+        _skcc_pp_next_t n = _skcc_pp_raw_next(pp);
+        const _skcc_token_t t = n.tok;
+        if (!n.ok || (t.kind == _SKCC_TOK_EOF)) {
             _skcc_diag_error(pp->d, loc, "unterminated call of macro '%.*s'", _SKCC_STR_ARG(m->name));
             return false;
         }
@@ -3826,7 +3863,7 @@ _SKCC_PRIVATE bool _skcc_pp_paste(_skcc_pp_t* pp, _skcc_token_t* left, const _sk
     _skcc_str_t text = _skcc_str_fmt(pp->a, "%.*s%.*s", _SKCC_STR_ARG(left->text), _SKCC_STR_ARG(right->text));
     _skcc_diag_t tmp;
     _skcc_diag_init(&tmp, pp->a);
-    _skcc_token_arr_t toks = { 0 };
+    _skcc_token_arr_t toks = {0};
     if (!_skcc_lex_run(pp->a, &tmp, text, 0, 0, &toks) || (toks.len != 2) || (toks.items[0].kind == _SKCC_TOK_OTHER)) {
         _skcc_diag_error(pp->d, loc, "pasting '%.*s' and '%.*s' does not give a valid token", _SKCC_STR_ARG(left->text), _SKCC_STR_ARG(right->text));
         return false;
@@ -3894,80 +3931,79 @@ _SKCC_PRIVATE bool _skcc_pp_substitute(_skcc_pp_t* pp, int mi, const _skcc_token
     return true;
 }
 
-_SKCC_PRIVATE bool _skcc_pp_expand_next(_skcc_pp_t* pp, _skcc_token_t* out) {
+// next macro-expanded token, !ok at the end or on error
+_SKCC_PRIVATE _skcc_pp_next_t _skcc_pp_expand_next(_skcc_pp_t* pp) {
     for (;;) {
-        _skcc_token_t t;
-        if (!_skcc_pp_raw_next(pp, &t)) {
-            return false;
+        _skcc_pp_next_t n = _skcc_pp_raw_next(pp);
+        if (!n.ok) {
+            return n;
         }
+        _skcc_token_t t = n.tok;
         if ((t.kind != _SKCC_TOK_IDENT) || (t.flags & _SKCC_TOKF_NOEXPAND)) {
-            *out = t;
-            return true;
+            return n;
         }
         if (_skcc_str_eq_cstr(t.text, "__LINE__")) {
             _skcc_token_t r = _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, _skcc_str_fmt(pp->a, "%d", t.loc.line), t.loc);
             r.flags = t.flags;
-            *out = r;
-            return true;
+            return (_skcc_pp_next_t){ .ok = true, .tok = r };
         }
         if (_skcc_str_eq_cstr(t.text, "__FILE__")) {
-            _skcc_token_t r = _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, _skcc_str_fmt(pp->a, "%d", pp->file_number), t.loc);
+            _skcc_token_t r = _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, _skcc_str_fmt(pp->a, "%d", pp->line.file_number), t.loc);
             r.flags = t.flags;
-            *out = r;
-            return true;
+            return (_skcc_pp_next_t){ .ok = true, .tok = r };
         }
         int mi = _skcc_pp_find_macro(pp, t.text);
         if (mi < 0) {
-            *out = t;
-            return true;
+            return n;
         }
         if (pp->macros.items[mi].disabled) {
             t.flags |= _SKCC_TOKF_NOEXPAND;
-            *out = t;
-            return true;
+            return (_skcc_pp_next_t){ .ok = true, .tok = t };
         }
         if (pp->srcs.len >= _SKCC_PP_MAX_EXPANSION_DEPTH) {
             _skcc_diag_error(pp->d, t.loc, "macro expansion too deep");
-            return false;
+            return (_skcc_pp_next_t){0};
         }
         const _skcc_pp_macro_t* m = &pp->macros.items[mi];
-        _skcc_token_arr_t arg_toks = { 0 };
-        _skcc_pp_range_arr_t args = { 0 };
+        _skcc_token_arr_t arg_toks = {0};
+        _skcc_pp_range_arr_t args = {0};
         if (m->func) {
-            _skcc_token_t p;
-            if (!_skcc_pp_raw_peek(pp, &p) || (p.kind != _SKCC_TOK_LPAREN)) {
-                *out = t;
-                return true;
+            _skcc_pp_next_t p = _skcc_pp_raw_peek(pp);
+            if (!p.ok || (p.tok.kind != _SKCC_TOK_LPAREN)) {
+                return n;
             }
-            _skcc_pp_raw_next(pp, &p);
+            _skcc_pp_raw_next(pp);
             if (!_skcc_pp_collect_args(pp, m, t.loc, &arg_toks, &args)) {
-                return false;
+                return (_skcc_pp_next_t){0};
             }
         }
-        _skcc_token_arr_t res = { 0 };
+        _skcc_token_arr_t res = {0};
         if (!_skcc_pp_substitute(pp, mi, &t, &arg_toks, &args, &res)) {
-            return false;
+            return (_skcc_pp_next_t){0};
         }
         if (res.len > 0) {
             // first token keeps the spacing of the macro name
             res.items[0].flags = (uint16_t)((res.items[0].flags & _SKCC_TOKF_NOEXPAND) | (t.flags & (_SKCC_TOKF_BOL | _SKCC_TOKF_SPACE)));
         }
         pp->macros.items[mi].disabled = true;
-        _skcc_pp_source_t s = { res.items, res.len, 0, mi };
+        _skcc_pp_source_t s = { .toks = res.items, .len = res.len, .macro = mi };
         _skcc_arr_push(pp->a, &pp->srcs, s);
     }
 }
 
 // macro-expand a token list in isolation
 _SKCC_PRIVATE _skcc_token_arr_t _skcc_pp_expand_list(_skcc_pp_t* pp, const _skcc_token_t* toks, int len) {
-    _skcc_pp_source_t s = { toks, len, 0, -1 };
+    _skcc_pp_source_t s = { .toks = toks, .len = len, .macro = -1 };
     _skcc_arr_push(pp->a, &pp->srcs, s);
     int saved_barrier = pp->barrier;
     pp->barrier = pp->srcs.len - 1;
-    _skcc_token_arr_t res = { 0 };
-    _skcc_token_t t;
-    while (_skcc_pp_expand_next(pp, &t)) {
-        _skcc_arr_push(pp->a, &res, t);
+    _skcc_token_arr_t res = {0};
+    for (;;) {
+        _skcc_pp_next_t n = _skcc_pp_expand_next(pp);
+        if (!n.ok) {
+            break;
+        }
+        _skcc_arr_push(pp->a, &res, n.tok);
     }
     SKCC_ASSERT(pp->srcs.len - 1 == pp->barrier);
     pp->srcs.len--;
@@ -3980,7 +4016,7 @@ _SKCC_PRIVATE _skcc_token_arr_t _skcc_pp_expand_list(_skcc_pp_t* pp, const _skcc
 // the tokens of the current directive line (after '#'), from the file source
 _SKCC_PRIVATE _skcc_pp_range_t _skcc_pp_line_range(_skcc_pp_t* pp) {
     _skcc_pp_source_t* f = &pp->srcs.items[0];
-    _skcc_pp_range_t r = { f->pos, 0 };
+    _skcc_pp_range_t r = { .start = f->pos };
     while ((f->pos < f->len) && !(f->toks[f->pos].flags & _SKCC_TOKF_BOL)) {
         f->pos++;
     }
@@ -4001,15 +4037,12 @@ _SKCC_PRIVATE bool _skcc_pp_parse_define(_skcc_pp_t* pp, const _skcc_token_t* to
         _skcc_diag_error(pp->d, loc, "#define needs a macro name");
         return false;
     }
-    _skcc_pp_macro_t m;
-    memset(&m, 0, sizeof(m));
-    m.name = toks[0].text;
-    m.loc = toks[0].loc;
+    _skcc_pp_macro_t m = { .name = toks[0].text, .loc = toks[0].loc };
     int i = 1;
     if ((i < len) && (toks[i].kind == _SKCC_TOK_LPAREN) && !(toks[i].flags & _SKCC_TOKF_SPACE)) {
         m.func = true;
         i++;
-        _SKCC_ARR(_skcc_str_t) params = { 0 };
+        _SKCC_ARR(_skcc_str_t) params = {0};
         if ((i < len) && (toks[i].kind == _SKCC_TOK_RPAREN)) {
             i++;
         } else {
@@ -4105,7 +4138,8 @@ _SKCC_PRIVATE void _skcc_pp_cx_error(_skcc_pp_cexpr_t* c) {
     c->error = true;
 }
 
-_SKCC_PRIVATE bool _skcc_pp_parse_int_text(_skcc_str_t s, int64_t* out) {
+// integer literal text (decimal, octal, hex, optional u suffix)
+_SKCC_PRIVATE _skcc_pp_value_t _skcc_pp_parse_int_text(_skcc_str_t s) {
     int64_t v = 0;
     int i = 0;
     int base = 10;
@@ -4128,15 +4162,14 @@ _SKCC_PRIVATE bool _skcc_pp_parse_int_text(_skcc_str_t s, int64_t* out) {
         } else if ((ch == 'u') || (ch == 'U')) {
             break;
         } else {
-            return false;
+            return (_skcc_pp_value_t){0};
         }
         if (d >= base) {
-            return false;
+            return (_skcc_pp_value_t){0};
         }
         v = (int64_t)((uint64_t)v * (uint64_t)base + (uint64_t)d);
     }
-    *out = v;
-    return true;
+    return (_skcc_pp_value_t){ .ok = true, .value = v };
 }
 
 _SKCC_PRIVATE int _skcc_pp_binop_prec(_skcc_tok_kind_t k) {
@@ -4224,11 +4257,11 @@ _SKCC_PRIVATE int64_t _skcc_pp_cx_primary(_skcc_pp_cexpr_t* c) {
     switch (t->kind) {
         case _SKCC_TOK_INT_LIT:
         case _SKCC_TOK_UINT_LIT: {
-            int64_t v = 0;
-            if (!_skcc_pp_parse_int_text(t->text, &v)) {
+            _skcc_pp_value_t v = _skcc_pp_parse_int_text(t->text);
+            if (!v.ok) {
                 _skcc_pp_cx_error(c);
             }
-            return v;
+            return v.value;
         }
         case _SKCC_TOK_IDENT:
             return 0;   // unknown identifier
@@ -4249,10 +4282,10 @@ _SKCC_PRIVATE int64_t _skcc_pp_cx_primary(_skcc_pp_cexpr_t* c) {
     }
 }
 
-// evaluate a #if/#elif expression, returns false on error
-_SKCC_PRIVATE bool _skcc_pp_eval_cond(_skcc_pp_t* pp, const _skcc_token_t* toks, int len, _skcc_src_loc_t loc, bool* out) {
+// evaluate a #if/#elif expression, !ok on error
+_SKCC_PRIVATE _skcc_pp_value_t _skcc_pp_eval_cond(_skcc_pp_t* pp, const _skcc_token_t* toks, int len, _skcc_src_loc_t loc) {
     // replace 'defined X' and 'defined(X)' before macro expansion
-    _skcc_token_arr_t pre = { 0 };
+    _skcc_token_arr_t pre = {0};
     for (int i = 0; i < len; i++) {
         if ((toks[i].kind == _SKCC_TOK_IDENT) && _skcc_str_eq_cstr(toks[i].text, "defined")) {
             int k = i + 1;
@@ -4262,7 +4295,7 @@ _SKCC_PRIVATE bool _skcc_pp_eval_cond(_skcc_pp_t* pp, const _skcc_token_t* toks,
             }
             if ((k >= len) || (toks[k].kind != _SKCC_TOK_IDENT) || (paren && (((k + 1) >= len) || (toks[k + 1].kind != _SKCC_TOK_RPAREN)))) {
                 _skcc_diag_error(pp->d, loc, "invalid use of 'defined'");
-                return false;
+                return (_skcc_pp_value_t){0};
             }
             bool def = (_skcc_pp_find_macro(pp, toks[k].text) >= 0) || _skcc_str_eq_cstr(toks[k].text, "__LINE__") || _skcc_str_eq_cstr(toks[k].text, "__FILE__");
             _skcc_arr_push(pp->a, &pre, _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, def ? _SKCC_STR("1") : _SKCC_STR("0"), toks[i].loc));
@@ -4274,15 +4307,14 @@ _SKCC_PRIVATE bool _skcc_pp_eval_cond(_skcc_pp_t* pp, const _skcc_token_t* toks,
     _skcc_token_arr_t exp = _skcc_pp_expand_list(pp, pre.items, pre.len);
     if (exp.len == 0) {
         _skcc_diag_error(pp->d, loc, "#if with no expression");
-        return false;
+        return (_skcc_pp_value_t){0};
     }
-    _skcc_pp_cexpr_t c = { pp, exp.items, exp.len, 0, false, loc };
+    _skcc_pp_cexpr_t c = { .pp = pp, .toks = exp.items, .len = exp.len, .loc = loc };
     int64_t v = _skcc_pp_cx_cond(&c);
     if (!c.error && (c.pos != c.len)) {
         _skcc_pp_cx_error(&c);
     }
-    *out = (v != 0);
-    return !c.error;
+    return (_skcc_pp_value_t){ .ok = !c.error, .value = v };
 }
 
 // extensions that are core in GLSL 4.50 (accepted without a message)
@@ -4347,27 +4379,28 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
     memcpy(toks, pp->srcs.items[0].toks + r.start, sizeof(_skcc_token_t) * (size_t)len);
     int last_raw_line = toks[len - 1].loc.line;
     for (int i = 0; i < len; i++) {
-        _skcc_pp_adjust_loc(pp, &toks[i].loc);
+        toks[i].loc = _skcc_pp_adjust_loc(pp, toks[i].loc);
     }
     _skcc_str_t name = toks[0].text;
-    _skcc_src_loc_t loc = hash->loc;
-    _skcc_pp_adjust_loc(pp, &loc);
+    _skcc_src_loc_t loc = _skcc_pp_adjust_loc(pp, hash->loc);
     const _skcc_token_t* args = toks + 1;
     int num_args = len - 1;
-    _skcc_pp_cond_t* top = (pp->num_conds > 0) ? &pp->conds[pp->num_conds - 1] : 0;
+    _skcc_pp_cond_t* top = (pp->conds.len > 0) ? &pp->conds.items[pp->conds.len - 1] : 0;
 
     if (_skcc_str_eq_cstr(name, "if") || _skcc_str_eq_cstr(name, "ifdef") || _skcc_str_eq_cstr(name, "ifndef")) {
-        if (pp->num_conds >= _SKCC_PP_MAX_COND_DEPTH) {
+        if (pp->conds.len >= _SKCC_PP_MAX_COND_DEPTH) {
             _skcc_diag_error(pp->d, loc, "#if nesting too deep");
             return false;
         }
-        _skcc_pp_cond_t c = { _skcc_pp_is_active(pp), false, false, false, loc };
+        _skcc_pp_cond_t c = { .parent_active = _skcc_pp_is_active(pp), .loc = loc };
         bool v = false;
         if (c.parent_active) {
             if (_skcc_str_eq_cstr(name, "if")) {
-                if (!_skcc_pp_eval_cond(pp, args, num_args, loc, &v)) {
+                _skcc_pp_value_t cond = _skcc_pp_eval_cond(pp, args, num_args, loc);
+                if (!cond.ok) {
                     return false;
                 }
+                v = (cond.value != 0);
             } else {
                 if ((num_args != 1) || (args[0].kind != _SKCC_TOK_IDENT)) {
                     _skcc_diag_error(pp->d, loc, "#%.*s needs one macro name", _SKCC_STR_ARG(name));
@@ -4381,7 +4414,7 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
         }
         c.active = c.parent_active && v;
         c.taken = c.active;
-        pp->conds[pp->num_conds++] = c;
+        pp->conds.items[pp->conds.len++] = c;
         return true;
     }
     if (_skcc_str_eq_cstr(name, "elif")) {
@@ -4391,9 +4424,11 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
         }
         bool v = false;
         if (top->parent_active && !top->taken) {
-            if (!_skcc_pp_eval_cond(pp, args, num_args, loc, &v)) {
+            _skcc_pp_value_t cond = _skcc_pp_eval_cond(pp, args, num_args, loc);
+            if (!cond.ok) {
                 return false;
             }
+            v = (cond.value != 0);
         }
         top->active = top->parent_active && !top->taken && v;
         top->taken = top->taken || top->active;
@@ -4414,7 +4449,7 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
             _skcc_diag_error(pp->d, loc, "#endif without #if");
             return false;
         }
-        pp->num_conds--;
+        pp->conds.len--;
         return true;
     }
     if (!_skcc_pp_is_active(pp)) {
@@ -4457,19 +4492,21 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
     }
     if (_skcc_str_eq_cstr(name, "line")) {
         _skcc_token_arr_t e = _skcc_pp_expand_list(pp, args, num_args);
-        int64_t line = 0;
-        int64_t file_number = pp->file_number;
-        bool ok = (e.len >= 1) && (e.len <= 2) && (e.items[0].kind == _SKCC_TOK_INT_LIT) && _skcc_pp_parse_int_text(e.items[0].text, &line) && (line >= 0);
-        if (ok && (e.len == 2)) {
-            ok = (e.items[1].kind == _SKCC_TOK_INT_LIT) && _skcc_pp_parse_int_text(e.items[1].text, &file_number) && (file_number >= 0);
+        _skcc_pp_value_t line = {0};
+        _skcc_pp_value_t file_number = { .ok = true, .value = pp->line.file_number };
+        if ((e.len >= 1) && (e.len <= 2) && (e.items[0].kind == _SKCC_TOK_INT_LIT)) {
+            line = _skcc_pp_parse_int_text(e.items[0].text);
         }
-        if (!ok) {
+        if (e.len == 2) {
+            file_number = (e.items[1].kind == _SKCC_TOK_INT_LIT) ? _skcc_pp_parse_int_text(e.items[1].text) : (_skcc_pp_value_t){0};
+        }
+        if (!line.ok || (line.value < 0) || !file_number.ok || (file_number.value < 0)) {
             _skcc_diag_error(pp->d, loc, "#line needs a line number and an optional source string number");
             return false;
         }
         // the line after the directive gets the number 'line'
-        _skcc_pp_set_line_delta(pp, hash->loc.file, (int)line - (last_raw_line + 1));
-        pp->file_number = (int)file_number;
+        _skcc_pp_set_line_delta(pp, hash->loc.file, (int)line.value - (last_raw_line + 1));
+        pp->line.file_number = (int)file_number.value;
         return true;
     }
     if (_skcc_str_eq_cstr(name, "version") || _skcc_str_eq_cstr(name, "include")) {
@@ -4481,26 +4518,21 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
 }
 
 _SKCC_PRIVATE void _skcc_pp_add_builtin(_skcc_pp_t* pp, const char* name, const char* value) {
-    _skcc_pp_macro_t m;
-    memset(&m, 0, sizeof(m));
-    m.name = _skcc_str_from_cstr(name);
     _skcc_token_t* t = _SKCC_ARENA_NEW(pp->a, _skcc_token_t);
-    _skcc_src_loc_t loc = { _SKCC_DIAG_FILE_SKCC, 0, 0 };
-    *t = _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, _skcc_str_from_cstr(value), loc);
-    m.body = t;
-    m.body_len = 1;
-    m.builtin = true;
+    *t = _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, _skcc_str_from_cstr(value), (_skcc_src_loc_t){ .file = _SKCC_DIAG_FILE_SKCC });
+    _skcc_pp_macro_t m = {
+        .name = _skcc_str_from_cstr(name),
+        .body = t,
+        .body_len = 1,
+        .builtin = true,
+    };
     _skcc_arr_push(pp->a, &pp->macros, m);
 }
 
 // in must end with TOK_EOF. Appends the result and a TOK_EOF to out.
 _SKCC_PRIVATE bool _skcc_pp_run(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_token_arr_t* in, _skcc_token_arr_t* out) {
     SKCC_ASSERT((in->len > 0) && (_skcc_arr_last(in).kind == _SKCC_TOK_EOF));
-    _skcc_pp_t pp;
-    memset(&pp, 0, sizeof(pp));
-    pp.a = a;
-    pp.d = d;
-    pp.out = out;
+    _skcc_pp_t pp = { .a = a, .d = d };
     _skcc_pp_add_builtin(&pp, "__VERSION__", "450");
     _skcc_pp_add_builtin(&pp, "GL_core_profile", "1");
     _skcc_pp_add_builtin(&pp, "VULKAN", "100");
@@ -4509,7 +4541,7 @@ _SKCC_PRIVATE bool _skcc_pp_run(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_t
     }
     int num_errors = d->num_errors;
     // the file source excludes the final EOF token
-    _skcc_pp_source_t file = { in->items, in->len - 1, 0, -1 };
+    _skcc_pp_source_t file = { .toks = in->items, .len = in->len - 1, .macro = -1 };
     _skcc_arr_push(a, &pp.srcs, file);
     for (;;) {
         _skcc_pp_pop_done(&pp);
@@ -4531,8 +4563,8 @@ _SKCC_PRIVATE bool _skcc_pp_run(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_t
             }
             continue;
         }
-        _skcc_token_t t;
-        if (!_skcc_pp_expand_next(&pp, &t)) {
+        _skcc_pp_next_t n = _skcc_pp_expand_next(&pp);
+        if (!n.ok) {
             if ((pp.srcs.len == 1) && (pp.srcs.items[0].pos >= pp.srcs.items[0].len)) {
                 break;
             }
@@ -4546,10 +4578,10 @@ _SKCC_PRIVATE bool _skcc_pp_run(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_t
             }
             continue;
         }
-        _skcc_arr_push(a, out, t);
+        _skcc_arr_push(a, out, n.tok);
     }
-    if (pp.num_conds > 0) {
-        _skcc_diag_error(d, pp.conds[pp.num_conds - 1].loc, "unterminated #if");
+    if (pp.conds.len > 0) {
+        _skcc_diag_error(d, pp.conds.items[pp.conds.len - 1].loc, "unterminated #if");
     }
     _skcc_arr_push(a, out, _skcc_arr_last(in));
     return d->num_errors == num_errors;
@@ -24262,8 +24294,7 @@ _SKCC_PRIVATE bool _skcc_job_dump_phase(_skcc_job_t* job, _skcc_stop_after_t pha
 // front end and lowering for one stage snippet and family
 _SKCC_PRIVATE bool _skcc_job_front(_skcc_job_t* job, int snippet, _skcc_family_t family) {
     _skcc_stage_out_t* so = _skcc_job_stage_out(job, family, snippet);
-    _skcc_input_source_t src;
-    _skcc_input_assemble(&job->res.input, snippet, family, job->desc.defines, job->desc.num_defines, &job->arena, &src);
+    _skcc_input_source_t src = _skcc_input_assemble(&job->res.input, snippet, family, job->desc.defines, job->desc.num_defines, &job->arena);
     _skcc_token_arr_t raw = {0};
     if (!_skcc_lex_run(&job->arena, &job->diag, src.text, src.line_locs.items, src.line_locs.len, &raw)) {
         return false;
@@ -24604,7 +24635,7 @@ _SKCC_PRIVATE const char* _skcc_cstr(_skcc_str_t s) {
 }
 
 // read_fn of skcc_compile(): the root source, else the include callback
-_SKCC_PRIVATE bool _skcc_read_file(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out_text) {
+_SKCC_PRIVATE _skcc_input_read_t _skcc_read_file(void* user, _skcc_arena_t* a, _skcc_str_t path) {
     (void)user;
     const char* text = 0;
     if (_skcc_str_eq(path, _skcc.job.desc.path)) {
@@ -24613,11 +24644,10 @@ _SKCC_PRIVATE bool _skcc_read_file(void* user, _skcc_arena_t* a, _skcc_str_t pat
         text = _skcc.include.func(_skcc_str_cstr(a, path), _skcc.include.user_data);
     }
     if (!text) {
-        return false;
+        return (_skcc_input_read_t){0};
     }
     // copy: names in the result point into the text
-    *out_text = _skcc_str_dup(a, _skcc_str_from_cstr(text));
-    return true;
+    return (_skcc_input_read_t){ .ok = true, .text = _skcc_str_dup(a, _skcc_str_from_cstr(text)) };
 }
 
 // _SKCC_SLANG_BIT() mask of skcc_compile_desc_t.slangs

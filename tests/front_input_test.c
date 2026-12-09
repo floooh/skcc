@@ -9,15 +9,14 @@ typedef struct {
 
 static const mem_file_t* mem_files;
 
-static bool mem_read(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out) {
+static _skcc_input_read_t mem_read(void* user, _skcc_arena_t* a, _skcc_str_t path) {
     (void)user;
     for (int i = 0; mem_files[i].path; i++) {
         if (_skcc_str_eq_cstr(path, mem_files[i].path)) {
-            *out = _skcc_str_dup(a, _skcc_str_from_cstr(mem_files[i].text));
-            return true;
+            return (_skcc_input_read_t){ .ok = true, .text = _skcc_str_dup(a, _skcc_str_from_cstr(mem_files[i].text)) };
         }
     }
-    return false;
+    return (_skcc_input_read_t){0};
 }
 
 
@@ -143,15 +142,14 @@ TEST(input_assemble_source) {
     };
     _skcc_input_t inp;
     T_ASSERT(input_parse(&inp, files));
-    _skcc_input_source_t src;
     _skcc_str_t defs[] = { _SKCC_STR("MY_DEF") };
-    _skcc_input_assemble(&inp, 0, _SKCC_FAMILY_HLSL, defs, 1, t_arena(), &src);
+    _skcc_input_source_t src = _skcc_input_assemble(&inp, 0, _SKCC_FAMILY_HLSL, defs, 1, t_arena());
     T_EQ_CSTR(src.text, "#define SOKOL_HLSL (1)\n#define MY_DEF (1)\nconst int N = 4;\nvoid main() {}\n");
     T_EQ_INT(src.line_locs.len, 4);
     T_EQ_INT(src.line_locs.items[0].file, _SKCC_DIAG_FILE_SKCC);
     T_EQ_INT(src.line_locs.items[2].line, 1);
     T_EQ_INT(src.line_locs.items[3].line, 3);
-    _skcc_input_assemble(&inp, 0, _SKCC_FAMILY_SPIRV, 0, 0, t_arena(), &src);
+    src = _skcc_input_assemble(&inp, 0, _SKCC_FAMILY_SPIRV, 0, 0, t_arena());
     T_EQ_CSTR(src.text, "const int N = 4;\nvoid main() {}\n");
 }
 

@@ -11,11 +11,10 @@ static pipe_t tp;
 #define TOOLS SKCC_TEST_DIR "/../.tools/bin/"
 #define TMP_SPV SKCC_TEST_DIR "/../.fibs/skcc-pipe-test.spv"
 
-static bool read_mem(void* user, _skcc_arena_t* a, _skcc_str_t path, _skcc_str_t* out_text) {
+static _skcc_input_read_t read_mem(void* user, _skcc_arena_t* a, _skcc_str_t path) {
     (void)a;
     (void)path;
-    *out_text = _skcc_str_from_cstr((const char*)user);
-    return true;
+    return (_skcc_input_read_t){ .ok = true, .text = _skcc_str_from_cstr((const char*)user) };
 }
 
 static _skcc_str_t first_error(const pipe_t* p) {
@@ -34,8 +33,7 @@ static bool is_stage(const _skcc_input_snippet_t* s) {
 static bool front(pipe_t* p, int i) {
     _skcc_arena_t* a = t_arena();
     const _skcc_input_snippet_t* s = &p->input.snippets.items[i];
-    _skcc_input_source_t src;
-    _skcc_input_assemble(&p->input, i, _SKCC_FAMILY_GLSL, 0, 0, a, &src);
+    _skcc_input_source_t src = _skcc_input_assemble(&p->input, i, _SKCC_FAMILY_GLSL, 0, 0, a);
     _skcc_token_arr_t raw = { 0 };
     _skcc_token_arr_t toks = { 0 };
     if (!_skcc_lex_run(a, &p->diag, src.text, src.line_locs.items, src.line_locs.len, &raw)) {
