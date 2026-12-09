@@ -103,8 +103,10 @@ formats.
 |-------|------|------|
 | 0 (panic) | `SKCC_LOGITEM_ASSERT_FAILED` | internal error, then `abort()` |
 | 0 (panic) | `SKCC_LOGITEM_OUT_OF_MEMORY` | allocation failed, then `abort()` |
-| 1 (error) | `SKCC_LOGITEM_COMPILE_ERROR` | each error message of `skcc_compile()`, text `<path>:<line>:<col>: error: <text>` |
-| 2 (warning) | `SKCC_LOGITEM_COMPILE_WARNING` | each warning message |
+
+The logger gets only internal errors. The error and warning messages of
+`skcc_compile()` are not logged, they are in `skcc_num_messages()` and
+`skcc_message()`.
 
 ## Not in skcc.h
 

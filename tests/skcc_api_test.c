@@ -29,19 +29,19 @@ static const char* api_src =
     "@end\n"
     "@program texcube vs fs\n";
 
-static int api_num_logged_errors;
+static int api_num_logged;
 static int api_num_allocs;
 static int api_num_frees;
 
 static void api_log(const char* tag, uint32_t log_level, uint32_t log_item_id, const char* message_or_null, uint32_t line_nr, const char* filename_or_null, void* user_data) {
     (void)tag;
+    (void)log_level;
+    (void)log_item_id;
     (void)message_or_null;
     (void)line_nr;
     (void)filename_or_null;
     (void)user_data;
-    if ((log_level == 1) && (log_item_id == SKCC_LOGITEM_COMPILE_ERROR)) {
-        api_num_logged_errors++;
-    }
+    api_num_logged++;
 }
 
 static void* api_alloc(size_t size, void* user_data) {
@@ -61,7 +61,7 @@ static void api_setup(void) {
     if (skcc_isvalid()) {
         skcc_shutdown();
     }
-    api_num_logged_errors = 0;
+    api_num_logged = 0;
     skcc_setup(&(skcc_desc_t){ .logger.func = api_log });
 }
 
@@ -170,7 +170,8 @@ TEST(api_errors) {
     T_EQ_INT(m.line, 2);
     T_ASSERT(m.column > 0);
     T_ASSERT(api_has(m.text, "foo"));
-    T_EQ_INT(api_num_logged_errors, skcc_num_messages());
+    // compile messages are not logged
+    T_EQ_INT(api_num_logged, 0);
     T_ASSERT(!skcc_message(-1).text);
     T_ASSERT(!skcc_message(skcc_num_messages()).text);
     // no results after a failed compile

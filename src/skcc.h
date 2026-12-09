@@ -65,9 +65,10 @@
     allocation fails, skcc logs a panic and calls abort().
 
     skcc_desc_t.logger.func has the signature of slog_func() in sokol_log.h.
-    skcc logs internal errors (level 0, panic: then abort() is called), and
-    the error (level 1) and warning (level 2) messages of skcc_compile().
-    Without a logger skcc is silent.
+    skcc logs only internal errors (level 0, panic: then abort() is called).
+    The error and warning messages of skcc_compile() are not logged, get
+    them with skcc_num_messages() and skcc_message(). Without a logger skcc
+    is silent.
 
     LICENSE
     =======
@@ -139,11 +140,11 @@ typedef struct skcc_range_t {
 typedef struct skcc_logger_t {
     void (*func)(
         const char* tag,                // always "skcc"
-        uint32_t log_level,             // 0=panic, 1=error, 2=warning, 3=info
+        uint32_t log_level,             // always 0 (panic)
         uint32_t log_item_id,           // SKCC_LOGITEM_*
         const char* message_or_null,
-        uint32_t line_nr,               // line in skcc.h (panic) or in the shader source
-        const char* filename_or_null,   // skcc.h (panic) or the shader source path
+        uint32_t line_nr,               // line in skcc.h
+        const char* filename_or_null,   // skcc.h
         void* user_data);
     void* user_data;
 } skcc_logger_t;
@@ -152,8 +153,6 @@ typedef enum skcc_log_item_t {
     SKCC_LOGITEM_OK,
     SKCC_LOGITEM_ASSERT_FAILED,         // internal error, followed by abort()
     SKCC_LOGITEM_OUT_OF_MEMORY,         // followed by abort()
-    SKCC_LOGITEM_COMPILE_ERROR,         // message: "<path>:<line>:<col>: error: <text>"
-    SKCC_LOGITEM_COMPILE_WARNING,       // message: "<path>:<line>:<col>: warning: <text>"
 } skcc_log_item_t;
 
 typedef struct skcc_allocator_t {
@@ -24953,11 +24952,6 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
         out->line = m->loc.line;
         out->column = m->loc.col;
         out->text = _skcc_cstr(m->msg);
-        if (out->type == SKCC_MESSAGETYPE_ERROR) {
-            _skcc_log(1, SKCC_LOGITEM_COMPILE_ERROR, _skcc_cstr(_skcc_diag_format(&job->diag, m, &job->arena)), (uint32_t)out->line, out->path);
-        } else {
-            _skcc_log(2, SKCC_LOGITEM_COMPILE_WARNING, _skcc_cstr(_skcc_diag_format(&job->diag, m, &job->arena)), (uint32_t)out->line, out->path);
-        }
     }
     if (!ok) {
         // no programs in a failed compile
