@@ -137,25 +137,30 @@ TEST(builtins_image) {
 
 TEST(builtins_vars) {
     builtins_init();
-    _skcc_builtin_var_t v;
-    T_ASSERT(_skcc_builtins_find_var(&bi, _SKCC_STR("gl_Position"), _SKCC_STAGE_VS, &v));
+    _skcc_builtin_var_t v = _skcc_builtins_find_var(&bi, _SKCC_STR("gl_Position"), _SKCC_STAGE_VS);
+    T_ASSERT(v.type);
     T_ASSERT(v.kind == _SKCC_BVAR_OUT);
     T_EQ_CSTR(_skcc_types_name(t_arena(), v.type), "vec4");
-    T_ASSERT(!_skcc_builtins_find_var(&bi, _SKCC_STR("gl_Position"), _SKCC_STAGE_FS, &v));
-    T_ASSERT(!_skcc_builtins_find_var(&bi, _SKCC_STR("gl_VertexID"), _SKCC_STAGE_VS, &v));
-    T_ASSERT(_skcc_builtins_find_var(&bi, _SKCC_STR("gl_ClipDistance"), _SKCC_STAGE_FS, &v));
+    T_ASSERT(!_skcc_builtins_find_var(&bi, _SKCC_STR("gl_Position"), _SKCC_STAGE_FS).type);
+    T_ASSERT(!_skcc_builtins_find_var(&bi, _SKCC_STR("gl_VertexID"), _SKCC_STAGE_VS).type);
+    v = _skcc_builtins_find_var(&bi, _SKCC_STR("gl_ClipDistance"), _SKCC_STAGE_FS);
+    T_ASSERT(v.type);
     T_ASSERT(v.kind == _SKCC_BVAR_IN);
     T_EQ_CSTR(_skcc_types_name(t_arena(), v.type), "float[]");
-    T_ASSERT(_skcc_builtins_find_var(&bi, _SKCC_STR("gl_SampleMask"), _SKCC_STAGE_FS, &v));
+    v = _skcc_builtins_find_var(&bi, _SKCC_STR("gl_SampleMask"), _SKCC_STAGE_FS);
+    T_ASSERT(v.type);
     T_EQ_CSTR(_skcc_types_name(t_arena(), v.type), "int[1]");
-    T_ASSERT(_skcc_builtins_find_var(&bi, _SKCC_STR("gl_GlobalInvocationID"), _SKCC_STAGE_CS, &v));
+    v = _skcc_builtins_find_var(&bi, _SKCC_STR("gl_GlobalInvocationID"), _SKCC_STAGE_CS);
+    T_ASSERT(v.type);
     T_EQ_CSTR(_skcc_types_name(t_arena(), v.type), "uvec3");
-    T_ASSERT(_skcc_builtins_find_var(&bi, _SKCC_STR("gl_MaxDrawBuffers"), _SKCC_STAGE_VS, &v));
+    v = _skcc_builtins_find_var(&bi, _SKCC_STR("gl_MaxDrawBuffers"), _SKCC_STAGE_VS);
+    T_ASSERT(v.type);
     T_ASSERT(v.kind == _SKCC_BVAR_CONST);
     T_EQ_INT(v.value->v[0].i, 32);
-    T_ASSERT(_skcc_builtins_find_var(&bi, _SKCC_STR("gl_MaxComputeWorkGroupSize"), _SKCC_STAGE_CS, &v));
+    v = _skcc_builtins_find_var(&bi, _SKCC_STR("gl_MaxComputeWorkGroupSize"), _SKCC_STAGE_CS);
+    T_ASSERT(v.type);
     T_EQ_INT(v.value->v[2].i, 64);
-    T_ASSERT(!_skcc_builtins_find_var(&bi, _SKCC_STR("gl_Foo"), _SKCC_STAGE_CS, &v));
+    T_ASSERT(!_skcc_builtins_find_var(&bi, _SKCC_STR("gl_Foo"), _SKCC_STAGE_CS).type);
 }
 
 void suite_front_builtins(void) {

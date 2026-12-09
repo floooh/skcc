@@ -52,7 +52,7 @@ TEST(types_unique) {
     const _skcc_type_t* a = _skcc_types_array(&types_ts, _skcc_types_scalar(&types_ts, _SKCC_TYPE_INT), 3);
     T_ASSERT(a == _skcc_types_array(&types_ts, _skcc_types_scalar(&types_ts, _SKCC_TYPE_INT), 3));
     T_ASSERT(a != _skcc_types_array(&types_ts, _skcc_types_scalar(&types_ts, _SKCC_TYPE_INT), 4));
-    T_ASSERT(_skcc_types_from_name(&types_ts, _SKCC_STR("sampler2D")) == _skcc_types_opaque(&types_ts, _SKCC_TYPE_SAMPLED, _SKCC_TYPE_FLOAT, _SKCC_DIM_2D, false, false, false));
+    T_ASSERT(_skcc_types_from_name(&types_ts, _SKCC_STR("sampler2D")) == _skcc_types_opaque(&types_ts, _SKCC_TYPE_SAMPLED, _SKCC_TYPE_FLOAT, (_skcc_type_opaque_t){ .dim = _SKCC_DIM_2D }));
     T_ASSERT(_skcc_types_from_name(&types_ts, _SKCC_STR("int64_t")) == 0);
     T_ASSERT(_skcc_types_from_name(&types_ts, _SKCC_STR("Foo")) == 0);
     _skcc_type_t* s1 = _skcc_types_new_struct(&types_ts, _SKCC_STR("S"), 1);
