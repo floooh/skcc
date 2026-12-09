@@ -20,6 +20,7 @@
 #include "back_spirv_vk_test.c"
 #include "back_textgen_test.c"
 #include "back_wgsl_test.c"
+#include "base_base_test.c"
 #include "base_arena_test.c"
 #include "base_arr_test.c"
 #include "base_diag_test.c"
@@ -104,6 +105,7 @@ void test_skcc_setup(void) {
 int main(int argc, char** argv) {
     test_state.filter = (argc > 1) ? argv[1] : 0;
     test_skcc_setup();
+    suite_base_base();
     suite_base_arena();
     suite_base_arr();
     suite_base_str();

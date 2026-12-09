@@ -89,8 +89,9 @@ LLM maintained.
 - `skcc.h` implementation and the tool in `src/`: modern C99 as in sokol-samples.
   - Struct values with designated initializers: `T x = { .a = 1, .b = b };`,
     `*p = (T){ .a = 1 };`, `f(&(T){ .a = 1 })`, zero: `T x = {0};`. No
-    `memset()` followed by single field assignments. `memset()` only for
-    arrays and for memory whose bytes are compared (`memcmp()`).
+    `memset()` followed by single field assignments. Zero memory only for
+    arrays and for memory whose bytes are compared (`memcmp()`). `skcc.h`
+    calls `_skcc_clear(ptr, size)` for it, not `memset()`.
   - Results are return values, also structs, not out parameters. A result
     that can fail is a struct with the value and `bool ok`, or uses an
     invalid value (`-1`, `NULL`, empty string). Pointer parameters are for

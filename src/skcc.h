@@ -2280,6 +2280,14 @@ _SKCC_PRIVATE void* _skcc_malloc(size_t size) {
     return ptr;
 }
 
+// zero size bytes at ptr (skcc.h uses no raw memset())
+_SKCC_PRIVATE void _skcc_clear(void* ptr, size_t size) {
+    SKCC_ASSERT(ptr || (size == 0));
+    if (size > 0) {
+        memset(ptr, 0, size);
+    }
+}
+
 _SKCC_PRIVATE void _skcc_free(void* ptr) {
     if (_skcc_desc.allocator.free_fn) {
         _skcc_desc.allocator.free_fn(ptr, _skcc_desc.allocator.user_data);
@@ -2341,7 +2349,7 @@ _SKCC_PRIVATE void* _skcc_arena_alloc(_skcc_arena_t* a, size_t size) {
     c->last = c->used;
     c->used += size;
     a->total += size;
-    memset(ptr, 0, size);
+    _skcc_clear(ptr, size);
     return ptr;
 }
 
@@ -2359,7 +2367,7 @@ _SKCC_PRIVATE void* _skcc_arena_realloc(_skcc_arena_t* a, void* ptr, size_t old_
     size_t new_aligned = _skcc_arena_align_up(new_size);
     if (c && ((uint8_t*)ptr == (c->data + c->last)) && ((c->last + new_aligned) <= c->size)) {
         // last allocation: grow in place
-        memset(c->data + c->last + old_aligned, 0, new_aligned - old_aligned);
+        _skcc_clear(c->data + c->last + old_aligned, new_aligned - old_aligned);
         c->used = c->last + new_aligned;
         a->total += new_aligned - old_aligned;
         return ptr;
@@ -5447,9 +5455,9 @@ _SKCC_PRIVATE int64_t _skcc_types_val_as_int(_skcc_type_kind_t k, _skcc_scalar_v
 
 // convert a scalar value between scalar kinds (constructor rules)
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_types_val_convert(_skcc_type_kind_t from, _skcc_type_kind_t to, _skcc_scalar_val_t v) {
-    // memset: also the bytes that the member of "to" does not cover are zero
+    // clear: also the bytes that the member of "to" does not cover are zero
     _skcc_scalar_val_t r;
-    memset(&r, 0, sizeof(r));
+    _skcc_clear(&r, sizeof(r));
     if (from == to) {
         return v;
     }
@@ -8085,9 +8093,9 @@ _SKCC_PRIVATE bool _skcc_sema_is_float_kind(_skcc_type_kind_t k) {
 }
 
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_sema_from_double(_skcc_type_kind_t k, double d) {
-    // memset: also the bytes that the float member does not cover are zero
+    // clear: also the bytes that the float member does not cover are zero
     _skcc_scalar_val_t v;
-    memset(&v, 0, sizeof(v));
+    _skcc_clear(&v, sizeof(v));
     if (k == _SKCC_TYPE_FLOAT) {
         v.f = (float)d;
     } else {
@@ -8104,9 +8112,9 @@ typedef struct {
 
 // one scalar operation of a binary operator; result kind is k or bool
 _SKCC_PRIVATE _skcc_sema_folded_t _skcc_sema_fold_scalar_op(int op, _skcc_type_kind_t k, _skcc_scalar_val_t x, _skcc_scalar_val_t y) {
-    // memset: also the bytes that the result member does not cover are zero
+    // clear: also the bytes that the result member does not cover are zero
     _skcc_scalar_val_t r;
-    memset(&r, 0, sizeof(r));
+    _skcc_clear(&r, sizeof(r));
     bool ok = true;
     if (_skcc_sema_is_float_kind(k)) {
         double a = _skcc_types_val_as_double(k, x);
@@ -8195,9 +8203,9 @@ _SKCC_PRIVATE _skcc_sema_folded_t _skcc_sema_fold_scalar_op(int op, _skcc_type_k
 
 // shift: the right operand can have another integer kind
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_sema_fold_shift(int op, _skcc_type_kind_t k, _skcc_scalar_val_t x, uint32_t amount) {
-    // memset: as _skcc_sema_fold_scalar_op()
+    // clear: as _skcc_sema_fold_scalar_op()
     _skcc_scalar_val_t r;
-    memset(&r, 0, sizeof(r));
+    _skcc_clear(&r, sizeof(r));
     amount &= 31;
     if (op == _SKCC_TOK_SHL) {
         r.u = x.u << amount;
@@ -9580,9 +9588,9 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_init_list(_skcc_sema_ctx_t* c, _skc
 // --- expressions ---
 
 _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_literal(_skcc_sema_ctx_t* c, _skcc_ast_node_t* n) {
-    // memset: also the bytes that the literal's member does not cover are zero
+    // clear: also the bytes that the literal's member does not cover are zero
     _skcc_scalar_val_t v;
-    memset(&v, 0, sizeof(v));
+    _skcc_clear(&v, sizeof(v));
     _skcc_type_kind_t k = _SKCC_TYPE_INT;
     switch (n->kind) {
         case _SKCC_AST_INT_LIT:
@@ -12589,9 +12597,9 @@ _SKCC_PRIVATE uint32_t _skcc_lower_const_of(_skcc_lower_lw_t* l, const _skcc_con
 }
 
 _SKCC_PRIVATE _skcc_scalar_val_t _skcc_lower_num_val(_skcc_type_kind_t k, double d) {
-    // memset: also the bytes that the set member does not cover are zero
+    // clear: also the bytes that the set member does not cover are zero
     _skcc_scalar_val_t v;
-    memset(&v, 0, sizeof(v));
+    _skcc_clear(&v, sizeof(v));
     switch (k) {
         case _SKCC_TYPE_BOOL: v.b = (d != 0.0); break;
         case _SKCC_TYPE_INT: v.i = (int32_t)d; break;
@@ -15448,7 +15456,7 @@ _SKCC_PRIVATE bool _skcc_reflect_merge(_skcc_reflect_rc_t* c, _skcc_refl_binding
 
 _SKCC_PRIVATE bool _skcc_reflect_validate_program(_skcc_reflect_rc_t* c, const _skcc_refl_bindings_t* b) {
     _skcc_str_t slots[_SKCC_REFL_MAX_VIEWS];
-    memset(slots, 0, sizeof(slots));
+    _skcc_clear(slots, sizeof(slots));
     for (int i = 0; i < b->ubs.len; i++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[i];
         if (slots[ub->slot].len > 0) {
@@ -15457,7 +15465,7 @@ _SKCC_PRIVATE bool _skcc_reflect_validate_program(_skcc_reflect_rc_t* c, const _
         }
         slots[ub->slot] = ub->name;
     }
-    memset(slots, 0, sizeof(slots));
+    _skcc_clear(slots, sizeof(slots));
     for (int kind = 0; kind < 3; kind++) {
         int n = (kind == 0) ? b->sbufs.len : (kind == 1) ? b->simgs.len : b->textures.len;
         for (int i = 0; i < n; i++) {
@@ -15470,7 +15478,7 @@ _SKCC_PRIVATE bool _skcc_reflect_validate_program(_skcc_reflect_rc_t* c, const _
             slots[slot] = name;
         }
     }
-    memset(slots, 0, sizeof(slots));
+    _skcc_clear(slots, sizeof(slots));
     for (int i = 0; i < b->samplers.len; i++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[i];
         if (slots[s->slot].len > 0) {
@@ -15734,9 +15742,9 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
     _skcc_reflect_slot_entry_t ub_slots[_SKCC_REFL_MAX_UBS];
     _skcc_reflect_slot_entry_t view_slots[_SKCC_REFL_MAX_VIEWS];
     _skcc_reflect_slot_entry_t smp_slots[_SKCC_REFL_MAX_SAMPLERS];
-    memset(ub_slots, 0, sizeof(ub_slots));
-    memset(view_slots, 0, sizeof(view_slots));
-    memset(smp_slots, 0, sizeof(smp_slots));
+    _skcc_clear(ub_slots, sizeof(ub_slots));
+    _skcc_clear(view_slots, sizeof(view_slots));
+    _skcc_clear(smp_slots, sizeof(smp_slots));
     _skcc_refl_bindings_t* b = &out.bindings;
     const _skcc_src_loc_t snippet_loc = c.loc;
     for (const _skcc_spv_inst_t* v = m->sections[_SKCC_SPV_SEC_GLOBALS].first; v && c.ok; v = v->next) {
@@ -16054,7 +16062,7 @@ _SKCC_PRIVATE void _skcc_dce_dead_functions(_skcc_dce_t* c) {
         num++;
     }
     bool* live = _SKCC_ARENA_NEW_N(c->a, bool, _SKCC_MAX(num, 1));
-    memset(live, 0, (size_t)_SKCC_MAX(num, 1));
+    _skcc_clear(live, (size_t)_SKCC_MAX(num, 1));
     _skcc_dce_mark_called(c, c->entry, live, num);
     int n = 0;
     for (_skcc_spv_func_t* f = c->m->first_func; f;) {
@@ -16098,7 +16106,7 @@ _SKCC_PRIVATE void _skcc_dce_dead_blocks(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     uint32_t bound = c->m->bound;
     uint8_t* state = _SKCC_ARENA_NEW_N(c->a, uint8_t, bound);   // 1 reachable, 2 merge, 3 continue (of a reachable header)
     uint32_t* cont_header = _SKCC_ARENA_NEW_N(c->a, uint32_t, bound);
-    memset(state, 0, bound);
+    _skcc_clear(state, bound);
     SKCC_ASSERT(f->first);
     int sp = 0;
     stack[sp++] = f->first;
@@ -16209,7 +16217,7 @@ _SKCC_PRIVATE bool _skcc_dce_has_side_effects(const _skcc_spv_inst_t* i) {
 _SKCC_PRIVATE int* _skcc_dce_count_uses(_skcc_dce_t* c) {
     _skcc_spv_module_t* m = c->m;
     int* uses = _SKCC_ARENA_NEW_N(c->a, int, m->bound);
-    memset(uses, 0, sizeof(int) * m->bound);
+    _skcc_clear(uses, sizeof(int) * m->bound);
     int buf[64];
     for (int s = _SKCC_SPV_SEC_ENTRY_POINT; s < _SKCC_SPV_SEC_NUM; s++) {
         if ((s == _SKCC_SPV_SEC_DEBUG) || (s == _SKCC_SPV_SEC_ANNOTATION)) {
@@ -16277,8 +16285,8 @@ _SKCC_PRIVATE void _skcc_dce_dead_vars(_skcc_dce_t* c, _skcc_spv_func_t* f) {
     uint32_t bound = c->m->bound;
     uint32_t* root = _SKCC_ARENA_NEW_N(c->a, uint32_t, bound);    // Function variable of a pointer, 0: none
     bool* read = _SKCC_ARENA_NEW_N(c->a, bool, bound);
-    memset(root, 0, sizeof(uint32_t) * bound);
-    memset(read, 0, bound);
+    _skcc_clear(root, sizeof(uint32_t) * bound);
+    _skcc_clear(read, bound);
     bool any = false;
     for (_skcc_spv_inst_t* i = f->first->insts.first; i && (i->op == _SKCC_SPV_OP_VARIABLE); i = i->next) {
         root[i->id] = i->id;
@@ -16359,7 +16367,7 @@ _SKCC_PRIVATE void _skcc_dce_mark(_skcc_dce_t* c, bool* live, uint32_t id) {
 _SKCC_PRIVATE void _skcc_dce_dead_globals(_skcc_dce_t* c) {
     _skcc_spv_module_t* m = c->m;
     bool* live = _SKCC_ARENA_NEW_N(c->a, bool, m->bound);
-    memset(live, 0, m->bound);
+    _skcc_clear(live, m->bound);
     int buf[64];
     for (int s = _SKCC_SPV_SEC_ENTRY_POINT; s <= _SKCC_SPV_SEC_EXECUTION_MODE; s++) {
         for (const _skcc_spv_inst_t* i = m->sections[s].first; i; i = i->next) {
@@ -17105,10 +17113,10 @@ _SKCC_PRIVATE void _skcc_fold_forward(_skcc_fold_t* c, const _skcc_spv_inst_t* i
 // returns true when the module changed (dead instructions stay for opt/dce)
 _SKCC_PRIVATE bool _skcc_fold_run(_skcc_spv_module_t* m) {
     uint32_t* map = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
-    memset(map, 0, sizeof(uint32_t) * m->bound);
+    _skcc_clear(map, sizeof(uint32_t) * m->bound);
     uint32_t* stored = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
     uint32_t* stamp = _SKCC_ARENA_NEW_N(m->arena, uint32_t, m->bound);
-    memset(stamp, 0, sizeof(uint32_t) * m->bound);
+    _skcc_clear(stamp, sizeof(uint32_t) * m->bound);
     _skcc_fold_t c = {
         .m = m,
         .a = m->arena,
@@ -17514,9 +17522,9 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
     c->callee.func = callee;
     c->map_len = m->bound;
     c->map = _SKCC_ARENA_NEW_N(c->a, uint32_t, c->map_len);
-    memset(c->map, 0, sizeof(uint32_t) * c->map_len);
+    _skcc_clear(c->map, sizeof(uint32_t) * c->map_len);
     bool* local = _SKCC_ARENA_NEW_N(c->a, bool, c->map_len);
-    memset(local, 0, c->map_len);
+    _skcc_clear(local, c->map_len);
 
     // parameters are the argument pointers
     int k = 1;
@@ -17644,7 +17652,7 @@ _SKCC_PRIVATE void _skcc_inline_call(_skcc_inline_il_t* c, _skcc_spv_block_t* bl
 
     // returns
     bool* check = _SKCC_ARENA_NEW_N(c->a, bool, c->callee.num_blocks);
-    memset(check, 0, (size_t)c->callee.num_blocks);
+    _skcc_clear(check, (size_t)c->callee.num_blocks);
     for (int bi = 0; bi < c->callee.num_blocks; bi++) {
         const _skcc_spv_inst_t* t = _skcc_spv_block_terminator(c->callee.blocks[bi]);
         if (!t || !_skcc_inline_is_return(t->op)) {
@@ -18392,10 +18400,10 @@ _SKCC_PRIVATE _skcc_textgen_ids_t _skcc_textgen_operands(_skcc_tg_t* g, const _s
 
 _SKCC_PRIVATE void _skcc_textgen_analyze(_skcc_tg_t* g, const _skcc_spv_func_t* f) {
     uint32_t n = g->bound + 1;
-    memset(g->flags, 0, sizeof(uint16_t) * n);
-    memset(g->uses, 0, sizeof(int) * n);
-    memset(g->def_block, 0, sizeof(uint32_t) * n);
-    memset(g->user_block, 0, sizeof(uint32_t) * n);
+    _skcc_clear(g->flags, sizeof(uint16_t) * n);
+    _skcc_clear(g->uses, sizeof(int) * n);
+    _skcc_clear(g->def_block, sizeof(uint32_t) * n);
+    _skcc_clear(g->user_block, sizeof(uint32_t) * n);
     int buf[64];
     int pos = 0;
     for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
