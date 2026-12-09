@@ -211,6 +211,8 @@ TEST(glsl_texture_param_error) {
         "vec4 get(texture2D t, sampler s) { return texture(sampler2D(t, s), vec2(0.0)); }\n"
         "void main() { c = get(tex, smp); }\n"
         "@end\n" PROG_TAIL, _SKCC_SLANG_GLSL410), "functions with texture or sampler parameters are not supported yet");
+    // reported once, not per parameter, argument and use
+    T_EQ_INT(tp.diag.num_errors, 1);
     // the inliner removes the function
     T_EQ_CSTR(glsl_gen(
         TRIVIAL_VS

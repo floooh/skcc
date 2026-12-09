@@ -105,8 +105,8 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
 - Textures and samplers become one combined `uniform sampler2D <tex>_<smp>`
   per used pair. Shadow pairs use `sampler2DShadow` etc. Depth-compare
   coordinates use only the components the image type needs.
-- Functions with texture or sampler parameters are an error until the
-  inliner exists (milestone 5).
+- Functions with texture or sampler parameters that the inliner does not
+  remove (or with `--x-no-opt`) are an error, reported once per shader.
 - Vertex inputs: `layout(location = N) in`. Varyings: 410/430/310es use
   `layout(location = N)`. 300es varyings have no location and match by
   name; the program linking check makes the vertex output and fragment
