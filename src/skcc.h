@@ -47,6 +47,12 @@
             .slangs = SKCC_SLANG_METAL_MACOS,
         })) {
             sg_shader shd = sg_make_shader(skcc_shader_desc("prog", sg_query_backend()));
+        } else {
+            // compile errors and warnings are not logged
+            for (int i = 0; i < skcc_num_messages(); i++) {
+                const skcc_message_t m = skcc_message(i);
+                printf("%s:%d:%d: %s\n", m.path, m.line, m.column, m.text);
+            }
         }
         skcc_shutdown();
 
@@ -471,6 +477,9 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 #else
 #define _SKCC_NORETURN
 #endif
+
+// allocator and logger of skcc_setup()
+static skcc_desc_t _skcc_desc;
 
 // >>> base/arena.h
 // arena: chunked bump allocator. Free everything at once.
@@ -1744,6 +1753,7 @@ typedef struct {
     int hlsl_b, msl_buffer, wgsl_binding, spirv_binding;
     int wgsl_group, spirv_set;              // see spirv/slots.c
     uint32_t var;           // variable id in the stage module
+    _skcc_src_loc_t loc;          // declaration
 } _skcc_refl_ub_t;
 
 typedef struct {
@@ -2049,13 +2059,16 @@ typedef struct {
 
 typedef struct {
     bool valid;
-    skcc_desc_t desc;
     bool has_result;
     _skcc_job_t job;                    // the last compile
     const char* source;                 // root source of the last compile
     skcc_include_t include;
     skcc_message_t* messages;
     int num_messages;
+    // results, built on demand, [program * _SKCC_SLANG_NUM + slang]
+    const char** prog_names;            // [program]
+    skcc_shader_t* shaders;
+    bool* shader_valid;
 #if defined(SKCC_SOKOL_GLUE)
     sg_shader_desc* sg_descs;           // [program * _SKCC_SLANG_NUM + slang], built on demand
     bool* sg_desc_valid;
@@ -2076,8 +2089,8 @@ _SKCC_PRIVATE int _skcc_snprintf(char* buf, size_t size, const char* fmt, ...) {
 }
 
 _SKCC_PRIVATE void _skcc_log(uint32_t level, skcc_log_item_t item, const char* msg, uint32_t line, const char* file) {
-    if (_skcc.desc.logger.func) {
-        _skcc.desc.logger.func("skcc", level, (uint32_t)item, msg, line, file, _skcc.desc.logger.user_data);
+    if (_skcc_desc.logger.func) {
+        _skcc_desc.logger.func("skcc", level, (uint32_t)item, msg, line, file, _skcc_desc.logger.user_data);
     }
 }
 
@@ -2092,8 +2105,8 @@ _SKCC_PRIVATE _SKCC_NORETURN void _skcc_assert_failed(const char* cond, const ch
 // allocation with skcc_desc_t.allocator; out of memory: log and abort, never returns NULL
 _SKCC_PRIVATE void* _skcc_malloc(size_t size) {
     void* ptr;
-    if (_skcc.desc.allocator.alloc_fn) {
-        ptr = _skcc.desc.allocator.alloc_fn(size, _skcc.desc.allocator.user_data);
+    if (_skcc_desc.allocator.alloc_fn) {
+        ptr = _skcc_desc.allocator.alloc_fn(size, _skcc_desc.allocator.user_data);
     } else {
         ptr = malloc(size);
     }
@@ -2105,8 +2118,8 @@ _SKCC_PRIVATE void* _skcc_malloc(size_t size) {
 }
 
 _SKCC_PRIVATE void _skcc_free(void* ptr) {
-    if (_skcc.desc.allocator.free_fn) {
-        _skcc.desc.allocator.free_fn(ptr, _skcc.desc.allocator.user_data);
+    if (_skcc_desc.allocator.free_fn) {
+        _skcc_desc.allocator.free_fn(ptr, _skcc_desc.allocator.user_data);
     } else {
         free(ptr);
     }
@@ -7982,8 +7995,6 @@ _SKCC_PRIVATE bool _skcc_sema_const_equal(const _skcc_const_val_t* a, const _skc
     }
     return true;
 }
-
-// --- forward declarations ---
 
 // --- implicit conversions ---
 
@@ -15473,6 +15484,7 @@ _SKCC_PRIVATE bool _skcc_refl_stage(_skcc_refl_stage_t* out, _skcc_arena_t* a, _
                 ub.inst_name = inst;
                 ub.flattened = _skcc_reflect_can_flatten(&c, t);
                 ub.var = v->id;
+                ub.loc = c.loc;
                 if (!_skcc_reflect_add_slot(&c, ub_slots, _SKCC_REFL_MAX_UBS, ub.slot, bname, 0) || !_skcc_reflect_parse_toplevel(&c, tid, &ub.layout)) {
                     break;
                 }
@@ -24367,6 +24379,22 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
     if (!ok) {
         return false;
     }
+    // GL: one glsl_uniforms[] item per member of a uniform block that is not flattened
+    if (families[_SKCC_FAMILY_GLSL]) {
+        for (int i = 0; i < n; i++) {
+            const _skcc_refl_stage_t* st = &_skcc_job_stage_out(job, _SKCC_FAMILY_GLSL, i)->refl;
+            for (int k = 0; k < st->bindings.ubs.len; k++) {
+                const _skcc_refl_ub_t* ub = &st->bindings.ubs.items[k];
+                if (!ub->flattened && (ub->layout.num_items > SKCC_MAX_UNIFORMBLOCK_MEMBERS)) {
+                    _skcc_diag_error(&job->diag, ub->loc, "uniform block '%.*s': too many members for GLSL (%d, maximum is %d)", _SKCC_STR_ARG(ub->name), ub->layout.num_items, SKCC_MAX_UNIFORMBLOCK_MEMBERS);
+                    ok = false;
+                }
+            }
+        }
+        if (!ok) {
+            return false;
+        }
+    }
     // programs
     typedef const _skcc_refl_stage_t* prog_stages_t[_SKCC_STAGE_NUM];
     prog_stages_t* prog_stages = _SKCC_ARENA_NEW_N(&job->arena, prog_stages_t, _SKCC_MAX(job->input.programs.len, 1));
@@ -24438,14 +24466,15 @@ _SKCC_PRIVATE _skcc_str_t _skcc_ub_inst_name(const _skcc_refl_stage_t* const* st
     return ub->inst_name;
 }
 
-// slot of a texture or sampler by name, -1 when not found
+// slot of the texture or sampler of a texture-sampler pair (reflection adds a
+// pair only when its texture and sampler are in the bindings)
 _SKCC_PRIVATE int _skcc_view_slot(const _skcc_refl_bindings_t* b, _skcc_str_t tex_name) {
     for (int i = 0; i < b->textures.len; i++) {
         if (_skcc_str_eq(b->textures.items[i].name, tex_name)) {
             return b->textures.items[i].slot;
         }
     }
-    return -1;
+    SKCC_ASSERT_UNREACHABLE();
 }
 
 _SKCC_PRIVATE int _skcc_sampler_slot(const _skcc_refl_bindings_t* b, _skcc_str_t smp_name) {
@@ -24454,7 +24483,7 @@ _SKCC_PRIVATE int _skcc_sampler_slot(const _skcc_refl_bindings_t* b, _skcc_str_t
             return b->samplers.items[i].slot;
         }
     }
-    return -1;
+    SKCC_ASSERT_UNREACHABLE();
 }
 
 // sokol_gfx uniform type of a uniform block member, INVALID when not supported
@@ -24580,6 +24609,9 @@ _SKCC_PRIVATE void _skcc_discard_result(void) {
     _skcc.source = 0;
     _skcc.messages = 0;
     _skcc.num_messages = 0;
+    _skcc.prog_names = 0;
+    _skcc.shaders = 0;
+    _skcc.shader_valid = 0;
 #if defined(SKCC_SOKOL_GLUE)
     _skcc.sg_descs = 0;
     _skcc.sg_desc_valid = 0;
@@ -24590,8 +24622,8 @@ void skcc_setup(const skcc_desc_t* desc) {
     SKCC_ASSERT(desc);
     SKCC_ASSERT(!_skcc.valid);
     memset(&_skcc, 0, sizeof(_skcc));
-    _skcc.desc = *desc;
-    SKCC_ASSERT((_skcc.desc.allocator.alloc_fn && _skcc.desc.allocator.free_fn) || (!_skcc.desc.allocator.alloc_fn && !_skcc.desc.allocator.free_fn));
+    _skcc_desc = *desc;
+    SKCC_ASSERT((_skcc_desc.allocator.alloc_fn && _skcc_desc.allocator.free_fn) || (!_skcc_desc.allocator.alloc_fn && !_skcc_desc.allocator.free_fn));
     _skcc.valid = true;
 }
 
@@ -24599,6 +24631,7 @@ void skcc_shutdown(void) {
     SKCC_ASSERT(_skcc.valid);
     _skcc_discard_result();
     memset(&_skcc, 0, sizeof(_skcc));
+    memset(&_skcc_desc, 0, sizeof(_skcc_desc));
 }
 
 bool skcc_isvalid(void) {
@@ -24624,15 +24657,20 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
     }
     job->defines = defines;
     bool ok;
-    if (job->slangs == 0) {
+    if (!desc->source) {
+        _skcc_diag_error(&job->diag, _skcc_job_no_loc, "no source (skcc_compile_desc_t.source)");
+        ok = false;
+    } else if (job->slangs == 0) {
         _skcc_diag_error(&job->diag, _skcc_job_no_loc, "no target shader language (skcc_compile_desc_t.slangs)");
         ok = false;
     } else {
         ok = _skcc_job_run(job);
     }
     ok &= !_skcc_diag_has_errors(&job->diag);
-    // messages
-    _skcc.num_messages = job->diag.msgs.len;
+    // messages; the diagnostics keep the first _SKCC_DIAG_MAX_ERRORS errors,
+    // a last message tells how many there are
+    const bool too_many = job->diag.num_errors > _SKCC_DIAG_MAX_ERRORS;
+    _skcc.num_messages = job->diag.msgs.len + (too_many ? 1 : 0);
     _skcc.messages = _SKCC_ARENA_NEW_N(&job->arena, skcc_message_t, _SKCC_MAX(_skcc.num_messages, 1));
     for (int i = 0; i < job->diag.msgs.len; i++) {
         const _skcc_diag_msg_t* m = &job->diag.msgs.items[i];
@@ -24643,19 +24681,31 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
         out->column = m->loc.col;
         out->text = _skcc_cstr(m->msg);
     }
+    if (too_many) {
+        skcc_message_t* out = &_skcc.messages[_skcc.num_messages - 1];
+        out->type = SKCC_MESSAGETYPE_ERROR;
+        out->path = _skcc_cstr(job->path);
+        out->text = _skcc_cstr(_skcc_str_fmt(&job->arena, "too many errors (%d), only the first %d are listed", job->diag.num_errors, _SKCC_DIAG_MAX_ERRORS));
+    }
     if (!ok) {
         // no programs in a failed compile
         job->refl_ok = false;
         job->sources = 0;
+        return false;
     }
+    const int num_progs = job->refl.programs.len;
+    const int n = _SKCC_MAX(num_progs, 1) * _SKCC_SLANG_NUM;
+    _skcc.prog_names = _SKCC_ARENA_NEW_N(&job->arena, const char*, _SKCC_MAX(num_progs, 1));
+    for (int i = 0; i < num_progs; i++) {
+        _skcc.prog_names[i] = _skcc_cstr(job->refl.programs.items[i].name);
+    }
+    _skcc.shaders = _SKCC_ARENA_NEW_N(&job->arena, skcc_shader_t, n);
+    _skcc.shader_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
 #if defined(SKCC_SOKOL_GLUE)
-    if (ok) {
-        int n = _SKCC_MAX(job->refl.programs.len, 1) * _SKCC_SLANG_NUM;
-        _skcc.sg_descs = _SKCC_ARENA_NEW_N(&job->arena, sg_shader_desc, n);
-        _skcc.sg_desc_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
-    }
+    _skcc.sg_descs = _SKCC_ARENA_NEW_N(&job->arena, sg_shader_desc, n);
+    _skcc.sg_desc_valid = _SKCC_ARENA_NEW_N(&job->arena, bool, n);
 #endif
-    return ok;
+    return true;
 }
 
 int skcc_num_messages(void) {
@@ -24687,7 +24737,7 @@ const char* skcc_program_name(int index) {
     if ((index < 0) || (index >= skcc_num_programs())) {
         return 0;
     }
-    return _skcc_cstr(_skcc.job.refl.programs.items[index].name);
+    return _skcc.prog_names[index];
 }
 
 // program index by name, -1 when not found
@@ -24916,6 +24966,11 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
     if ((pi < 0) || (si < 0)) {
         return res;
     }
+    // built once: the strings are in the job arena
+    const int i = pi * _SKCC_SLANG_NUM + si;
+    if (_skcc.shader_valid[i]) {
+        return _skcc.shaders[i];
+    }
     const _skcc_refl_program_t* p = &_skcc.job.refl.programs.items[pi];
     _skcc_slang_t sl = (_skcc_slang_t)si;
     res.valid = true;
@@ -24930,6 +24985,8 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
     } else {
         res.label = _skcc_cstr(_skcc_str_fmt(&_skcc.job.arena, "%.*s_shader", _SKCC_STR_ARG(p->name)));
     }
+    _skcc.shaders[i] = res;
+    _skcc.shader_valid[i] = true;
     return res;
 }
 

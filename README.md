@@ -95,6 +95,12 @@ if (skcc_compile(&(skcc_compile_desc_t){
     .slangs = SKCC_SLANG_METAL_MACOS,
 })) {
     sg_shader shd = sg_make_shader(skcc_shader_desc("prog", sg_query_backend()));
+} else {
+    // compile errors and warnings are not logged
+    for (int i = 0; i < skcc_num_messages(); i++) {
+        const skcc_message_t m = skcc_message(i);
+        printf("%s:%d:%d: %s\n", m.path, m.line, m.column, m.text);
+    }
 }
 skcc_shutdown();
 ```

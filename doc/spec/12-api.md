@@ -35,13 +35,17 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
   default: `malloc()`/`free()`, no logging.
 - `skcc_compile()`: discards the previous result, then compiles. Returns
   false when there are errors. The messages (errors and warnings, in the
-  order of the command line tool) stay until the next compile. After a
-  failed compile there are no programs.
+  order of the command line tool) stay until the next compile. After 50
+  errors, the other errors are dropped and a last error message says
+  "too many errors (<n>), only the first 50 are listed". After a failed
+  compile there are no programs.
 - All strings and pointers of a result live in the compile arena: valid
   until the next `skcc_compile()` or `skcc_shutdown()`.
 - `skcc_shader()`: the result of one program for one shader language (one
   `SKCC_SLANG_*` bit). `valid` is false when the program is not found or
-  the language was not compiled.
+  the language was not compiled. Made on the first call and cached per
+  program and language (later calls do not allocate). `skcc_program_name()`
+  does not allocate.
 - `skcc_shader_desc()`: the same data as an `sg_shader_desc`, made on the
   first call and cached per program and language. The shader language of
   a backend is the first compiled language that maps to it (as the
@@ -52,7 +56,7 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 
 | Field | Meaning |
 |-------|---------|
-| `source` | annotated GLSL, null-terminated; NULL is an empty source |
+| `source` | annotated GLSL, null-terminated; NULL is an error ("no source") |
 | `source_path` | path in messages and base directory of `@include`, default `"shader.glsl"` |
 | `slangs` | `SKCC_SLANG_*` bits; 0 is an error ("no target shader language") |
 | `defines[SKCC_MAX_DEFINES]` | extra preprocessor defines (names, defined as `(1)`), as `--defines` |

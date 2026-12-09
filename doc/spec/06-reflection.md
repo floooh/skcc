@@ -95,3 +95,7 @@ compute bind numbers themselves.
 - Limits (sokol_gfx.h): 8 uniform blocks, 32 views, 14 samplers
   (`SG_MAX_SAMPLER_BINDSLOTS`), 32 texture-sampler pairs, 16 vertex
   attributes, 8 color outputs, 16 uniform block members (GLSL, not flattened).
+  The member limit is checked in `job` only when a GLSL language is
+  compiled: error `uniform block '<name>': too many members for GLSL (<n>,
+  maximum is 16)` at the block declaration. sokol-shdc does not check it
+  (its C header then writes past `glsl_uniforms[]`).

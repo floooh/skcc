@@ -182,7 +182,76 @@ TEST(api_errors) {
     T_ASSERT(api_has(skcc_message(0).text, "no target shader language"));
     // no source
     T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .slangs = SKCC_SLANG_GLSL410 }));
-    T_ASSERT(skcc_num_messages() >= 1);
+    T_EQ_INT(skcc_num_messages(), 1);
+    T_ASSERT(api_has(skcc_message(0).text, "no source"));
+}
+
+TEST(api_too_many_errors) {
+    api_setup();
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs vs\nvoid main() {\n");
+    for (int i = 0; i < 60; i++) {
+        _skcc_sb_printf(&sb, "    x%d = 1.0;\n", i);
+    }
+    _skcc_sb_puts(&sb, "    gl_Position = vec4(0.0);\n}\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = sb.buf, .slangs = SKCC_SLANG_GLSL410 }));
+    T_EQ_INT(skcc_num_messages(), 51);
+    for (int i = 0; i < 50; i++) {
+        T_EQ_INT(skcc_message(i).type, SKCC_MESSAGETYPE_ERROR);
+        T_ASSERT(skcc_message(i).line > 0);
+    }
+    skcc_message_t last = skcc_message(50);
+    T_EQ_INT(last.type, SKCC_MESSAGETYPE_ERROR);
+    T_EQ_INT(last.line, 0);
+    T_EQ_CSTR(_skcc_str_from_cstr(last.path), "shader.glsl");
+    T_ASSERT(api_has(last.text, "too many errors (60), only the first 50 are listed"));
+}
+
+// GL has one glsl_uniforms[] item per member of a block that is not flattened
+static const char* api_ub_members_src(int num_floats) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs vs\nlayout(binding=0) uniform vs_params {\n    int i0;\n");
+    for (int i = 0; i < num_floats; i++) {
+        _skcc_sb_printf(&sb, "    float f%d;\n", i);
+    }
+    _skcc_sb_puts(&sb, "} ub;\nvoid main() { gl_Position = vec4(ub.f0 * float(ub.i0)); }\n@end\n");
+    _skcc_sb_puts(&sb, "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
+    return sb.buf;
+}
+
+TEST(api_gl_uniform_members) {
+    api_setup();
+    // 16 members: ok
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_ub_members_src(15), .slangs = SKCC_SLANG_GLSL410 }));
+    skcc_shader_t s = skcc_shader("p", SKCC_SLANG_GLSL410);
+    T_EQ_CSTR(_skcc_str_from_cstr(s.uniform_blocks[0].glsl_uniforms[15].glsl_name), "ub.f14");
+    // 17 members: error for GLSL
+    const char* src = api_ub_members_src(16);
+    T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = SKCC_SLANG_GLSL300ES | SKCC_SLANG_METAL_MACOS }));
+    T_EQ_INT(skcc_num_messages(), 1);
+    skcc_message_t m = skcc_message(0);
+    T_EQ_INT(m.line, 2);
+    T_ASSERT(api_has(m.text, "uniform block 'vs_params': too many members for GLSL (17, maximum is 16)"));
+    // no limit in the other languages
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = src, .slangs = SKCC_SLANG_METAL_MACOS | SKCC_SLANG_HLSL5 | SKCC_SLANG_WGSL }));
+}
+
+TEST(api_cached_results) {
+    api_setup();
+    T_ASSERT(skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = SKCC_SLANG_GLSL410 }));
+    const char* name = skcc_program_name(0);
+    skcc_shader_t s0 = skcc_shader("texcube", SKCC_SLANG_GLSL410);
+    // later calls return the same strings and do not allocate
+    const size_t total = _skcc.job.arena.total;
+    T_ASSERT(skcc_program_name(0) == name);
+    skcc_shader_t s1 = skcc_shader("texcube", SKCC_SLANG_GLSL410);
+    T_ASSERT(s1.valid);
+    T_ASSERT(s1.label == s0.label);
+    T_ASSERT(s1.uniform_blocks[1].glsl_uniforms[0].glsl_name == s0.uniform_blocks[1].glsl_uniforms[0].glsl_name);
+    T_ASSERT(0 == memcmp(&s0, &s1, sizeof(s0)));
+    T_ASSERT(_skcc.job.arena.total == total);
 }
 
 static const char* api_include_cb(const char* path, void* user_data) {
@@ -296,6 +365,9 @@ void suite_skcc_api(void) {
     RUN(api_compile_all_families);
     RUN(api_defines_and_no_opt);
     RUN(api_errors);
+    RUN(api_too_many_errors);
+    RUN(api_gl_uniform_members);
+    RUN(api_cached_results);
     RUN(api_include);
     RUN(api_allocator);
 #if defined(SKCC_SOKOL_GLUE)
