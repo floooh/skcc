@@ -4,7 +4,13 @@ import { Builder, Configurer, TargetBuilder } from 'jsr:@floooh/fibs@^1';
 // module groups under src/, in dependency order
 const GROUPS = ['base', 'front', 'spirv', 'opt', 'back', 'out', 'driver'];
 
-export function configure(_c: Configurer): void {
+export function configure(c: Configurer): void {
+    // VSCode configs (macos-vscode-debug, ...) and the vscode opener
+    c.addImport({
+        name: 'extras',
+        url: 'https://github.com/floooh/fibs-extras',
+        files: ['vscode.ts'],
+    });
 }
 
 export function build(b: Builder): void {

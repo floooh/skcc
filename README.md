@@ -60,6 +60,13 @@ Needs a C compiler, CMake and Deno (for the [fibs](https://github.com/floooh/fib
 ./fibs build
 ```
 
+To work in VSCode (needs the CMake Tools, C/C++ and CodeLLDB extensions):
+
+```
+./fibs config macos-vscode-debug   # also: win-vscode-debug, linux-vscode-debug
+./fibs open
+```
+
 ## Usage
 
 ```
