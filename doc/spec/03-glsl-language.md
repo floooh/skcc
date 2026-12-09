@@ -208,6 +208,14 @@ Rules:
 - Built-in argument rules: texture offsets and gather components are
   constant expressions, atomic functions take a buffer or shared variable,
   `interpolateAt*` takes a fragment shader input.
+- Memory qualifiers (glslang rules and wording): `imageLoad` and the image
+  atomics on a `writeonly` image are an error ("'imageLoad': can't read
+  from writeonly image 'img'"), `imageStore` and the image atomics on a
+  `readonly` image too ("can't write to readonly image"). A read of a
+  `writeonly` buffer variable or member is an error ("can't read from
+  writeonly variable 'd'", "... member 'a'"); reads are all uses except the
+  left side of `=`, an `out` argument and the base of `.length()`
+  (compound assignments, `++`/`--` and `inout` arguments read).
 - Constant folding covers literals, operators (not the comma operator),
   constructors, swizzles, indexing, and the component-wise built-ins
   (`min`, `max`, `clamp`, `abs`, `sqrt`, `dot`, `cross`, `length`,

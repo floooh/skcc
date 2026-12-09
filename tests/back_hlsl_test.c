@@ -272,6 +272,43 @@ TEST(hlsl_matrix_vertex_input) {
     T_ASSERT(pipe_src_valid(&tp));
 }
 
+TEST(hlsl_storage_image_norm) {
+    // unorm and snorm formats need the element type modifier
+    T_EQ_CSTR(hlsl_gen(
+        "@cs cs\nlayout(local_size_x=8, local_size_y=8) in;\n"
+        "layout(binding=0, rgba8) uniform image2D src;\nlayout(binding=1, rgba8_snorm) uniform writeonly image2D dst;\n"
+        "layout(binding=2, rgba16f) uniform writeonly image2D dst2;\n"
+        "void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec4 c = imageLoad(src, p); imageStore(dst, p, c); imageStore(dst2, p, c); }\n"
+        "@end\n@program p cs\n", _SKCC_SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "cs", "RWTexture2D<unorm float4> src : register(u0);");
+    T_SRC_HAS(H5, "cs", "RWTexture2D<snorm float4> dst : register(u1);");
+    T_SRC_HAS(H5, "cs", "RWTexture2D<float4> dst2 : register(u2);");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(hlsl4_sample_mask) {
+    // SV_Coverage needs shader model 5
+    T_EQ_CSTR(hlsl_gen(
+        TRIVIAL_VS "@fs fs\nout vec4 frag_color;\nvoid main() { frag_color = vec4(1.0); gl_SampleMask[0] = gl_SampleMaskIn[0] & 1; }\n@end\n" PROG_TAIL,
+        _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4)), "gl_SampleMaskIn is not supported by hlsl4");
+}
+
+TEST(hlsl_scalar_geometric) {
+    // GLSL.std.450 geometric functions on scalars: HLSL has no scalar normalize, reflect, refract and faceforward
+    T_EQ_CSTR(hlsl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\n"
+        "void main() { float x = position.x, y = position.y, z = position.z;\n"
+        "    col = vec4(length(x) + distance(x, y) + normalize(x), reflect(x, y), refract(x, y, z), faceforward(x, y, z)); gl_Position = position; }\n@end\n"
+        "@fs fs\nin vec4 col;\nout vec4 frag_color;\nvoid main() { frag_color = col; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(H5)), "");
+    T_SRC_HAS(H5, "vs", "length(_");
+    T_SRC_HAS(H5, "vs", "distance(_");
+    T_SRC_HAS(H5, "vs", "float(sign(_");
+    T_SRC_HAS_NOT(H5, "vs", "reflect(");
+    T_SRC_HAS_NOT(H5, "vs", "refract(");
+    T_SRC_HAS_NOT(H5, "vs", "faceforward(");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
 void suite_back_hlsl(void) {
     RUN(hlsl_texcube);
     RUN(hlsl_cbuffer_offsets);
@@ -288,6 +325,9 @@ void suite_back_hlsl(void) {
     RUN(hlsl_member_names);
     RUN(hlsl_storage_image_r11g11b10);
     RUN(hlsl_matrix_vertex_input);
+    RUN(hlsl_storage_image_norm);
+    RUN(hlsl4_sample_mask);
+    RUN(hlsl_scalar_geometric);
 }
 
 // unity build: macros are local to this file

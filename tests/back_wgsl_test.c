@@ -281,6 +281,95 @@ TEST(wgsl_discard_return) {
     T_ASSERT(pipe_src_valid(&tp));
 }
 
+TEST(wgsl_io_matrix_array) {
+    // sokol-shdc flattens matrix vertex inputs and array and matrix varyings, skcc does not
+    T_EQ_CSTR(wgsl_gen("@vs vs\nin vec4 position;\nin mat4 inst_xform;\nvoid main() { gl_Position = inst_xform * position; }\n@end\n" TRIVIAL_FS PROG_TAIL),
+        "a matrix or array vertex input is not supported by wgsl");
+    T_EQ_CSTR(wgsl_gen(
+        "@vs vs\nin vec4 position;\nout mat2 vm;\nvoid main() { gl_Position = position; vm = mat2(position); }\n@end\n"
+        "@fs fs\nin mat2 vm;\nout vec4 c;\nvoid main() { c = vec4(vm[0], vm[1]); }\n@end\n" PROG_TAIL),
+        "a matrix or array varying is not supported by wgsl");
+}
+
+TEST(wgsl_depth_textures) {
+    // non-comparison lookups of depth textures return a scalar, the GLSL result is a vec4
+    T_EQ_CSTR(wgsl_gen(
+        "@vs vs\nin vec4 position;\nout vec2 uv;\nvoid main() { gl_Position = position; uv = position.xy; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D dtex;\nlayout(binding=0) uniform sampler smp;\nlayout(binding=1) uniform sampler cmp;\n"
+        "in vec2 uv;\nout vec4 frag_color;\n"
+        "void main() { frag_color = texture(sampler2D(dtex, smp), uv) + textureLod(sampler2D(dtex, smp), uv, 0.0) + texelFetch(sampler2D(dtex, smp), ivec2(uv), 0)\n"
+        "    + textureGather(sampler2D(dtex, smp), uv) + texture(sampler2DShadow(dtex, cmp), vec3(uv, 0.5)); }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS(W, "fs", "var dtex : texture_depth_2d;");
+    T_SRC_HAS(W, "fs", "vec4f(textureSample(dtex, smp, stage_in.uv), 0.0f, 0.0f, 0.0f)");
+    T_SRC_HAS(W, "fs", "vec4f(textureSampleLevel(dtex, smp, stage_in.uv, 0i), 0.0f, 0.0f, 0.0f)");
+    T_SRC_HAS(W, "fs", "vec4f(textureLoad(dtex, vec2i(stage_in.uv), 0i), 0.0f, 0.0f, 0.0f)");
+    T_SRC_HAS(W, "fs", "textureGather(dtex, smp, stage_in.uv)");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(wgsl_shadow_lookups) {
+    // WGSL compare lookups have no bias, gradient or LOD other than 0
+    const char* src =
+        "@vs vs\nin vec4 position;\nout vec2 uv;\nvoid main() { gl_Position = position; uv = position.xy; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D dtex;\nlayout(binding=0) uniform sampler cmp;\nin vec2 uv;\nout vec4 frag_color;\n"
+        "void main() { float s = textureLod(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), 0.0);\n%s    frag_color = vec4(s); }\n@end\n" PROG_TAIL;
+    T_EQ_CSTR(wgsl_gen(_skcc_str_fmt(t_arena(), src, "").ptr), "");
+    T_SRC_HAS(W, "fs", "textureSampleCompareLevel(dtex, cmp, _");
+    T_ASSERT(pipe_src_valid(&tp));
+    T_EQ_CSTR(wgsl_gen(_skcc_str_fmt(t_arena(), src, "    s += textureGrad(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), vec2(0.1), vec2(0.2));\n").ptr),
+        "a shadow texture lookup with gradients is not supported by wgsl");
+    T_EQ_CSTR(wgsl_gen(_skcc_str_fmt(t_arena(), src, "    s += texture(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), 1.0);\n").ptr),
+        "a shadow texture lookup with a bias is not supported by wgsl");
+}
+
+TEST(wgsl_scalar_geometric) {
+    // WGSL has no normalize, reflect, refract and faceforward on scalars
+    T_EQ_CSTR(wgsl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\n"
+        "void main() { float x = position.x, y = position.y, z = position.z;\n"
+        "    col = vec4(length(x) + distance(x, y) + normalize(x), reflect(x, y), refract(x, y, z), faceforward(x, y, z)); gl_Position = position; }\n@end\n"
+        "@fs fs\nin vec4 col;\nout vec4 frag_color;\nvoid main() { frag_color = col; }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS(W, "vs", "length(_");
+    T_SRC_HAS(W, "vs", "sign(_");
+    T_SRC_HAS(W, "vs", "select(");
+    T_SRC_HAS_NOT(W, "vs", "normalize(");
+    T_SRC_HAS_NOT(W, "vs", "reflect(");
+    T_SRC_HAS_NOT(W, "vs", "refract(");
+    T_SRC_HAS_NOT(W, "vs", "faceForward(");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(wgsl_float_constants) {
+    // FLT_MAX: the shortest decimal form rounds to infinity in Tint
+    T_EQ_CSTR(wgsl_gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { c = v * 3.4028234664e+38 - v * -3.4028234664e+38; }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS(W, "fs", " * 0x1.fffffep+127f");
+    T_SRC_HAS(W, "fs", " * -0x1.fffffep+127f");
+    T_ASSERT(pipe_src_valid(&tp));
+    // WGSL has no infinity and NaN
+    T_EQ_CSTR(wgsl_gen(TRIVIAL_VS "@fs fs\nlayout(binding=0) uniform params { vec4 v; };\nout vec4 c;\n"
+        "void main() { c = v * uintBitsToFloat(0x7F800000u); }\n@end\n" PROG_TAIL), "an infinity or NaN constant is not supported by wgsl");
+}
+
+TEST(wgsl_reserved_names) {
+    // address spaces, access modes, texel formats and '_' as variable and resource names
+    T_EQ_CSTR(wgsl_gen(
+        "@vs vs\nin vec4 position;\nout vec2 uv;\nvoid main() { gl_Position = position; uv = position.xy; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D target;\nlayout(binding=0) uniform sampler type;\n"
+        "layout(binding=0) uniform fs_params { vec4 tint; int k; } read;\nin vec2 uv;\nout vec4 frag_color;\n"
+        "float storage;\nfloat rgba8unorm;\n"
+        "void main() { float _ = 0.0; storage = uv.x; rgba8unorm = uv.y;\n"
+        "    for (int i = 0; i < read.k; i++) { _ += storage * rgba8unorm; }\n"
+        "    frag_color = texture(sampler2D(target, type), uv) * read.tint * _; }\n@end\n" PROG_TAIL), "");
+    T_SRC_HAS(W, "fs", "var<uniform> read_ : fs_params;");
+    T_SRC_HAS(W, "fs", "var target_ : texture_2d<f32>;");
+    T_SRC_HAS(W, "fs", "var type_ : sampler;");
+    T_SRC_HAS(W, "fs", "var<private> storage_ : f32;");
+    T_SRC_HAS(W, "fs", "var<private> rgba8unorm_ : f32;");
+    T_SRC_HAS_NOT(W, "fs", " _ ");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
 void suite_back_wgsl(void) {
     RUN(wgsl_texcube);
     RUN(wgsl_operators);
@@ -293,6 +382,12 @@ void suite_back_wgsl(void) {
     RUN(wgsl_dual_source);
     RUN(wgsl_dual_source_implicit_index);
     RUN(wgsl_discard_return);
+    RUN(wgsl_io_matrix_array);
+    RUN(wgsl_depth_textures);
+    RUN(wgsl_shadow_lookups);
+    RUN(wgsl_scalar_geometric);
+    RUN(wgsl_float_constants);
+    RUN(wgsl_reserved_names);
 }
 
 // unity build: macros are local to this file

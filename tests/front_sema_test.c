@@ -604,6 +604,31 @@ TEST(sema_limits) {
     T_EQ_INT(diag.num_errors, 1);
 }
 
+TEST(sema_memory_qualifiers) {
+    // reads of writeonly buffer memory
+    const char* wb = "layout(local_size_x=1) in; layout(binding=0) writeonly buffer B { float d[]; };\n";
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { d[0] = 1.0; uint n = uint(d.length()); }", wb).ptr), "");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { float x = d[0]; }", wb).ptr), "can't read from writeonly variable 'd'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { d[1] = d[0]; }", wb).ptr), "can't read from writeonly variable 'd'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { d[0] += 1.0; }", wb).ptr), "can't read from writeonly variable 'd'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { d[0]++; }", wb).ptr), "can't read from writeonly variable 'd'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void f(out float x) { x = 1.0; } void main() { f(d[0]); }", wb).ptr), "");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void f(inout float x) { x = 1.0; } void main() { f(d[0]); }", wb).ptr), "can't read from writeonly variable 'd'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s float f() { return d[0]; } void main() { d[0] = f(); }", wb).ptr), "can't read from writeonly variable 'd'");
+    const char* wm = "layout(local_size_x=1) in; layout(binding=0) buffer B { writeonly float a; float b; } bb;\n";
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { bb.a = bb.b; }", wm).ptr), "");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { bb.b = bb.a; }", wm).ptr), "can't read from writeonly member 'a'");
+    // image memory qualifiers
+    const char* wi = "layout(local_size_x=1) in; layout(binding=0, r32ui) writeonly uniform uimage2D img;\n";
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { imageStore(img, imageSize(img), uvec4(1u)); }", wi).ptr), "");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { uvec4 v = imageLoad(img, ivec2(0)); }", wi).ptr), "'imageLoad': can't read from writeonly image 'img'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { imageAtomicAdd(img, ivec2(0), 1u); }", wi).ptr), "'imageAtomicAdd': can't read from writeonly image 'img'");
+    const char* ri = "layout(local_size_x=1) in; layout(binding=0, r32ui) readonly uniform uimage2D img;\n";
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { uvec4 v = imageLoad(img, ivec2(0)); }", ri).ptr), "");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { imageStore(img, ivec2(0), uvec4(1u)); }", ri).ptr), "'imageStore': can't write to readonly image 'img'");
+    T_EQ_CSTR(cs(_skcc_str_fmt(t_arena(), "%s void main() { imageAtomicExchange(img, ivec2(0), 1u); }", ri).ptr), "'imageAtomicExchange': can't write to readonly image 'img'");
+}
+
 TEST(sema_dump_globals) {
     T_EQ_CSTR(vs("layout(binding=0) uniform P { mat4 mvp; }; in vec4 pos; void main() { gl_Position = mvp * pos; }"), "");
     _skcc_strbuf_t sb;
@@ -641,5 +666,6 @@ void suite_front_sema(void) {
     RUN(sema_layouts);
     RUN(sema_compute);
     RUN(sema_limits);
+    RUN(sema_memory_qualifiers);
     RUN(sema_dump_globals);
 }

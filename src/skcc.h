@@ -2150,6 +2150,8 @@ typedef struct {
     const char* int_min;        // INT32_MIN as an expression
     const char* float_bits;     // NaN and Inf: "<float_bits>(0x...u)", NULL: tg_float_literal
     bool doubles;               // 64-bit floats as "LF" literals (GLSL), else an error
+    const char* flt_max;        // FLT_MAX without sign and suffix, NULL: the shortest form
+    bool no_inf_nan;            // NaN and Inf constants are an error
 } _skcc_tg_lits_t;
 // a stage input or output variable
 typedef struct {
@@ -8808,6 +8810,96 @@ _SKCC_PRIVATE bool _skcc_sema_check_lvalue(_skcc_sema_ctx_t* c, const _skcc_ast_
     return true;
 }
 
+// --- reads of writeonly memory ---
+
+// "variable '<name>'" or "member '<name>'" when an access chain (a.b[i].c)
+// reads a writeonly variable or a writeonly block member, else ""
+_SKCC_PRIVATE _skcc_str_t _skcc_sema_writeonly_access(_skcc_sema_ctx_t* c, const _skcc_ast_node_t* n) {
+    const _skcc_ast_node_t* e = n;
+    while ((e->kind == _SKCC_AST_INDEX) || (e->kind == _SKCC_AST_FIELD)) {
+        if ((e->kind == _SKCC_AST_FIELD) && (e->member >= 0) && e->a->ty && e->a->ty->is_block) {
+            const _skcc_ast_node_t* m = e->a->ty->members[e->member].decl;
+            if (m->quals.flags & _SKCC_QUAL_WRITEONLY) {
+                return _skcc_str_fmt(c->a, "member '%s'", _skcc_sema_cname(c, e->name));
+            }
+        }
+        e = e->a;
+    }
+    if ((e->kind == _SKCC_AST_IDENT) && e->sym && (e->sym->quals & _SKCC_QUAL_WRITEONLY)) {
+        return _skcc_str_fmt(c->a, "variable '%s'", _skcc_sema_cname(c, e->sym->name));
+    }
+    return _SKCC_STR("");
+}
+
+// forward declaration (recursion)
+_SKCC_PRIVATE void _skcc_sema_check_reads(_skcc_sema_ctx_t* c, const _skcc_ast_node_t* n, bool read);
+
+// error for each read of writeonly buffer memory in a checked statement or
+// expression (glslang: "can't read from writeonly object"); read: the value of n
+// is read, false for a value that is only written (left side of '=', out
+// argument, base of length()). Images: sema_check_builtin_args.
+_SKCC_PRIVATE void _skcc_sema_check_reads(_skcc_sema_ctx_t* c, const _skcc_ast_node_t* n, bool read) {
+    if (!n) {
+        return;
+    }
+    switch (n->kind) {
+        case _SKCC_AST_IDENT:
+        case _SKCC_AST_INDEX:
+        case _SKCC_AST_FIELD: {
+            if (read && n->ty && !_skcc_types_contains_opaque(n->ty)) {
+                _skcc_str_t what = _skcc_sema_writeonly_access(c, n);
+                if (what.len > 0) {
+                    _skcc_sema_error(c, n->loc, "can't read from writeonly %.*s", _SKCC_STR_ARG(what));
+                }
+            }
+            // the indices are read; a base that is not a variable is read
+            const _skcc_ast_node_t* e = n;
+            while ((e->kind == _SKCC_AST_INDEX) || (e->kind == _SKCC_AST_FIELD)) {
+                if (e->kind == _SKCC_AST_INDEX) {
+                    _skcc_sema_check_reads(c, e->b, true);
+                }
+                e = e->a;
+            }
+            if (e->kind != _SKCC_AST_IDENT) {
+                _skcc_sema_check_reads(c, e, true);
+            }
+            break;
+        }
+        case _SKCC_AST_ASSIGN:
+            // compound assignments read the left side
+            _skcc_sema_check_reads(c, n->a, n->op != _SKCC_TOK_ASSIGN);
+            _skcc_sema_check_reads(c, n->b, true);
+            break;
+        case _SKCC_AST_METHOD:
+            // length() does not read the array
+            _skcc_sema_check_reads(c, n->a, false);
+            break;
+        case _SKCC_AST_CALL:
+            for (int i = 0; i < n->list.len; i++) {
+                bool out_only = false;
+                if (n->sym && (n->sym->kind == _SKCC_SYM_FUNC) && (i < n->sym->fn.num_params)) {
+                    uint32_t q = n->sym->fn.param_quals[i];
+                    out_only = (q & _SKCC_QUAL_OUT) && !(q & _SKCC_QUAL_INOUT);
+                } else if (n->bsig && (i < n->bsig->num_params)) {
+                    uint8_t f = n->bsig->flags[i];
+                    out_only = (f & _SKCC_BPARAM_OUT) && !(f & _SKCC_BPARAM_INOUT);
+                }
+                _skcc_sema_check_reads(c, n->list.items[i], !out_only);
+            }
+            break;
+        default:
+            // other expressions and statements read their operands
+            _skcc_sema_check_reads(c, n->a, true);
+            _skcc_sema_check_reads(c, n->b, true);
+            _skcc_sema_check_reads(c, n->c, true);
+            _skcc_sema_check_reads(c, n->d, true);
+            for (int i = 0; i < n->list.len; i++) {
+                _skcc_sema_check_reads(c, n->list.items[i], true);
+            }
+            break;
+    }
+}
+
 // --- operators ---
 
 _SKCC_PRIVATE const char* _skcc_sema_op_text(int op) {
@@ -9626,6 +9718,20 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_builtin_args(_skcc_sema_ctx_t
         _skcc_sym_t* s = _skcc_sema_root_sym(a0);
         if (!s || ((s->storage != _SKCC_STORAGE_BUFFER) && (s->storage != _SKCC_STORAGE_SHARED))) {
             _skcc_sema_error(c, a0->loc, "first argument of '%s' must be a buffer or shared variable", _skcc_builtins_fn_name(fn));
+            return 0;
+        }
+    }
+    // memory qualifiers of images
+    bool img_atomic = (fn >= _SKCC_BI_IMAGEATOMICADD) && (fn <= _SKCC_BI_IMAGEATOMICCOMPSWAP);
+    if ((fn == _SKCC_BI_IMAGELOAD) || (fn == _SKCC_BI_IMAGESTORE) || img_atomic) {
+        SKCC_ASSERT(a0);
+        _skcc_sym_t* s = _skcc_sema_root_sym(a0);
+        if (s && (s->quals & _SKCC_QUAL_WRITEONLY) && (fn != _SKCC_BI_IMAGESTORE)) {
+            _skcc_sema_error(c, a0->loc, "'%s': can't read from writeonly image '%s'", _skcc_builtins_fn_name(fn), _skcc_sema_cname(c, s->name));
+            return 0;
+        }
+        if (s && (s->quals & _SKCC_QUAL_READONLY) && (fn != _SKCC_BI_IMAGELOAD)) {
+            _skcc_sema_error(c, a0->loc, "'%s': can't write to readonly image '%s'", _skcc_builtins_fn_name(fn), _skcc_sema_cname(c, s->name));
             return 0;
         }
     }
@@ -11122,6 +11228,7 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         _skcc_sema_declare(c, ps);
     }
     _skcc_sema_check_block_stmts(c, n->b);     // the body shares the scope of the parameters
+    _skcc_sema_check_reads(c, n->b, true);
     _skcc_sema_pop_scope(c);
     c->func = 0;
 }
@@ -11436,6 +11543,7 @@ _SKCC_PRIVATE void _skcc_sema_check_global(_skcc_sema_ctx_t* c, _skcc_ast_node_t
             break;
         case _SKCC_AST_VAR_DECL:
             _skcc_sema_declare_var(c, n);
+            _skcc_sema_check_reads(c, n->a, true);
             break;
         case _SKCC_AST_IFACE_BLOCK:
             _skcc_sema_declare_block(c, n);
@@ -12067,6 +12175,7 @@ _SKCC_PRIVATE bool _skcc_spv_image_format_extended(uint32_t format) {
 
 _SKCC_PRIVATE void _skcc_spv_write_inst(_skcc_arena_t* a, _skcc_spv_words_t* out, uint16_t op, uint32_t type, uint32_t id, const uint32_t* ops, int num_ops) {
     uint32_t wc = 1 + (type ? 1u : 0u) + (id ? 1u : 0u) + (uint32_t)num_ops;
+    SKCC_ASSERT(wc <= 0xFFFFu);     // lower_check_sizes
     _skcc_arr_push(a, out, (wc << 16) | op);
     if (type) {
         _skcc_arr_push(a, out, type);
@@ -15146,6 +15255,54 @@ _SKCC_PRIVATE void _skcc_lower_workgroup_size(_skcc_lower_lw_t* l) {
     _skcc_spv_decorate1(l->m, l->wg_size, _SKCC_SPV_DECO_BUILT_IN, _SKCC_SPV_BUILTIN_WORKGROUP_SIZE);
 }
 
+// SPIR-V instructions have at most 65535 words (16-bit word count)
+_SKCC_PRIVATE bool _skcc_lower_inst_too_long(const _skcc_spv_inst_t* i) {
+    uint32_t wc = 1 + (i->type ? 1u : 0u) + (i->id ? 1u : 0u) + (uint32_t)i->num_ops;
+    return wc > 0xFFFFu;
+}
+
+// error for the first instruction that is too long for the binary
+_SKCC_PRIVATE void _skcc_lower_check_inst(_skcc_lower_lw_t* l, const _skcc_spv_inst_t* i) {
+    if (!l->ok || !_skcc_lower_inst_too_long(i)) {
+        return;
+    }
+    _skcc_src_loc_t loc = l->s->main->loc;
+    switch (i->op) {
+        case _SKCC_SPV_OP_CONSTANT_COMPOSITE:
+        case _SKCC_SPV_OP_SPEC_CONSTANT_COMPOSITE:
+        case _SKCC_SPV_OP_COMPOSITE_CONSTRUCT:
+            _skcc_lower_error(l, loc, "%s", "an array or struct value has too many elements (SPIR-V limit: 65532)");
+            break;
+        case _SKCC_SPV_OP_TYPE_STRUCT:
+            _skcc_lower_error(l, loc, "%s", "a struct has too many members (SPIR-V limit: 65533)");
+            break;
+        default:
+            _skcc_lower_error(l, loc, "SPIR-V instruction %s is too long (more than 65535 words)", _skcc_spv_op_name(i->op));
+            break;
+    }
+}
+
+_SKCC_PRIVATE void _skcc_lower_check_list(_skcc_lower_lw_t* l, const _skcc_spv_list_t* list) {
+    for (const _skcc_spv_inst_t* i = list->first; i; i = i->next) {
+        _skcc_lower_check_inst(l, i);
+    }
+}
+
+// error when an instruction does not fit the binary (the writer cannot fail)
+_SKCC_PRIVATE void _skcc_lower_check_sizes(_skcc_lower_lw_t* l) {
+    const _skcc_spv_module_t* m = l->m;
+    for (int s = 0; s < _SKCC_SPV_SEC_NUM; s++) {
+        _skcc_lower_check_list(l, &m->sections[s]);
+    }
+    for (const _skcc_spv_func_t* f = m->first_func; f; f = f->next) {
+        _skcc_lower_check_inst(l, f->def);
+        _skcc_lower_check_list(l, &f->params);
+        for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+            _skcc_lower_check_list(l, &b->insts);
+        }
+    }
+}
+
 // lower a checked stage, returns false when there are errors (see the diag)
 _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_spv_module_t* out) {
     _skcc_lower_lw_t l = {
@@ -15206,6 +15363,7 @@ _SKCC_PRIVATE bool _skcc_lower_run(_skcc_sema_t* s, _skcc_arena_t* a, _skcc_diag
         _skcc_spv_add(m, _SKCC_SPV_SEC_EXECUTION_MODE, _SKCC_SPV_OP_EXECUTION_MODE, 0, 0,
             _SKCC_LOWER_OPS(main_id, _SKCC_SPV_MODE_LOCAL_SIZE, (uint32_t)s->modes.local_size[0], (uint32_t)s->modes.local_size[1], (uint32_t)s->modes.local_size[2]));
     }
+    _skcc_lower_check_sizes(&l);
     return l.ok;
 }
 
@@ -19737,6 +19895,34 @@ _SKCC_PRIVATE _skcc_tg_tex_smp_t _skcc_tg_tex_smp(_skcc_tg_t* g, uint32_t id) {
     return (_skcc_tg_tex_smp_t){ .tex = _skcc_tg_value(g, i->id).s, .smp = _SKCC_STR("INVALID") };
 }
 
+// texture variable of an image or sampled image value, 0: none
+_SKCC_PRIVATE uint32_t _skcc_tg_texture_var(const _skcc_tg_t* g, uint32_t id) {
+    const _skcc_spv_inst_t* i = _skcc_tg_def(g, id);
+    if (i && (i->op == _SKCC_SPV_OP_IMAGE)) {
+        i = _skcc_tg_def(g, i->ops[0]);
+    }
+    if (i && (i->op == _SKCC_SPV_OP_SAMPLED_IMAGE)) {
+        return _skcc_tg_root_var(g, i->ops[0]);
+    }
+    return _skcc_tg_root_var(g, id);
+}
+
+// true for a constant zero: scalar 0 or -0.0, null, or a composite of zeros
+_SKCC_PRIVATE bool _skcc_tg_is_zero(const _skcc_tg_t* g, uint32_t id) {
+    const _skcc_spv_inst_t* i = _skcc_tg_def(g, id);
+    if (i && (i->op == _SKCC_SPV_OP_CONSTANT_COMPOSITE)) {
+        for (int k = 0; k < i->num_ops; k++) {
+            if (!_skcc_tg_is_zero(g, i->ops[k])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    _skcc_tg_u32_t v = _skcc_tg_const_u32(g, id);
+    uint32_t mask = (i && _skcc_tg_is_float(g, i->type)) ? 0x7FFFFFFFu : 0xFFFFFFFFu;
+    return v.ok && ((v.val & mask) == 0);
+}
+
 // outerProduct as a constructor of columns "a * b.x, a * b.y, ..." (hooks.type_name)
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_tg_outer_product(_skcc_tg_t* g, const _skcc_spv_inst_t* i) {
     // column k (HLSL: row k of the transposed matrix) is a * b[k]
@@ -19784,26 +19970,60 @@ _SKCC_PRIVATE void _skcc_tg_pos_fixup(_skcc_tg_t* g, const char* pos, bool fixup
     }
 }
 
-// fixed names: the words in fixed, then the resource names of the reflection
-_SKCC_PRIVATE void _skcc_tg_fix_resource_names(_skcc_tg_t* g, const _skcc_refl_bindings_t* b, const char* const* fixed, int num_fixed) {
+// a resource name; rename: a reserved name gets a new name in a second pass
+// (returns true), else the name is fixed
+_SKCC_PRIVATE bool _skcc_textgen_fix_resource(_skcc_tg_t* g, uint32_t var, _skcc_str_t name, bool rename, int pass) {
+    bool reserved = rename && g->hooks.reserved && g->hooks.reserved(name);
+    if ((pass == 0) && !reserved) {
+        _skcc_tg_fix_name(g, var, name);
+    } else if ((pass == 1) && reserved) {
+        g->names[var] = _skcc_tg_unique(g, name, var);
+    }
+    return reserved;
+}
+
+// fixed names: the words in fixed, then the resource names of the reflection;
+// rename: reserved resource names get a new name (MSL and WGSL bind by slot,
+// the reflection keeps the GLSL names), the other names come first
+_SKCC_PRIVATE void _skcc_tg_fix_resource_names(_skcc_tg_t* g, const _skcc_refl_bindings_t* b, const char* const* fixed, int num_fixed, bool rename) {
     for (int k = 0; k < num_fixed; k++) {
         _skcc_arr_push(g->a, &g->used_names, _skcc_str_from_cstr(fixed[k]));
     }
-    for (int k = 0; k < b->ubs.len; k++) {
-        _skcc_tg_fix_name(g, b->ubs.items[k].var, b->ubs.items[k].inst_name);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int k = 0; k < b->ubs.len; k++) {
+            _skcc_textgen_fix_resource(g, b->ubs.items[k].var, b->ubs.items[k].inst_name, rename, pass);
+        }
+        for (int k = 0; k < b->sbufs.len; k++) {
+            _skcc_textgen_fix_resource(g, b->sbufs.items[k].var, b->sbufs.items[k].inst_name, rename, pass);
+        }
+        for (int k = 0; k < b->simgs.len; k++) {
+            _skcc_textgen_fix_resource(g, b->simgs.items[k].var, b->simgs.items[k].name, rename, pass);
+        }
+        for (int k = 0; k < b->textures.len; k++) {
+            _skcc_textgen_fix_resource(g, b->textures.items[k].var, b->textures.items[k].name, rename, pass);
+        }
+        for (int k = 0; k < b->samplers.len; k++) {
+            _skcc_textgen_fix_resource(g, b->samplers.items[k].var, b->samplers.items[k].name, rename, pass);
+        }
     }
-    for (int k = 0; k < b->sbufs.len; k++) {
-        _skcc_tg_fix_name(g, b->sbufs.items[k].var, b->sbufs.items[k].inst_name);
+}
+
+// true when the texture variable has a depth texture type in MSL and WGSL:
+// it is used with a depth comparison, or its sample type is depth (tag)
+_SKCC_PRIVATE bool _skcc_tg_depth_texture(const _skcc_refl_bindings_t* b, uint32_t var) {
+    const _skcc_refl_texture_t* t = _skcc_refl_find_texture(b, var);
+    if (!t) {
+        return false;
     }
-    for (int k = 0; k < b->simgs.len; k++) {
-        _skcc_tg_fix_name(g, b->simgs.items[k].var, b->simgs.items[k].name);
+    if (t->sample_type == _SKCC_SAMPLE_TYPE_DEPTH) {
+        return true;
     }
-    for (int k = 0; k < b->textures.len; k++) {
-        _skcc_tg_fix_name(g, b->textures.items[k].var, b->textures.items[k].name);
+    for (int k = 0; k < b->pairs.len; k++) {
+        if ((b->pairs.items[k].tex_var == var) && b->pairs.items[k].shadow) {
+            return true;
+        }
     }
-    for (int k = 0; k < b->samplers.len; k++) {
-        _skcc_tg_fix_name(g, b->samplers.items[k].var, b->samplers.items[k].name);
-    }
+    return false;
 }
 
 static const _skcc_tg_ext_func_t _skcc_textgen_ext_funcs[] = {
@@ -19909,6 +20129,84 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_tg_ext_unsupported(_skcc_tg_t* g, uint32_t o
     return _skcc_tg_mk(_SKCC_STR("0"), _SKCC_TG_PREC_PRIMARY);
 }
 
+// scalar forms of the geometric functions that a target has only for vectors
+// (as SPIRV-Cross and Tint): length and distance (MSL), normalize, reflect,
+// refract and faceforward (HLSL, MSL, WGSL); not ok for vectors, GLSL and the
+// other functions
+_SKCC_PRIVATE _skcc_tg_expr_res_t _skcc_tg_scalar_geometric(_skcc_tg_t* g, const _skcc_spv_inst_t* i, _skcc_tg_lang_t lang) {
+    uint32_t op = i->ops[1];
+    if ((lang == _SKCC_TG_LANG_GLSL) || (i->num_ops < 3) || (_skcc_tg_vec_size(g, _skcc_tg_def(g, i->ops[2])->type) != 1)) {
+        return (_skcc_tg_expr_res_t){ .ok = false };
+    }
+    bool msl = (lang == _SKCC_TG_LANG_MSL);
+    bool wgsl = (lang == _SKCC_TG_LANG_WGSL);
+    const char* f = wgsl ? "f" : "";
+    _skcc_tg_expr_t e;
+    switch (op) {
+        case _SKCC_SPV_GLSL_LENGTH: {
+            if (!msl) {
+                return (_skcc_tg_expr_res_t){ .ok = false };
+            }
+            _skcc_str_t a = _skcc_tg_value(g, i->ops[2]).s;
+            e = _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "abs(%.*s)", _SKCC_STR_ARG(a));
+            break;
+        }
+        case _SKCC_SPV_GLSL_DISTANCE: {
+            if (!msl) {
+                return (_skcc_tg_expr_res_t){ .ok = false };
+            }
+            _skcc_str_t a = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_ADD);
+            _skcc_str_t b = _skcc_tg_operand(g, i->ops[3], _SKCC_TG_PREC_ADD + 1);
+            e = _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "abs(%.*s - %.*s)", _SKCC_STR_ARG(a), _SKCC_STR_ARG(b));
+            break;
+        }
+        case _SKCC_SPV_GLSL_NORMALIZE: {
+            // HLSL sign() gives int
+            _skcc_str_t a = _skcc_tg_value(g, i->ops[2]).s;
+            e = _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, (lang == _SKCC_TG_LANG_HLSL) ? "float(sign(%.*s))" : "sign(%.*s)", _SKCC_STR_ARG(a));
+            break;
+        }
+        case _SKCC_SPV_GLSL_REFLECT: {
+            // I - 2 * dot(N, I) * N
+            _skcc_str_t in = _skcc_tg_shared(g, i->ops[2], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t n = _skcc_tg_shared(g, i->ops[3], _SKCC_TG_PREC_POSTFIX);
+            e = _skcc_tg_fmt(g, _SKCC_TG_PREC_ADD, "%.*s - 2.0%s * %.*s * %.*s * %.*s", _SKCC_STR_ARG(in), f, _SKCC_STR_ARG(n), _SKCC_STR_ARG(in), _SKCC_STR_ARG(n));
+            break;
+        }
+        case _SKCC_SPV_GLSL_REFRACT: {
+            // k = 1 - eta * eta * (1 - dot(N, I) * dot(N, I)); k < 0 ? 0 : eta * I - (eta * dot(N, I) + sqrt(k)) * N
+            _skcc_str_t in = _skcc_tg_shared(g, i->ops[2], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t n = _skcc_tg_shared(g, i->ops[3], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t eta = _skcc_tg_shared(g, i->ops[4], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t k = _skcc_str_fmt(g->a, "(1.0%s - %.*s * %.*s * (1.0%s - %.*s * %.*s * %.*s * %.*s))", f, _SKCC_STR_ARG(eta), _SKCC_STR_ARG(eta), f,
+                _SKCC_STR_ARG(n), _SKCC_STR_ARG(in), _SKCC_STR_ARG(n), _SKCC_STR_ARG(in));
+            _skcc_str_t r = _skcc_str_fmt(g->a, "%.*s * %.*s - (%.*s * %.*s * %.*s + sqrt(%.*s)) * %.*s", _SKCC_STR_ARG(eta), _SKCC_STR_ARG(in), _SKCC_STR_ARG(eta),
+                _SKCC_STR_ARG(n), _SKCC_STR_ARG(in), _SKCC_STR_ARG(k), _SKCC_STR_ARG(n));
+            if (wgsl) {
+                e = _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "select(%.*s, 0.0f, %.*s < 0.0f)", _SKCC_STR_ARG(r), _SKCC_STR_ARG(k));
+            } else {
+                e = _skcc_tg_fmt(g, _SKCC_TG_PREC_TERNARY, "%.*s < 0.0 ? 0.0 : %.*s", _SKCC_STR_ARG(k), _SKCC_STR_ARG(r));
+            }
+            break;
+        }
+        case _SKCC_SPV_GLSL_FACE_FORWARD: {
+            // dot(Nref, I) < 0 ? N : -N
+            _skcc_str_t n = _skcc_tg_shared(g, i->ops[2], _SKCC_TG_PREC_POSTFIX);
+            _skcc_str_t in = _skcc_tg_operand(g, i->ops[3], _SKCC_TG_PREC_MUL);
+            _skcc_str_t nref = _skcc_tg_operand(g, i->ops[4], _SKCC_TG_PREC_MUL + 1);
+            if (wgsl) {
+                e = _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "select(-%.*s, %.*s, %.*s * %.*s < 0.0f)", _SKCC_STR_ARG(n), _SKCC_STR_ARG(n), _SKCC_STR_ARG(nref), _SKCC_STR_ARG(in));
+            } else {
+                e = _skcc_tg_fmt(g, _SKCC_TG_PREC_TERNARY, "%.*s * %.*s < 0.0 ? %.*s : -%.*s", _SKCC_STR_ARG(nref), _SKCC_STR_ARG(in), _SKCC_STR_ARG(n), _SKCC_STR_ARG(n));
+            }
+            break;
+        }
+        default:
+            return (_skcc_tg_expr_res_t){ .ok = false };
+    }
+    return (_skcc_tg_expr_res_t){ .ok = true, .expr = e };
+}
+
 // fmt with '$' replaced by a and '@' by t
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_subst(_skcc_tg_t* g, const char* fmt, _skcc_str_t a, _skcc_str_t t) {
     _skcc_strbuf_t sb;
@@ -19966,6 +20264,20 @@ _SKCC_PRIVATE _skcc_tg_ios_t _skcc_tg_io_vars(_skcc_tg_t* g, bool in, const char
     return res;
 }
 
+// true for a matrix or array stage IO variable with a location, with the error
+// "<...> is not supported" (MSL and WGSL: no matrix or array members with a
+// location; sokol-shdc splits them into vectors)
+_SKCC_PRIVATE bool _skcc_tg_io_matrix_or_array(_skcc_tg_t* g, _skcc_stage_t stage, bool in, uint32_t type) {
+    const _skcc_spv_inst_t* t = _skcc_tg_def(g, type);
+    if (!t || ((t->op != _SKCC_SPV_OP_TYPE_MATRIX) && (t->op != _SKCC_SPV_OP_TYPE_ARRAY))) {
+        return false;
+    }
+    const char* what = (in && (stage == _SKCC_STAGE_VS)) ? "a matrix or array vertex input"
+                     : (!in && (stage == _SKCC_STAGE_FS)) ? "an array fragment output" : "a matrix or array varying";
+    _skcc_tg_need(g, what, false);
+    return true;
+}
+
 // "struct <name>\n{\n<body>};\n\n" when the body is not empty
 _SKCC_PRIVATE void _skcc_tg_struct_block(_skcc_tg_t* g, const char* name, _skcc_str_t body) {
     if (body.len > 0) {
@@ -19997,6 +20309,15 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_tg_scalar_const(_skcc_tg_t* g, const _skcc_s
         }
         float f;
         memcpy(&f, v, 4);
+        if (l->no_inf_nan && (isnan(f) || isinf(f))) {
+            _skcc_tg_need(g, "an infinity or NaN constant", false);
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_PRIMARY, "0.0%s", l->float_suffix);
+        }
+        if (l->flt_max && ((v[0] & 0x7FFFFFFFu) == 0x7F7FFFFFu)) {
+            // the shortest decimal of FLT_MAX is larger than FLT_MAX
+            bool neg = (v[0] >> 31) != 0;
+            return _skcc_tg_fmt(g, neg ? _SKCC_TG_PREC_UNARY : _SKCC_TG_PREC_PRIMARY, "%s%s%s", neg ? "-" : "", l->flt_max, l->float_suffix);
+        }
         if (l->float_bits && (isnan(f) || isinf(f))) {
             return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%s(0x%08xu)", l->float_bits, v[0]);
         }
@@ -20566,12 +20887,24 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_glsl_image_sample(_skcc_glsl_gl_t* c, const 
     _skcc_tg_img_ops_t io = _skcc_tg_image_ops(&c->g, i, dref ? 3 : 2);
     const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
     bool cube_array_shadow = dref && (it->ops[1] == _SKCC_SPV_DIM_CUBE) && (it->ops[3] != 0);
+    // GLSL has no textureLod for samplerCubeShadow, sampler2DArrayShadow and
+    // samplerCubeArrayShadow: LOD 0 (texture() outside fragment shaders)
+    // becomes textureGrad with zero gradients (as SPIRV-Cross)
+    int zero_grad = 0;
+    if (dref && io.lod && cube_array_shadow) {
+        _skcc_tg_need(g, "a samplerCubeArrayShadow lookup with an explicit LOD", false);
+    } else if (dref && io.lod && ((it->ops[1] == _SKCC_SPV_DIM_CUBE) || ((it->ops[1] == _SKCC_SPV_DIM_2D) && (it->ops[3] != 0)))) {
+        bool zero = _skcc_tg_is_zero(g, io.lod);
+        if (_skcc_tg_need(g, "a texture lookup with a LOD other than 0 on a cube or 2D array shadow sampler", zero)) {
+            zero_grad = (it->ops[1] == _SKCC_SPV_DIM_CUBE) ? 3 : 2;
+        }
+    }
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, g->a);
     _skcc_sb_puts(&sb, proj ? "textureProj" : "texture");
-    if (io.lod) {
+    if (io.lod && !zero_grad) {
         _skcc_sb_puts(&sb, "Lod");
-    } else if (io.dx) {
+    } else if (io.dx || zero_grad) {
         _skcc_sb_puts(&sb, "Grad");
     }
     if (io.offset) {
@@ -20588,7 +20921,9 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_glsl_image_sample(_skcc_glsl_gl_t* c, const 
             _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(d));
         }
     }
-    if (io.lod) {
+    if (zero_grad) {
+        _skcc_sb_printf(&sb, ", vec%d(0.0), vec%d(0.0)", zero_grad, zero_grad);
+    } else if (io.lod) {
         _skcc_str_t lod = _skcc_glsl_arg(c, io.lod);
         _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(lod));
     } else if (io.dx) {
@@ -21217,8 +21552,18 @@ _SKCC_PRIVATE void _skcc_glsl_fix_names(_skcc_glsl_gl_t* c, const bool* used) {
             _skcc_tg_fix_name(g, v->id, si->name);
         }
     }
+    // the pair names are fixed too (sokol_gfx GL finds them by name): an
+    // interface or resource variable with the same name is an error
     for (int i = 0; i < b->pairs.len; i++) {
-        _skcc_arr_push(g->a, &g->used_names, b->pairs.items[i].name);
+        const _skcc_refl_pair_t* p = &b->pairs.items[i];
+        for (int k = 0; k < g->used_names.len; k++) {
+            if (_skcc_str_eq(g->used_names.items[k], p->name)) {
+                _skcc_tg_error(g, "the combined texture-sampler name '%.*s' (texture '%.*s', sampler '%.*s') is already the name of another variable", _SKCC_STR_ARG(p->name),
+                    _SKCC_STR_ARG(p->tex_name), _SKCC_STR_ARG(p->smp_name));
+                break;
+            }
+        }
+        _skcc_arr_push(g->a, &g->used_names, p->name);
     }
 }
 
@@ -21289,6 +21634,21 @@ _SKCC_PRIVATE void _skcc_glsl_struct_decls(_skcc_glsl_gl_t* c, const bool* used)
     }
 }
 
+// true when a storage image is written (imageStore or an image atomic)
+_SKCC_PRIVATE bool _skcc_glsl_image_written(_skcc_glsl_gl_t* c, uint32_t var) {
+    for (const _skcc_spv_func_t* f = c->g.m->first_func; f; f = f->next) {
+        for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+            for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+                bool write = (i->op == _SKCC_SPV_OP_IMAGE_WRITE) || (i->op == _SKCC_SPV_OP_IMAGE_TEXEL_POINTER);
+                if (write && (_skcc_tg_root_var(&c->g, i->ops[0]) == var)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used) {
     _skcc_tg_t* g = &c->g;
     const _skcc_refl_bindings_t* b = &c->refl->bindings;
@@ -21343,7 +21703,10 @@ _SKCC_PRIVATE void _skcc_glsl_global_decls(_skcc_glsl_gl_t* c, const bool* used)
             _skcc_tg_error(g, "storage image format '%s' is not supported by %s", fmt ? fmt : "unknown", _skcc_slang_name(c->slang));
         }
         _skcc_str_t tn = _skcc_glsl_base_name(c, it->id);
-        _skcc_tg_line(g, "layout(binding = %d, %s) uniform %s%s%.*s %.*s;", si->bind.glsl_binding, fmt ? fmt : "INVALID", si->writeonly ? "writeonly " : "",
+        // GLES 3.1 needs readonly or writeonly for most formats; readonly for an
+        // image that is never written (as SPIRV-Cross)
+        const char* access = si->writeonly ? "writeonly " : !_skcc_glsl_image_written(c, si->var) ? "readonly " : "";
+        _skcc_tg_line(g, "layout(binding = %d, %s) uniform %s%s%.*s %.*s;", si->bind.glsl_binding, fmt ? fmt : "INVALID", access,
             _skcc_glsl_precision(c, it->id), _SKCC_STR_ARG(tn), _SKCC_STR_ARG(si->name));
         any = true;
     }
@@ -21971,7 +22334,18 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_image_sample(_skcc_hlsl_hl_t* c, const 
     return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
 }
 
-// number of components of a storage image format
+// "unorm" or "snorm" for the normalized storage image formats, else ""
+// (SPIRV-Cross image_format_to_type)
+_SKCC_PRIVATE const char* _skcc_hlsl_format_norm(uint32_t format) {
+    const char* n = _skcc_spv_image_format_name(format);
+    size_t len = n ? strlen(n) : 0;
+    if ((len > 6) && (strcmp(n + len - 6, "_snorm") == 0)) {
+        return "snorm";
+    }
+    // rgba8, rgba16, rgb10_a2, rg8, rg16, r8, r16: no type suffix
+    return ((len > 0) && (n[len - 1] >= '0') && (n[len - 1] <= '9')) ? "unorm" : "";
+}
+
 // number of components of a storage image format (SPIRV-Cross image_format_to_components)
 _SKCC_PRIVATE int _skcc_hlsl_format_comps(uint32_t format) {
     const char* n = _skcc_spv_image_format_name(format);
@@ -22110,6 +22484,10 @@ _SKCC_PRIVATE void _skcc_hlsl_image_query(_skcc_hlsl_hl_t* c, const _skcc_spv_in
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_hlsl_ext_inst(_skcc_hlsl_hl_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
     uint32_t op = i->ops[1];
+    _skcc_tg_expr_res_t sg = _skcc_tg_scalar_geometric(g, i, _SKCC_TG_LANG_HLSL);
+    if (sg.ok) {
+        return sg.expr;
+    }
     if (op == _SKCC_SPV_GLSL_F_SIGN) {
         // HLSL sign() returns int
         _skcc_str_t tn = _skcc_hlsl_base_name(c, i->type);
@@ -22622,7 +23000,9 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
             continue;
         }
         if (b == _SKCC_SPV_BUILTIN_SAMPLE_MASK) {
-            // int[1] in GLSL: a local array, copied in the prologue or before return
+            // int[1] in GLSL: a local array, copied in the prologue or before return;
+            // SV_Coverage needs ps_5_0 (input) and ps_4_1 (output)
+            _skcc_hlsl_need_sm5(c, in ? "gl_SampleMaskIn" : "gl_SampleMask");
             _skcc_tg_fix_name(g, id, io->member);
             *(in ? &c->io.mask_in : &c->io.mask_out) = io->member;
             _skcc_sb_printf(&body, "    uint %.*s : SV_Coverage;\n", _SKCC_STR_ARG(io->member));
@@ -22766,6 +23146,11 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         int n = _skcc_hlsl_format_comps(si->format);
         const char* s = _skcc_hlsl_scalar_name(c, it->ops[0]);
         _skcc_str_t ct = (n == 1) ? _skcc_str_from_cstr(s) : _skcc_str_fmt(g->a, "%s%d", s, n);
+        // D3D11 needs the unorm and snorm modifiers for the normalized view formats
+        const char* norm = _skcc_hlsl_format_norm(si->format);
+        if (norm[0]) {
+            ct = _skcc_str_fmt(g->a, "%s %.*s", norm, _SKCC_STR_ARG(ct));
+        }
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "Texture3D" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "Texture2DArray" : "Texture2D";
         _skcc_tg_line(g, "RW%s<%.*s> %.*s : register(u%d);", dim, _SKCC_STR_ARG(ct), _SKCC_STR_ARG(si->name), si->bind.hlsl_u);
         any = true;
@@ -22811,7 +23196,7 @@ _SKCC_PRIVATE void _skcc_hlsl_fix_names(_skcc_hlsl_hl_t* c) {
     _skcc_tg_t* g = &c->g;
     const _skcc_refl_bindings_t* b = &c->refl->bindings;
     static const char* fixed[] = { "stage_input", "stage_output", "skcc_input", "skcc_output", "_w", "_h", "_d", "_n", "_e" };
-    _skcc_tg_fix_resource_names(g, b, fixed, _SKCC_COUNTOF(fixed));
+    _skcc_tg_fix_resource_names(g, b, fixed, _SKCC_COUNTOF(fixed), false);
     for (int k = 0; k < b->ubs.len; k++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         // the flat cbuffer members "<inst>_<member>" are globals too
@@ -23182,8 +23567,30 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_sample(_skcc_msl_ms_t* c, const _s
     _skcc_str_t tex = ts.tex, smp = ts.smp;
     _skcc_msl_coord_t cr = _skcc_msl_sample_coord(c, it, i->ops[1], proj);
     _skcc_str_t coord = cr.s;
+    bool level0 = false;
+    if (dref) {
+        // zero gradients become level(0), a zero bias is dropped (as SPIRV-Cross);
+        // sample_compare on macOS before MSL 2.3 has only level(0)
+        if (io.dx && _skcc_tg_is_zero(g, io.dx) && _skcc_tg_is_zero(g, io.dy)) {
+            io.dx = io.dy = 0;
+            level0 = true;
+        }
+        if (io.bias && _skcc_tg_is_zero(g, io.bias)) {
+            io.bias = 0;
+        }
+        if (c->slang == _SKCC_SLANG_METAL_MACOS) {
+            _skcc_msl_need(c, "a shadow texture lookup with a bias", !io.bias);
+            _skcc_msl_need(c, "a shadow texture lookup with gradients", !io.dx);
+            _skcc_msl_need(c, "a shadow texture lookup with a LOD other than 0", !io.lod || _skcc_tg_is_zero(g, io.lod));
+        }
+    }
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, g->a);
+    // a depth texture gives a float: float4(x) for a lookup without a comparison (as SPIRV-Cross)
+    bool depth = !dref && _skcc_tg_depth_texture(&c->refl->bindings, _skcc_tg_texture_var(g, i->ops[0]));
+    if (depth) {
+        _skcc_sb_puts(&sb, "float4(");
+    }
     if (dref) {
         _skcc_str_t ref = _skcc_msl_arg(c, i->ops[2]);
         if (proj) {
@@ -23194,7 +23601,9 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_sample(_skcc_msl_ms_t* c, const _s
     } else {
         _skcc_sb_printf(&sb, "%.*s.sample(%.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
     }
-    if (io.lod) {
+    if (level0) {
+        _skcc_sb_puts(&sb, ", level(0.0)");
+    } else if (io.lod) {
         _skcc_str_t lod = _skcc_msl_arg(c, io.lod);
         _skcc_sb_printf(&sb, ", level(%.*s)", _SKCC_STR_ARG(lod));
     } else if (io.dx) {
@@ -23209,7 +23618,7 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_sample(_skcc_msl_ms_t* c, const _s
         _skcc_str_t off = _skcc_msl_arg(c, io.offset);
         _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
     }
-    _skcc_sb_putc(&sb, ')');
+    _skcc_sb_puts(&sb, depth ? "))" : ")");
     return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
 }
 
@@ -23256,12 +23665,10 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_op(_skcc_msl_ms_t* c, const _skcc_
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
             tex = _skcc_tg_tex_smp(&c->g, i->ops[0]).tex;
             _skcc_str_t coord = _skcc_msl_texel_coord(c, it, i->ops[1], io.offset);
-            if (io.sample) {
-                _skcc_str_t sample = _skcc_msl_as_uint(c, io.sample);
-                return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(sample));
-            }
-            _skcc_str_t lod = io.lod ? _skcc_msl_as_uint(c, io.lod) : _SKCC_STR("0u");
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "%.*s.read(%.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(lod));
+            // a depth texture gives a float
+            bool depth = _skcc_tg_depth_texture(&c->refl->bindings, _skcc_tg_texture_var(g, i->ops[0]));
+            _skcc_str_t last = io.sample ? _skcc_msl_as_uint(c, io.sample) : io.lod ? _skcc_msl_as_uint(c, io.lod) : _SKCC_STR("0u");
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, depth ? "float4(%.*s.read(%.*s, %.*s))" : "%.*s.read(%.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(last));
         }
         case _SKCC_SPV_OP_IMAGE_READ: {
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
@@ -23289,12 +23696,17 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_op(_skcc_msl_ms_t* c, const _skcc_
                 }
             } else {
                 uint32_t comp = _skcc_tg_const_u32(g, i->ops[2]).val;
+                // depth textures: no component argument
+                bool depth = _skcc_tg_depth_texture(&c->refl->bindings, _skcc_tg_texture_var(g, i->ops[0]));
+                _skcc_msl_need(c, "textureGather with a component other than 0 on depth textures", !depth || (comp == 0));
                 _skcc_sb_printf(&sb, "%.*s.gather(%.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
                 if (!cube) {
                     _skcc_str_t off = io.offset ? _skcc_msl_arg(c, io.offset) : _SKCC_STR("int2(0)");
                     _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
                 }
-                _skcc_sb_printf(&sb, ", component::%s", _skcc_tg_comp_name(comp & 3));
+                if (!depth) {
+                    _skcc_sb_printf(&sb, ", component::%s", _skcc_tg_comp_name(comp & 3));
+                }
             }
             _skcc_sb_putc(&sb, ')');
             return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
@@ -23315,6 +23727,10 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_op(_skcc_msl_ms_t* c, const _skcc_
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_ext_inst(_skcc_msl_ms_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
     uint32_t op = i->ops[1];
+    _skcc_tg_expr_res_t sg = _skcc_tg_scalar_geometric(g, i, _SKCC_TG_LANG_MSL);
+    if (sg.ok) {
+        return sg.expr;
+    }
     _skcc_tg_expr_res_t r = _skcc_tg_ext_call(g, i, _SKCC_TG_LANG_MSL);
     if (r.ok) {
         return r.expr;
@@ -23662,6 +24078,23 @@ _SKCC_PRIVATE bool _skcc_msl_reserved(_skcc_str_t s) {
         "acosh", "atanh", "ldexp", "frexp", "modf", "fwidth", "threadgroup_barrier", "mem_flags", "memory_order_relaxed",
         "atomic_int", "atomic_uint", "depth2d", "depth2d_array", "depthcube", "texture2d", "texture3d", "texturecube",
         "texture2d_array", "texture2d_ms", "access", "sample", "write", "read", "read_write",
+        // Metal standard library macros and names (SPIRV-Cross reserved keyword list)
+        "assert", "quad_broadcast", "is_function_constant_defined", "fmin3", "fmax3", "divide", "median3",
+        "VARIABLE_TRACEPOINT", "STATIC_DATA_TRACEPOINT", "STATIC_DATA_TRACEPOINT_V", "METAL_ALIGN", "METAL_ASM", "METAL_CONST",
+        "METAL_DEPRECATED", "METAL_ENABLE_IF", "METAL_FUNC", "METAL_INTERNAL", "METAL_NON_NULL_RETURN", "METAL_NORETURN",
+        "METAL_NOTHROW", "METAL_PURE", "METAL_UNAVAILABLE", "METAL_IMPLICIT", "METAL_EXPLICIT", "METAL_CONST_ARG",
+        "METAL_ARG_UNIFORM", "METAL_ZERO_ARG", "METAL_VALID_LOD_ARG", "METAL_VALID_LEVEL_ARG", "METAL_VALID_STORE_ORDER",
+        "METAL_VALID_LOAD_ORDER", "METAL_VALID_COMPARE_EXCHANGE_FAILURE_ORDER", "METAL_COMPATIBLE_COMPARE_EXCHANGE_ORDERS",
+        "METAL_VALID_RENDER_TARGET", "CHAR_BIT", "SCHAR_MAX", "SCHAR_MIN", "UCHAR_MAX", "CHAR_MAX", "CHAR_MIN", "USHRT_MAX",
+        "SHRT_MAX", "SHRT_MIN", "UINT_MAX", "INT_MAX", "INT_MIN", "FLT_DIG", "FLT_MANT_DIG", "FLT_MAX_10_EXP", "FLT_MAX_EXP",
+        "FLT_MIN_10_EXP", "FLT_MIN_EXP", "FLT_RADIX", "FLT_MAX", "FLT_MIN", "FLT_EPSILON", "FP_ILOGB0", "FP_ILOGBNAN", "MAXFLOAT",
+        "HUGE_VALF", "INFINITY", "NAN", "M_E_F", "M_LOG2E_F", "M_LOG10E_F", "M_LN2_F", "M_LN10_F", "M_PI_F", "M_PI_2_F", "M_PI_4_F",
+        "M_1_PI_F", "M_2_PI_F", "M_2_SQRTPI_F", "M_SQRT2_F", "M_SQRT1_2_F", "HALF_DIG", "HALF_MANT_DIG", "HALF_MAX_10_EXP",
+        "HALF_MAX_EXP", "HALF_MIN_10_EXP", "HALF_MIN_EXP", "HALF_RADIX", "HALF_MAX", "HALF_MIN", "HALF_EPSILON", "MAXHALF",
+        "HUGE_VALH", "M_E_H", "M_LOG2E_H", "M_LOG10E_H", "M_LN2_H", "M_LN10_H", "M_PI_H", "M_PI_2_H", "M_PI_4_H", "M_1_PI_H",
+        "M_2_PI_H", "M_2_SQRTPI_H", "M_SQRT2_H", "M_SQRT1_2_H", "DBL_DIG", "DBL_MANT_DIG", "DBL_MAX_10_EXP", "DBL_MAX_EXP",
+        "DBL_MIN_10_EXP", "DBL_MIN_EXP", "DBL_RADIX", "DBL_MAX", "DBL_MIN", "DBL_EPSILON", "HUGE_VAL", "M_E", "M_LOG2E",
+        "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2", "M_PI_4", "M_1_PI", "M_2_PI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT1_2",
     };
     for (int i = 0; i < _SKCC_COUNTOF(words); i++) {
         if (_skcc_str_eq_cstr(s, words[i])) {
@@ -23912,6 +24345,9 @@ _SKCC_PRIVATE bool _skcc_msl_io_struct(_skcc_msl_ms_t* c, bool in) {
             }
             continue;
         }
+        if (_skcc_tg_io_matrix_or_array(g, c->stage, in, io->type)) {
+            continue;
+        }
         const char* attr = "user(locn%u)%s";
         if (in && (c->stage == _SKCC_STAGE_VS)) {
             attr = "attribute(%u)%s";
@@ -23933,7 +24369,7 @@ _SKCC_PRIVATE bool _skcc_msl_io_struct(_skcc_msl_ms_t* c, bool in) {
 
 _SKCC_PRIVATE _skcc_str_t _skcc_msl_texture_type(_skcc_msl_ms_t* c, const _skcc_refl_texture_t* t) {
     const char* comp = (t->sample_type == _SKCC_SAMPLE_TYPE_SINT) ? "int" : (t->sample_type == _SKCC_SAMPLE_TYPE_UINT) ? "uint" : "float";
-    bool depth = t->sample_type == _SKCC_SAMPLE_TYPE_DEPTH;
+    bool depth = _skcc_tg_depth_texture(&c->refl->bindings, t->var);
     const char* type = depth ? "depth2d" : "texture2d";
     switch (t->type) {
         case _SKCC_REFL_IMAGE_CUBE: type = depth ? "depthcube" : "texturecube"; break;
@@ -23984,18 +24420,21 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_msl_def(c, ub->var)->type);
         _skcc_str_t sname = _skcc_tg_name(g, st->id);
-        _skcc_sb_printf(_skcc_msl_param(c), "constant %.*s& %.*s [[buffer(%d)]]", _SKCC_STR_ARG(sname), _SKCC_STR_ARG(ub->inst_name), ub->bind.msl_buffer);
+        _skcc_str_t vname = _skcc_tg_name(g, ub->var);
+        _skcc_sb_printf(_skcc_msl_param(c), "constant %.*s& %.*s [[buffer(%d)]]", _SKCC_STR_ARG(sname), _SKCC_STR_ARG(vname), ub->bind.msl_buffer);
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_msl_def(c, sb->var)->type);
         _skcc_str_t sname = _skcc_tg_name(g, st->id);
-        _skcc_sb_printf(_skcc_msl_param(c), "%sdevice %.*s& %.*s [[buffer(%d)]]", sb->readonly ? "const " : "", _SKCC_STR_ARG(sname), _SKCC_STR_ARG(sb->inst_name), sb->bind.msl_buffer);
+        _skcc_str_t vname = _skcc_tg_name(g, sb->var);
+        _skcc_sb_printf(_skcc_msl_param(c), "%sdevice %.*s& %.*s [[buffer(%d)]]", sb->readonly ? "const " : "", _SKCC_STR_ARG(sname), _SKCC_STR_ARG(vname), sb->bind.msl_buffer);
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
         _skcc_str_t type = _skcc_msl_texture_type(c, t);
-        _skcc_sb_printf(_skcc_msl_param(c), "%.*s %.*s [[texture(%d)]]", _SKCC_STR_ARG(type), _SKCC_STR_ARG(t->name), t->bind.msl_texture);
+        _skcc_str_t vname = _skcc_tg_name(g, t->var);
+        _skcc_sb_printf(_skcc_msl_param(c), "%.*s %.*s [[texture(%d)]]", _SKCC_STR_ARG(type), _SKCC_STR_ARG(vname), t->bind.msl_texture);
     }
     for (int k = 0; k < b->simgs.len; k++) {
         const _skcc_refl_simg_t* si = &b->simgs.items[k];
@@ -24003,11 +24442,13 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture2d_array" : "texture2d";
         const char* acc = si->writeonly ? "write" : _skcc_tg_deco(g, si->var, _SKCC_SPV_DECO_NON_WRITABLE).ok ? "read" : "read_write";
         const char* scalar = _skcc_msl_scalar_name(c, it->ops[0]);
-        _skcc_sb_printf(_skcc_msl_param(c), "%s<%s, access::%s> %.*s [[texture(%d)]]", dim, scalar, acc, _SKCC_STR_ARG(si->name), si->bind.msl_texture);
+        _skcc_str_t vname = _skcc_tg_name(g, si->var);
+        _skcc_sb_printf(_skcc_msl_param(c), "%s<%s, access::%s> %.*s [[texture(%d)]]", dim, scalar, acc, _SKCC_STR_ARG(vname), si->bind.msl_texture);
     }
     for (int k = 0; k < b->samplers.len; k++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[k];
-        _skcc_sb_printf(_skcc_msl_param(c), "sampler %.*s [[sampler(%d)]]", _SKCC_STR_ARG(s->name), s->bind.msl_sampler);
+        _skcc_str_t vname = _skcc_tg_name(g, s->var);
+        _skcc_sb_printf(_skcc_msl_param(c), "sampler %.*s [[sampler(%d)]]", _SKCC_STR_ARG(vname), s->bind.msl_sampler);
     }
 }
 
@@ -24016,7 +24457,7 @@ _SKCC_PRIVATE void _skcc_msl_fix_names(_skcc_msl_ms_t* c) {
     _skcc_tg_t* g = &c->g;
     const _skcc_refl_bindings_t* b = &c->refl->bindings;
     static const char* fixed[] = { "in", "out", "main0", "main0_in", "main0_out" };
-    _skcc_tg_fix_resource_names(g, b, fixed, _SKCC_COUNTOF(fixed));
+    _skcc_tg_fix_resource_names(g, b, fixed, _SKCC_COUNTOF(fixed), true);
 }
 
 // source of one stage module (one function); opts: INPUT_OPT_* bits of @msl_options
@@ -24260,7 +24701,10 @@ static const _skcc_tg_lits_t _skcc_wgsl_lits = {
     .float_suffix = "f",
     .int_suffix = "i",
     .int_min = "i32(-2147483648)",
-    .float_bits = "bitcast<f32>",
+    // a decimal larger than FLT_MAX is an error (Tint); Inf and NaN are errors in
+    // const expressions, and a bitcast of a literal is a const expression
+    .flt_max = "0x1.fffffep+127",
+    .no_inf_nan = true,
 };
 
 // --- atomics ---
@@ -24648,6 +25092,18 @@ _SKCC_PRIVATE _skcc_wgsl_coord_t _skcc_wgsl_coords(_skcc_wgsl_wg_t* c, const _sk
     return (_skcc_wgsl_coord_t){ .s = _skcc_str_fmt(g->a, "%.*s.%.*s, i32(round(%.*s.%s))", _SKCC_STR_ARG(cs), _SKCC_STR_ARG(swz), _SKCC_STR_ARG(cs), last), .q = _SKCC_STR("") };
 }
 
+// ", <level>" as i32 for depth textures: "<n>i" for an integral constant, else "i32(<lod>)"
+_SKCC_PRIVATE _skcc_str_t _skcc_wgsl_int_level(_skcc_wgsl_wg_t* c, uint32_t lod) {
+    _skcc_tg_u32_t v = _skcc_tg_const_u32(&c->g, lod);
+    float f = 0.0f;
+    memcpy(&f, &v.val, 4);
+    if (v.ok && (f == truncf(f)) && (fabsf(f) < 1e9f)) {
+        return _skcc_str_fmt(c->g.a, ", %di", (int)f);
+    }
+    _skcc_str_t a = _skcc_wgsl_arg(c, lod);
+    return _skcc_str_fmt(c->g.a, ", i32(%.*s)", _SKCC_STR_ARG(a));
+}
+
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
     bool dref = (i->op == _SKCC_SPV_OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD) || (i->op == _SKCC_SPV_OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD) ||
@@ -24662,6 +25118,27 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const 
     }
     _skcc_tg_tex_smp_t ts = _skcc_tg_tex_smp(&c->g, i->ops[0]);
     _skcc_str_t tex = ts.tex, smp = ts.smp;
+    // depth textures: no bias and gradients; zero gradients are LOD 0 and a
+    // zero bias is dropped; textureSampleCompareLevel has only LOD 0
+    bool depth = _skcc_tg_depth_texture(&c->refl->bindings, _skcc_tg_texture_var(g, i->ops[0]));
+    bool level0 = false;
+    if (dref || depth) {
+        if (io.dx && _skcc_tg_is_zero(g, io.dx) && _skcc_tg_is_zero(g, io.dy)) {
+            io.dx = io.dy = 0;
+            level0 = true;
+        }
+        if (io.bias && _skcc_tg_is_zero(g, io.bias)) {
+            io.bias = 0;
+        }
+    }
+    if (dref) {
+        _skcc_wgsl_need(c, "a shadow texture lookup with a bias", !io.bias);
+        _skcc_wgsl_need(c, "a shadow texture lookup with gradients", !io.dx);
+        _skcc_wgsl_need(c, "a shadow texture lookup with a LOD other than 0", !io.lod || _skcc_tg_is_zero(g, io.lod));
+    } else if (depth) {
+        _skcc_wgsl_need(c, "a depth texture lookup with a bias", !io.bias);
+        _skcc_wgsl_need(c, "a depth texture lookup with gradients", !io.dx);
+    }
     _skcc_wgsl_coord_t cr = _skcc_wgsl_coords(c, it, i->ops[1], proj, false);
     _skcc_str_t coord = cr.s;
     _skcc_strbuf_t sb;
@@ -24672,8 +25149,17 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const 
             _skcc_str_t r = _skcc_tg_operand(g, i->ops[2], _SKCC_TG_PREC_MUL);
             ref = _skcc_str_fmt(g->a, "%.*s / %.*s", _SKCC_STR_ARG(r), _SKCC_STR_ARG(cr.q));
         }
-        const char* fn = (explicit_lod || io.lod) ? "textureSampleCompareLevel" : "textureSampleCompare";
+        const char* fn = (explicit_lod || io.lod || level0) ? "textureSampleCompareLevel" : "textureSampleCompare";
         _skcc_sb_printf(&sb, "%s(%.*s, %.*s, %.*s, %.*s", fn, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
+    } else if (depth) {
+        // a depth texture gives a f32: vec4f(x, 0, 0, 0) (as Tint); the level is an integer
+        const char* fn = (io.lod || level0) ? "textureSampleLevel" : "textureSample";
+        _skcc_sb_printf(&sb, "vec4f(%s(%.*s, %.*s, %.*s", fn, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
+        if (level0) {
+            _skcc_sb_puts(&sb, ", 0i");
+        } else if (io.lod) {
+            _skcc_sb_put(&sb, _skcc_wgsl_int_level(c, io.lod));
+        }
     } else {
         const char* fn = io.lod ? "textureSampleLevel" : io.dx ? "textureSampleGrad" : io.bias ? "textureSampleBias" : "textureSample";
         _skcc_sb_printf(&sb, "%s(%.*s, %.*s, %.*s", fn, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
@@ -24693,7 +25179,7 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_sample(_skcc_wgsl_wg_t* c, const 
         _skcc_str_t off = _skcc_wgsl_arg(c, io.offset);
         _skcc_sb_printf(&sb, ", %.*s", _SKCC_STR_ARG(off));
     }
-    _skcc_sb_putc(&sb, ')');
+    _skcc_sb_puts(&sb, (depth && !dref) ? "), 0.0f, 0.0f, 0.0f)" : ")");
     return _skcc_tg_mk(_skcc_sb_str(&sb), _SKCC_TG_PREC_POSTFIX);
 }
 
@@ -24739,7 +25225,10 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_op(_skcc_wgsl_wg_t* c, const _skc
                 coord = _skcc_str_fmt(g->a, "%.*s + %.*s", _SKCC_STR_ARG(base), _SKCC_STR_ARG(off));
             }
             _skcc_str_t last = io.sample ? _skcc_wgsl_arg(c, io.sample) : io.lod ? _skcc_wgsl_arg(c, io.lod) : _SKCC_STR("0i");
-            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, "textureLoad(%.*s, %.*s, %.*s)", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(last));
+            // a depth texture gives a f32
+            bool depth = _skcc_tg_depth_texture(&c->refl->bindings, _skcc_tg_texture_var(g, i->ops[0]));
+            return _skcc_tg_fmt(g, _SKCC_TG_PREC_POSTFIX, depth ? "vec4f(textureLoad(%.*s, %.*s, %.*s), 0.0f, 0.0f, 0.0f)" : "textureLoad(%.*s, %.*s, %.*s)", _SKCC_STR_ARG(tex),
+                _SKCC_STR_ARG(coord), _SKCC_STR_ARG(last));
         }
         case _SKCC_SPV_OP_IMAGE_READ: {
             const _skcc_spv_inst_t* it = _skcc_tg_image_type(&c->g, i->ops[0]);
@@ -24762,7 +25251,14 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_op(_skcc_wgsl_wg_t* c, const _skc
                 _skcc_sb_printf(&sb, "textureGatherCompare(%.*s, %.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord), _SKCC_STR_ARG(ref));
             } else {
                 uint32_t comp = _skcc_tg_const_u32(g, i->ops[2]).val;
-                _skcc_sb_printf(&sb, "textureGather(%ui, %.*s, %.*s, %.*s", comp & 3, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
+                // depth textures: no component argument
+                bool depth = _skcc_tg_depth_texture(&c->refl->bindings, _skcc_tg_texture_var(g, i->ops[0]));
+                _skcc_wgsl_need(c, "textureGather with a component other than 0 on depth textures", !depth || (comp == 0));
+                if (depth) {
+                    _skcc_sb_printf(&sb, "textureGather(%.*s, %.*s, %.*s", _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
+                } else {
+                    _skcc_sb_printf(&sb, "textureGather(%ui, %.*s, %.*s, %.*s", comp & 3, _SKCC_STR_ARG(tex), _SKCC_STR_ARG(smp), _SKCC_STR_ARG(coord));
+                }
             }
             if (io.offset) {
                 _skcc_str_t off = _skcc_wgsl_arg(c, io.offset);
@@ -24789,6 +25285,10 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_image_op(_skcc_wgsl_wg_t* c, const _skc
 _SKCC_PRIVATE _skcc_tg_expr_t _skcc_wgsl_ext_inst(_skcc_wgsl_wg_t* c, const _skcc_spv_inst_t* i) {
     _skcc_tg_t* g = &c->g;
     uint32_t op = i->ops[1];
+    _skcc_tg_expr_res_t sg = _skcc_tg_scalar_geometric(g, i, _SKCC_TG_LANG_WGSL);
+    if (sg.ok) {
+        return sg.expr;
+    }
     _skcc_tg_expr_res_t r = _skcc_tg_ext_call(g, i, _SKCC_TG_LANG_WGSL);
     if (r.ok) {
         uint32_t at = _skcc_wgsl_def(c, i->ops[2])->type;
@@ -25087,6 +25587,17 @@ _SKCC_PRIVATE bool _skcc_wgsl_reserved(_skcc_str_t s) {
         "textureDimensions", "textureNumLevels", "textureNumLayers", "textureNumSamples", "workgroupBarrier", "storageBarrier",
         "textureBarrier", "atomicLoad", "atomicStore", "atomicAdd", "atomicMin", "atomicMax", "atomicAnd", "atomicOr",
         "atomicXor", "atomicExchange", "atomicCompareExchangeWeak", "main", "stage_in", "stage_out", "skcc_in", "skcc_out",
+        "texture_1d", "texture_cube_array", "texture_depth_cube_array", "texture_external", "texture_storage_1d",
+        "texture_storage_2d", "texture_storage_2d_array", "texture_storage_3d",
+        // predeclared enumerants used in the output: a global with the name hides them
+        "function", "private", "workgroup", "uniform", "storage", "handle", "read", "write", "read_write", "rgba8unorm",
+        "rgba8snorm", "rgba8uint", "rgba8sint", "rgba16uint", "rgba16sint", "rgba16float", "r32uint", "r32sint", "r32float",
+        "rg32uint", "rg32sint", "rg32float", "rgba32uint", "rgba32sint", "rgba32float", "bgra8unorm", "r8unorm", "r8snorm",
+        "r8uint", "r8sint", "rg8unorm", "rg8snorm", "rg8uint", "rg8sint", "r16unorm", "r16snorm", "r16uint", "r16sint", "r16float",
+        "rg16unorm", "rg16snorm", "rg16uint", "rg16sint", "rg16float", "rgba16unorm", "rgba16snorm", "rgb10a2unorm",
+        "rgb10a2uint", "rg11b10ufloat",
+        // a single '_' is not an identifier
+        "_",
     };
     for (int i = 0; i < _SKCC_COUNTOF(words); i++) {
         if (_skcc_str_eq_cstr(s, words[i])) {
@@ -25309,6 +25820,9 @@ _SKCC_PRIVATE bool _skcc_wgsl_io_struct(_skcc_wgsl_wg_t* c, bool in) {
             _skcc_sb_printf(&body, "    @builtin(%s) %.*s : %.*s,\n", bi->name, _SKCC_STR_ARG(io->member), _SKCC_STR_ARG(tn));
             continue;
         }
+        if (_skcc_tg_io_matrix_or_array(g, c->stage, in, io->type)) {
+            continue;
+        }
         bool varying = (in && (c->stage == _SKCC_STAGE_FS)) || (!in && (c->stage == _SKCC_STAGE_VS));
         const char* interp = varying ? _skcc_wgsl_interp_attr(c, id, io->type) : "";
         char blend[32] = "";
@@ -25353,7 +25867,7 @@ _SKCC_PRIVATE const char* _skcc_wgsl_storage_format(uint32_t format) {
 
 _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_texture_type(_skcc_wgsl_wg_t* c, const _skcc_refl_texture_t* t) {
     const char* comp = (t->sample_type == _SKCC_SAMPLE_TYPE_SINT) ? "i32" : (t->sample_type == _SKCC_SAMPLE_TYPE_UINT) ? "u32" : "f32";
-    if (t->sample_type == _SKCC_SAMPLE_TYPE_DEPTH) {
+    if (_skcc_tg_depth_texture(&c->refl->bindings, t->var)) {
         switch (t->type) {
             case _SKCC_REFL_IMAGE_CUBE: return _SKCC_STR("texture_depth_cube");
             case _SKCC_REFL_IMAGE_ARRAY: return _SKCC_STR("texture_depth_2d_array");
@@ -25407,21 +25921,24 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_wgsl_def(c, ub->var)->type);
         _skcc_str_t sname = _skcc_tg_name(g, st->id);
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var<uniform> %.*s : %.*s;", ub->bind.wgsl_group, ub->bind.wgsl_binding, _SKCC_STR_ARG(ub->inst_name), _SKCC_STR_ARG(sname));
+        _skcc_str_t vname = _skcc_tg_name(g, ub->var);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var<uniform> %.*s : %.*s;", ub->bind.wgsl_group, ub->bind.wgsl_binding, _SKCC_STR_ARG(vname), _SKCC_STR_ARG(sname));
         any = true;
     }
     for (int k = 0; k < b->sbufs.len; k++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[k];
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_wgsl_def(c, sb->var)->type);
         _skcc_str_t sname = _skcc_tg_name(g, st->id);
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var<storage, %s> %.*s : %.*s;", sb->bind.wgsl_group, sb->bind.wgsl_binding, sb->readonly ? "read" : "read_write", _SKCC_STR_ARG(sb->inst_name),
+        _skcc_str_t vname = _skcc_tg_name(g, sb->var);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var<storage, %s> %.*s : %.*s;", sb->bind.wgsl_group, sb->bind.wgsl_binding, sb->readonly ? "read" : "read_write", _SKCC_STR_ARG(vname),
             _SKCC_STR_ARG(sname));
         any = true;
     }
     for (int k = 0; k < b->textures.len; k++) {
         const _skcc_refl_texture_t* t = &b->textures.items[k];
         _skcc_str_t type = _skcc_wgsl_texture_type(c, t);
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %.*s;", t->bind.wgsl_group, t->bind.wgsl_binding, _SKCC_STR_ARG(t->name), _SKCC_STR_ARG(type));
+        _skcc_str_t vname = _skcc_tg_name(g, t->var);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %.*s;", t->bind.wgsl_group, t->bind.wgsl_binding, _SKCC_STR_ARG(vname), _SKCC_STR_ARG(type));
         any = true;
     }
     for (int k = 0; k < b->simgs.len; k++) {
@@ -25433,13 +25950,15 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
         }
         const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture_storage_3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture_storage_2d_array" : "texture_storage_2d";
         const char* acc = si->writeonly ? "write" : _skcc_tg_deco(g, si->var, _SKCC_SPV_DECO_NON_WRITABLE).ok ? "read" : "read_write";
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s<%s, %s>;", si->bind.wgsl_group, si->bind.wgsl_binding, _SKCC_STR_ARG(si->name), dim, fmt, acc);
+        _skcc_str_t vname = _skcc_tg_name(g, si->var);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s<%s, %s>;", si->bind.wgsl_group, si->bind.wgsl_binding, _SKCC_STR_ARG(vname), dim, fmt, acc);
         any = true;
     }
     for (int k = 0; k < b->samplers.len; k++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[k];
         const char* type = (s->type == _SKCC_SAMPLER_TYPE_COMPARISON) ? "sampler_comparison" : "sampler";
-        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s;", s->bind.wgsl_group, s->bind.wgsl_binding, _SKCC_STR_ARG(s->name), type);
+        _skcc_str_t vname = _skcc_tg_name(g, s->var);
+        _skcc_tg_line(g, "@group(%d) @binding(%d) var %.*s : %s;", s->bind.wgsl_group, s->bind.wgsl_binding, _SKCC_STR_ARG(vname), type);
         any = true;
     }
     if (any) {
@@ -25475,7 +25994,7 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
 _SKCC_PRIVATE void _skcc_wgsl_fix_names(_skcc_wgsl_wg_t* c) {
     _skcc_tg_t* g = &c->g;
     const _skcc_refl_bindings_t* b = &c->refl->bindings;
-    _skcc_tg_fix_resource_names(g, b, 0, 0);
+    _skcc_tg_fix_resource_names(g, b, 0, 0, true);
 }
 
 // source of one stage module (one function)

@@ -22,7 +22,7 @@ one stage module. `back_gen()` and each backend entry (`glsl_gen()`,
 the module, names, expression strings, and the function body walker.
 Also the parts that differ only in names or literal forms: the
 GLSL.std.450 table (a function name per target, GLSL versions), literals
-(`tg_lits_t`: suffixes, `INT_MIN`, NaN/Inf form), constants, the stage IO
+(`tg_lits_t`: suffixes, `INT_MIN`, NaN/Inf form, `FLT_MAX` form), constants, the stage IO
 variable walker, atomics, "not supported" errors and resource names.
 Backends keep only their own syntax. A
 backend gives hooks (`expr`, `constant`, `stmt`, `decl`, `kind`,
@@ -68,21 +68,41 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
   suffix. The reserved hook of each backend has these words: GLSL the
   SPIRV-Cross list of `spirv/lower` and the rest of the GLSL built-in
   functions, HLSL the keywords and all intrinsic functions, MSL and WGSL
-  the keywords and the built-in functions; sorted lists use a binary
-  search (`tg_sorted_has()`). Struct member names can't hide a function:
+  the keywords and the built-in functions, MSL also the Metal macros and
+  names of the SPIRV-Cross list (`FLT_MAX`, `INFINITY`, `M_PI_F`, `assert`,
+  ...), WGSL also the address spaces, access modes, texel formats and
+  `_`; sorted lists use a binary search (`tg_sorted_has()`). Struct member names can't hide a function:
   the optional `reserved_member` hook is used for them (HLSL: keywords and
   type names only, so a member `dst` stays `dst`, as in sokol-shdc).
   Duplicate names get a `_<id>` suffix, and
   `_<id>_<k>` (k = 1, 2, ...) when that name is used too; never a
   temporary name `_<n>`. Interface and resource
   names never change (reflection uses them), except where a rule below
-  says so. GLSL keeps all struct member names (`opts.keep_member_names`): they
+  says so. MSL and WGSL bind resources by slot only: a resource variable
+  (uniform block instance, storage buffer, texture, sampler, storage
+  image) with a reserved name gets a unique name (`tg_fix_resource_names()`). GLSL keeps all struct member names (`opts.keep_member_names`): they
   are valid in the input, and sokol_gfx GL finds uniform members by name.
 - `discard` and a top-level `OpUnreachable` in an entry point that returns
   an output struct (HLSL, MSL, WGSL) are followed by `return <out>;`.
 - Float literals: shortest form that reads back to the same `float`, always
-  with a `.` or exponent. Integer literals: `u` suffix for uint where the
+  with a `.` or exponent. WGSL writes `FLT_MAX` as `0x1.fffffep+127f`
+  (Tint reads the shortest form `3.4028235e+38f` as infinity). Integer literals: `u` suffix for uint where the
   target needs it.
+- GLSL.std.450 geometric functions on scalars (`tg_scalar_geometric()`):
+  HLSL, MSL and WGSL have no scalar `normalize`, `reflect`, `refract` and
+  `faceforward`, MSL also no scalar `length` and `distance`. They become
+  `sign(x)` (HLSL `float(sign(x))`), `I - 2.0 * N * I * N`, the `refract`
+  formula with `k < 0.0 ? 0.0 : ...` (WGSL `select`), `Nref * I < 0.0 ? N : -N`,
+  MSL `abs(x)` and `abs(a - b)`.
+- Depth textures (sample type depth, from `@image_sample_type` or from use
+  with a comparison sampler, `tg_depth_texture()`) are depth types in MSL
+  and WGSL. Their non-comparison lookups return a scalar; the backends make
+  the GLSL `vec4`: MSL `float4(x)`, WGSL `vec4f(x, 0.0f, 0.0f, 0.0f)`.
+  `textureGather` on a depth texture has no component argument; a
+  component other than 0 is an error.
+- MSL and WGSL stage IO: matrix and array vertex inputs, array fragment
+  outputs and matrix and array varyings are an error (sokol-shdc flattens
+  them, skcc does not; `tg_io_matrix_or_array()`).
 - Options per vertex shader (from `@glsl_options`, `@hlsl_options`,
   `@msl_options`; WGSL has no option tag):
   - `flip_vert_y`: `pos.y = -pos.y` at the end of the entry point.
@@ -117,7 +137,12 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
   (`<inst>.<member>` reflection names, see `08-output-formats.md`).
 - Textures and samplers become one combined `uniform sampler2D <tex>_<smp>`
   per used pair. Shadow pairs use `sampler2DShadow` etc. Depth-compare
-  coordinates use only the components the image type needs.
+  coordinates use only the components the image type needs. A combined
+  name that is the name of another variable (for example a varying
+  `tex_smp`) is an error, as in sokol-shdc.
+- Cube and 2D array shadow lookups with an explicit LOD (vertex and compute
+  shaders, where `texture()` has LOD 0) have no `textureLod` form: LOD 0
+  becomes `textureGrad` with zero gradients, another LOD is an error.
 - Functions with texture or sampler parameters that the inliner does not
   remove (or with `--x-no-opt`) are an error, reported once per shader.
 - Vertex inputs: `layout(location = N) in`. Varyings: 410/430/310es use
@@ -126,7 +151,8 @@ Module `back/glsl`, entry `glsl_gen()` (one stage module, one slang).
   input names equal, so no renaming is needed.
 - Fragment outputs: `layout(location = N) out`.
 - Storage buffers (430, 310es): `layout(binding = N, std430) [readonly] buffer`.
-- Storage images (430, 310es compute): `layout(binding = N, <format>) [writeonly] uniform image2D`.
+- Storage images (430, 310es compute): `layout(binding = N, <format>) [readonly|writeonly] uniform image2D`.
+  An image that the shader never writes is `readonly` (as sokol-shdc).
   310es allows only the ES formats (`rgba32f`, `rgba16f`, `r32f`,
   `rgba8`, `rgba8_snorm`, `rgba32i/ui`, `rgba16i/ui`, `rgba8i/ui`, `r32i/ui`).
 - Function parameters are `inout` (SPIR-V passes pointers).
@@ -141,7 +167,8 @@ the optimizer output: one function (the entry point), no calls.
 
 - Shader model 4.0 (`vs_4_0`, `ps_4_0`) or 5.0 (`vs_5_0`, `ps_5_0`, `cs_5_0`).
   hlsl4: no compute, no storage buffers, no storage images, no
-  `textureGather`, no fine/coarse derivatives, no `gl_SampleID`.
+  `textureGather`, no fine/coarse derivatives, no `gl_SampleID`, no
+  `gl_SampleMask` and `gl_SampleMaskIn` (`SV_Coverage`).
 - Not supported (error): `double`, 64-bit integers, `inverse`, `asinh`,
   `acosh`, `atanh`, `interpolateAt*`, `bitfieldInsert`/`bitfieldExtract`,
   `gl_PointCoord`, `gl_SamplePosition`, `gl_HelperInvocation`,
@@ -166,7 +193,8 @@ the optimizer output: one function (the entry point), no calls.
   `<buf>.Interlocked<Op>(offset, value, result)`.
 - Storage images: `RWTexture2D<T> <name> : register(u<n>)`, `T` with the
   component count of the format (SPIRV-Cross: `r11f_g11f_b10f` has 3,
-  other formats by their `r`/`rg`/`rgb(a)` prefix); `img[coord]` for load
+  other formats by their `r`/`rg`/`rgb(a)` prefix), with `unorm` or `snorm`
+  for the normalized formats (`RWTexture2D<unorm float4>`); `img[coord]` for load
   and store, a load fills the missing components with 0 and alpha 1.
 - Stage IO: `struct skcc_input` (parameter `stage_input`) and
   `struct skcc_output` (local `stage_output`, zero at the start, returned at
@@ -212,7 +240,11 @@ function).
   `gl_HelperInvocation`, `gl_PrimitiveID`, image atomics, `.length()` of
   storage buffer arrays, row_major matrices in buffers, buffer layouts that
   MSL types can't express (for example std140 float arrays, `mat2` with a
-  16-byte column stride, bool members), interface blocks.
+  16-byte column stride, bool members), interface blocks, matrix and array
+  stage IO (see the shared rules). metal_macos (MSL before 2.3): shadow
+  lookups with a bias, with gradients or with a LOD other than 0
+  (`sample_compare` takes only `level(0)` there; a zero bias or gradient is
+  dropped, a zero LOD becomes `level(0.0)`).
 - Entry point `main0`: `vertex`, `fragment` or `kernel`;
   `[[early_fragment_tests]]` before `fragment` for `early_fragment_tests`.
   Parameters in this order: `main0_in in [[stage_in]]`, uniform blocks,
@@ -250,7 +282,8 @@ function).
   Sampling: `sample(smp, coord[, layer][, bias()|level()|gradient2d()][, offset])`,
   array layers as `uint(round(c.z))`, `sample_compare`, `gather(smp, coord,
   offset, component::<c>)`, `gather_compare`, `read(uint2(c), lod)` for
-  `texelFetch`, sizes with `get_width(lod)` etc.
+  `texelFetch`, sizes with `get_width(lod)` etc. Non-comparison lookups of
+  depth textures are `float4(...)` (see the shared rules).
 - Storage images: `texture2d<T, access::write|read|read_write>`
   (`writeonly`: write, `NonWritable`: read), `read(uint2(c))`,
   `write(v, uint2(c))`.
@@ -281,7 +314,11 @@ function).
   matrix strides other than the WGSL ones, members before the WGSL
   alignment), copies of values with atomic members, interface blocks,
   storage image formats without a WGSL name, built-ins without a WGSL form
-  (for example `gl_PointCoord`, `gl_SamplePosition`).
+  (for example `gl_PointCoord`, `gl_SamplePosition`), infinity and NaN
+  constants (WGSL has no form for them), matrix and array stage IO (see the
+  shared rules), shadow lookups with a bias, with gradients or with a LOD
+  other than 0, depth texture lookups with a bias or with gradients (a zero
+  bias or gradient is dropped, a zero LOD becomes the `Level` form).
 - Bind groups and bindings come from the reflection fields `bind.wgsl_group`
   and `bind.wgsl_binding` (see `06-reflection.md`). Uniform blocks
   `var<uniform>`, storage buffers `var<storage, read>` (readonly) or
@@ -322,7 +359,9 @@ function).
   `textureSampleGrad`, `textureSampleCompare(Level)`, `textureGather(comp,
   t, s, c)`, `textureGatherCompare`, `textureLoad`, `textureStore`,
   `textureDimensions`, `textureNumLevels`, `textureNumLayers`,
-  `textureNumSamples`. Array layers are `i32(round(c.z))`.
+  `textureNumSamples`. Array layers are `i32(round(c.z))`. Depth textures:
+  the level of `textureSampleLevel` is an `i32`, non-comparison lookups are
+  `vec4f(..., 0.0f, 0.0f, 0.0f)` (see the shared rules).
 - Matrices: same as GLSL.
 
 ## SPIR-V (spirv_vk)

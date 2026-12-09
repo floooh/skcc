@@ -86,6 +86,11 @@ The front end and optimizer keep these rules. Backends assert them.
    `continue` or `discard` is not emitted. A merge block that no path
    reaches has only `OpUnreachable`; a continue target that no path reaches
    has only `OpBranch` to the loop header.
+9. Each instruction has at most 65535 words (the 16-bit word count of the
+   binary). Lowering checks all instructions at the end
+   (`lower_check_sizes()`) and reports a too long one as an error (for
+   example "an array or struct value has too many elements (SPIR-V limit:
+   65532)" for a 65533-element constant array); `spv_write()` asserts it.
 
 ## In-memory IR (`spirv/spv`)
 

@@ -359,6 +359,53 @@ TEST(glsl_builtin_function_names) {
     T_ASSERT(!_skcc_glsl_reserved(_SKCC_STR("color")));
 }
 
+TEST(glsl_vertex_shadow_lookups) {
+    // cube and 2D array shadow lookups outside of fragment shaders: textureGrad with zero gradients
+    const char* vs =
+        "@vs vs\nlayout(binding=0) uniform textureCube tcube;\nlayout(binding=1) uniform texture2DArray tarr;\n"
+        "layout(binding=0) uniform samplerShadow smp;\n"
+        "in vec4 position;\nout vec4 a;\n"
+        "void main() { gl_Position = position; a = vec4(0.0);\n"
+        "    a.x = texture(samplerCubeShadow(tcube, smp), position);\n"
+        "    a.y = texture(sampler2DArrayShadow(tarr, smp), position);\n}\n@end\n"
+        "@fs fs\nin vec4 a;\nout vec4 frag_color;\nvoid main() { frag_color = a; }\n@end\n" PROG_TAIL;
+    T_EQ_CSTR(glsl_gen(vs, _SKCC_SLANG_GLSL410), "");
+    T_SRC_HAS(_SKCC_SLANG_GLSL410, "vs", "a.x = textureGrad(tcube_smp, vec4(_");
+    T_SRC_HAS(_SKCC_SLANG_GLSL410, "vs", ".w), vec3(0.0), vec3(0.0));");
+    T_SRC_HAS(_SKCC_SLANG_GLSL410, "vs", ".w), vec2(0.0), vec2(0.0));");
+    T_ASSERT(pipe_src_valid(&tp));
+    T_EQ_CSTR(glsl_gen(vs, _SKCC_SLANG_GLSL300ES), "");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(glsl_readonly_images) {
+    // storage images that are never written are readonly (as sokol-shdc)
+    const char* src =
+        "@cs cs\nlayout(local_size_x=8, local_size_y=8) in;\n"
+        "layout(binding=0, rgba8) uniform image2D src;\nlayout(binding=1, rgba8) uniform writeonly image2D dst;\n"
+        "layout(binding=2, r32ui) uniform uimage2D cnt;\nlayout(binding=3, r32f) uniform image2D rw;\n"
+        "void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec4 c = imageLoad(src, p) + imageLoad(rw, p);\n"
+        "    imageStore(dst, p, c); imageStore(rw, p, c); imageAtomicAdd(cnt, p, 1u); }\n@end\n@program p cs\n";
+    T_EQ_CSTR(glsl_gen(src, _SKCC_SLANG_GLSL430), "");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 0, rgba8) uniform readonly image2D src;");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 1, rgba8) uniform writeonly image2D dst;");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 2, r32ui) uniform uimage2D cnt;");
+    T_SRC_HAS(_SKCC_SLANG_GLSL430, "cs", "layout(binding = 3, r32f) uniform image2D rw;");
+    T_ASSERT(pipe_src_valid(&tp));
+    T_EQ_CSTR(glsl_gen(src, _SKCC_SLANG_GLSL310ES), "");
+    T_SRC_HAS(_SKCC_SLANG_GLSL310ES, "cs", "uniform readonly highp image2D src;");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(glsl_combined_name_collision) {
+    // the combined texture-sampler 'tex_smp' must not hide a varying (sokol-shdc fails too)
+    T_EQ_CSTR(glsl_gen(
+        "@vs vs\nin vec4 position;\nout vec2 tex_smp;\nvoid main() { gl_Position = position; tex_smp = position.xy; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\nin vec2 tex_smp;\nout vec4 frag_color;\n"
+        "void main() { frag_color = texture(sampler2D(tex, smp), tex_smp); }\n@end\n" PROG_TAIL, _SKCC_SLANG_GLSL430),
+        "the combined texture-sampler name 'tex_smp' (texture 'tex', sampler 'smp') is already the name of another variable");
+}
+
 void suite_back_glsl(void) {
     RUN(glsl_texcube_410);
     RUN(glsl_double_negate);
@@ -377,6 +424,9 @@ void suite_back_glsl(void) {
     RUN(glsl_names);
     RUN(glsl_shared_operand);
     RUN(glsl_member_names);
+    RUN(glsl_vertex_shadow_lookups);
+    RUN(glsl_readonly_images);
+    RUN(glsl_combined_name_collision);
 }
 
 // unity build: macros are local to this file

@@ -245,8 +245,8 @@ TEST(textgen_literals) {
     const _skcc_spv_inst_t* u32 = _skcc_spv_def(&m, _skcc_spv_type_int(&m, false));
     init_tg(&g, &m, &sb, &d);
     g.opts.target = "test";
-    static const _skcc_tg_lits_t c_like = { "", "", "(-2147483647 - 1)", "asfloat", false };
-    static const _skcc_tg_lits_t wgsl = { "f", "i", "i32(-2147483648)", "bitcast<f32>", false };
+    static const _skcc_tg_lits_t c_like = { "", "", "(-2147483647 - 1)", "asfloat", false, NULL, false };
+    static const _skcc_tg_lits_t wgsl = { "f", "i", "i32(-2147483648)", "bitcast<f32>", false, NULL, false };
     float one = 1.5f, nan_v = NAN;
     uint32_t w;
     memcpy(&w, &one, 4);

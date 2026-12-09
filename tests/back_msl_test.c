@@ -252,6 +252,84 @@ TEST(msl_discard_return) {
     T_ASSERT(pipe_src_valid(&tp));
 }
 
+TEST(msl_io_matrix_array) {
+    // sokol-shdc flattens matrix vertex inputs and array and matrix varyings, skcc does not
+    const char* vs_in =
+        "@vs vs\nin vec4 position;\nin mat4 inst_xform;\nvoid main() { gl_Position = inst_xform * position; }\n@end\n" TRIVIAL_FS PROG_TAIL;
+    T_EQ_CSTR(msl_gen(vs_in, _SKCC_SLANG_BIT(MAC)), "a matrix or array vertex input is not supported by metal_macos");
+    const char* varying =
+        "@vs vs\nin vec4 position;\nout vec4 arr[2];\nvoid main() { gl_Position = position; arr[0] = position; arr[1] = position; }\n@end\n"
+        "@fs fs\nin vec4 arr[2];\nout vec4 c;\nvoid main() { c = arr[0] + arr[1]; }\n@end\n" PROG_TAIL;
+    T_EQ_CSTR(msl_gen(varying, _SKCC_SLANG_BIT(MAC)), "a matrix or array varying is not supported by metal_macos");
+}
+
+TEST(msl_depth_textures) {
+    // non-comparison lookups of depth textures return a scalar, the GLSL result is a vec4
+    T_EQ_CSTR(msl_gen(
+        "@vs vs\nin vec4 position;\nout vec2 uv;\nvoid main() { gl_Position = position; uv = position.xy; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D dtex;\nlayout(binding=0) uniform sampler smp;\nlayout(binding=1) uniform sampler cmp;\n"
+        "in vec2 uv;\nout vec4 frag_color;\n"
+        "void main() { frag_color = texture(sampler2D(dtex, smp), uv) + textureLod(sampler2D(dtex, smp), uv, 0.0) + texelFetch(sampler2D(dtex, smp), ivec2(uv), 0)\n"
+        "    + textureGather(sampler2D(dtex, smp), uv) + texture(sampler2DShadow(dtex, cmp), vec3(uv, 0.5)); }\n@end\n" PROG_TAIL,
+        _SKCC_SLANG_BIT(MAC) | _SKCC_SLANG_BIT(IOS)), "");
+    T_SRC_HAS(MAC, "fs", "depth2d<float> dtex [[texture(0)]]");
+    T_SRC_HAS(MAC, "fs", "float4(dtex.sample(smp, in.uv))");
+    T_SRC_HAS(MAC, "fs", "float4(dtex.sample(smp, in.uv, level(0.0)))");
+    T_SRC_HAS(MAC, "fs", "float4(dtex.read(uint2(int2(in.uv)), 0u))");
+    T_SRC_HAS(MAC, "fs", "dtex.gather(smp, in.uv, int2(0))");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(msl_shadow_lookups) {
+    // macOS MSL before 2.3: sample_compare takes no bias or gradient, only a literal level(0)
+    const char* src =
+        "@vs vs\nin vec4 position;\nout vec2 uv;\nvoid main() { gl_Position = position; uv = position.xy; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D dtex;\nlayout(binding=0) uniform sampler cmp;\nin vec2 uv;\nout vec4 frag_color;\n"
+        "void main() { float s = textureLod(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), 0.0);\n%s    frag_color = vec4(s); }\n@end\n" PROG_TAIL;
+    T_EQ_CSTR(msl_gen(_skcc_str_fmt(t_arena(), src, "").ptr, _SKCC_SLANG_BIT(MAC)), "");
+    T_SRC_HAS(MAC, "fs", "dtex.sample_compare(cmp, _");
+    T_SRC_HAS(MAC, "fs", ", level(0.0))");
+    T_ASSERT(pipe_src_valid(&tp));
+    const char* grad = "    s += textureGrad(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), vec2(0.1), vec2(0.2));\n";
+    T_EQ_CSTR(msl_gen(_skcc_str_fmt(t_arena(), src, grad).ptr, _SKCC_SLANG_BIT(MAC)), "a shadow texture lookup with gradients is not supported by metal_macos");
+    T_EQ_CSTR(msl_gen(_skcc_str_fmt(t_arena(), src, grad).ptr, _SKCC_SLANG_BIT(IOS)), "");
+    T_SRC_HAS(IOS, "fs", "gradient2d(");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(msl_scalar_geometric) {
+    // MSL has no geometric functions on scalars
+    T_EQ_CSTR(msl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\n"
+        "void main() { float x = position.x, y = position.y, z = position.z;\n"
+        "    col = vec4(length(x) + distance(x, y) + normalize(x), reflect(x, y), refract(x, y, z), faceforward(x, y, z)); gl_Position = position; }\n@end\n"
+        "@fs fs\nin vec4 col;\nout vec4 frag_color;\nvoid main() { frag_color = col; }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
+    T_SRC_HAS(MAC, "vs", "abs(_");
+    T_SRC_HAS(MAC, "vs", "sign(_");
+    T_SRC_HAS_NOT(MAC, "vs", "length(");
+    T_SRC_HAS_NOT(MAC, "vs", "normalize(");
+    T_SRC_HAS_NOT(MAC, "vs", "reflect(");
+    T_SRC_HAS_NOT(MAC, "vs", "refract(");
+    T_SRC_HAS_NOT(MAC, "vs", "faceforward(");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+TEST(msl_reserved_names) {
+    // Metal macros and keywords as variable and resource names
+    T_EQ_CSTR(msl_gen(
+        "@vs vs\nin vec4 position;\nout vec4 col;\n"
+        "void main() { float FLT_MAX = position.x; float M_PI_F = position.y; float NAN = position.z;\n"
+        "    for (int i = 0; i < int(position.w); i++) { FLT_MAX += M_PI_F; NAN *= FLT_MAX; }\n"
+        "    col = vec4(FLT_MAX, M_PI_F, NAN, 1.0); gl_Position = position; }\n@end\n"
+        "@fs fs\nlayout(binding=0) uniform texture2D device;\nlayout(binding=0) uniform sampler level;\nin vec4 col;\nout vec4 frag_color;\n"
+        "void main() { frag_color = col * textureLod(sampler2D(device, level), col.xy, 1.0); }\n@end\n" PROG_TAIL, _SKCC_SLANG_BIT(MAC)), "");
+    T_SRC_HAS(MAC, "vs", "FLT_MAX_");
+    T_SRC_HAS(MAC, "vs", "M_PI_F_");
+    T_SRC_HAS(MAC, "vs", "NAN_");
+    T_SRC_HAS(MAC, "fs", "texture2d<float> device_ [[texture(0)]], sampler level_ [[sampler(0)]]");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
 void suite_back_msl(void) {
     RUN(msl_texcube);
     RUN(msl_packed_layout);
@@ -264,6 +342,11 @@ void suite_back_msl(void) {
     RUN(msl_functions);
     RUN(msl_dual_source);
     RUN(msl_discard_return);
+    RUN(msl_io_matrix_array);
+    RUN(msl_depth_textures);
+    RUN(msl_shadow_lookups);
+    RUN(msl_scalar_geometric);
+    RUN(msl_reserved_names);
 }
 
 // unity build: macros are local to this file

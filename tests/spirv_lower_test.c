@@ -509,6 +509,25 @@ TEST(lower_capabilities) {
     T_ASSERT(clip && f64);
 }
 
+// "const float tbl[n] = float[](1.0, ...)" in a fragment shader
+static const char* lower_big_array(int n) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_printf(&sb, "layout(location=0) out vec4 c;\nlayout(binding=0) uniform P { int k; };\nconst float tbl[%d] = float[](", n);
+    for (int i = 0; i < n; i++) {
+        _skcc_sb_printf(&sb, "%s1.0", (i > 0) ? "," : "");
+    }
+    _skcc_sb_printf(&sb, "%s", ");\nvoid main() { c = vec4(tbl[k]); }\n");
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
+TEST(lower_instruction_size) {
+    // SPIR-V instructions have at most 65535 words
+    LOWER(_SKCC_STAGE_FS, lower_big_array(65532));
+    T_EQ_CSTR(lower(_SKCC_STAGE_FS, lower_big_array(65533)), "an array or struct value has too many elements (SPIR-V limit: 65532)");
+    T_EQ_INT(diag.num_errors, 1);
+}
+
 void suite_spirv_lower(void) {
     RUN(lower_entry_point);
     RUN(lower_workgroup_size_spec);
@@ -527,6 +546,7 @@ void suite_spirv_lower(void) {
     RUN(lower_globals);
     RUN(lower_lvalues);
     RUN(lower_capabilities);
+    RUN(lower_instruction_size);
 }
 
 // unity build: macros are local to this file
