@@ -11,13 +11,13 @@ without dependencies. It is a minimal alternative to
 [sokol-shdc](https://github.com/floooh/sokol-tools), not a replacement, and
 reads the sokol-shdc input files and command line options.
 
-The compiler is a single-file library, [skcc.h](skcc.h), that you can embed
+The compiler is a single-file library, [src/skcc.h](src/skcc.h), that you can embed
 in your own program (for example to compile shaders at runtime). The
 `skcc` command line tool is built on top of it.
 
 Instead of glslang, SPIRV-Tools, SPIRV-Cross and Tint, skcc has its own GLSL
 front end, a small SPIR-V optimizer and one code writer per target language
-(about 25k lines of code in `skcc.h`, 3k in the command line tool).
+(about 25k lines of code in `src/skcc.h`, 3k in the command line tool).
 
 ## Status
 
@@ -81,7 +81,7 @@ skcc -i shader.glsl -o shader.glsl.h -l glsl410:metal_macos:hlsl5:wgsl
 
 All sokol-shdc options work, see `skcc --help`.
 
-Library (see the comment at the top of `skcc.h`):
+Library (see the comment at the top of `src/skcc.h`):
 
 ```c
 #include "sokol_gfx.h"
@@ -120,7 +120,7 @@ glslangValidator and spirv-val from the sokol-tools sources into
 ## Code
 
 ```
-skcc.h      the compiler: input tags, preprocessor, lexer, parser, type
+src/skcc.h  the compiler: input tags, preprocessor, lexer, parser, type
             checker, GLSL to SPIR-V, optimizer, reflection, bind slots,
             GLSL/HLSL/MSL/WGSL/SPIR-V writers, public API
 src/driver  command line, pipeline run, files, bytecode tools

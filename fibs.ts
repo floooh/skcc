@@ -23,7 +23,7 @@ export function build(b: Builder): void {
 // not compiled on their own.
 export function addTargets(b: Builder, dir: string, tests: boolean): void {
     const options = (t: TargetBuilder) => {
-        t.addIncludeDirectories([dir, `${dir}/src`]);
+        t.addIncludeDirectories([`${dir}/src`]);
         if (b.isMsvc()) {
             t.addCompileOptions(['/W4', '/std:c11', '/wd4100']);
             t.addCompileDefinitions({ _CRT_SECURE_NO_WARNINGS: '1' });
@@ -43,7 +43,7 @@ export function addTargets(b: Builder, dir: string, tests: boolean): void {
 
     b.addTarget('skcc', 'plain-exe', (t) => {
         t.setDir(dir);
-        t.addSources(['skcc.h', 'src/app/main.c']);
+        t.addSources(['src/skcc.h', 'src/app/main.c']);
         options(t);
     });
 

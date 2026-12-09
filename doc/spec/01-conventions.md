@@ -4,7 +4,7 @@ LLM maintained.
 
 ## Layout
 
-- `skcc.h` (repository root): the compiler as a single-file C library in
+- `src/skcc.h`: the compiler as a single-file C library in
   sokol/stb style. The public API is at the top, the implementation follows
   under `#ifdef SKCC_IMPL` (see `12-api.md`).
 - The implementation has one section per module, in dependency order. A
@@ -12,7 +12,7 @@ LLM maintained.
   prototypes) or `// >>> <group>/<module>.c` (code). All `.h` sections come
   first, then all `.c` sections, then the sections `job` (the pipeline) and
   `api` (the public functions). Find a section with
-  `grep -n '^// >>> ' skcc.h`.
+  `grep -n '^// >>> ' src/skcc.h`.
 - Module groups, in dependency order (a module uses only its own group and
   groups to its left): `base`, `front`, `spirv`, `opt`, `back`, then `job`
   and `api`.

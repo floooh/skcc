@@ -7,7 +7,7 @@ alternative to sokol-shdc (not a replacement).
 
 It has two parts:
 
-- `skcc.h`: the compiler as an embeddable single-file C library (sokol/stb
+- `src/skcc.h`: the compiler as an embeddable single-file C library (sokol/stb
   style). All input and output in memory: annotated GLSL in, shader source
   code (SPIR-V binary for `spirv_vk`) and reflection data out, as
   `skcc_shader_t` or, with `SKCC_SOKOL_GLUE`, as `sg_shader_desc`

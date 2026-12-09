@@ -4,7 +4,7 @@ LLM maintained. The whole project is LLM generated and LLM maintained.
 
 skcc is an experimental shader cross-compiler for sokol_gfx.h, a minimal
 alternative to sokol-shdc (not a replacement). The compiler is the
-single-file library `skcc.h` (sokol/stb style, see `doc/spec/12-api.md`);
+single-file library `src/skcc.h` (sokol/stb style, see `doc/spec/12-api.md`);
 `src/` has the sokol-shdc compatible command line tool. Read the specs in `doc/spec/` before you change code:
 start with `00-overview.md` and `01-conventions.md`, then the spec of
 the module you work on. `11-milestones.md` has the order of work and status.
@@ -13,7 +13,7 @@ the module you work on. `11-milestones.md` has the order of work and status.
 
 - Follow `doc/spec/01-conventions.md` (layout, C style, memory, errors).
 - No external dependencies. Only the C standard library.
-- `skcc.h`: one section per module (`grep -n '^// >>> ' skcc.h`), private
+- `skcc.h`: one section per module (`grep -n '^// >>> ' src/skcc.h`), private
   names with the `_skcc_` prefix, no I/O except `vsnprintf()` (ask before
   you use another I/O function). File access, the external compilers and
   the output writers stay in `src/`.

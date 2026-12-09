@@ -18,7 +18,7 @@ LLM maintained. Update the status column when a milestone changes.
 ## Notes
 
 - Each milestone keeps the tests green.
-- Code size check at each milestone (`wc -l skcc.h src/*/*.[ch]`), target in `00-overview.md`.
+- Code size check at each milestone (`wc -l src/skcc.h src/*/*.[ch]`), target in `00-overview.md`.
 - After each milestone: a medium-effort code review of `skcc.h` and `src/`. Fix the findings (with tests) before the next milestone starts.
 
 ## Milestone 7 result

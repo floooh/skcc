@@ -1,7 +1,7 @@
 #!/bin/sh
 # LLM maintained
 # Runs the clang static analyzer over the translation units: the command line
-# tool (src/app/main.c), the tests (tests/main.c) and skcc.h alone (with
+# tool (src/app/main.c), the tests (tests/main.c) and src/skcc.h alone (with
 # SKCC_SOKOL_GLUE when a sokol_gfx.h is found). Prints the warnings, exit 1
 # when there are warnings.
 # Usage: tests/analyze.sh (needs clang with --analyze, e.g. Homebrew llvm)
@@ -21,7 +21,7 @@ else
 fi
 for f in src/app/main.c tests/main.c "$OUT/header.c"; do
     # shellcheck disable=SC2086
-    "$CLANG" --analyze -std=c99 -I. -Isrc -Itests -I"$SOKOL" -DSKCC_TEST_DIR="\"$PWD/tests\"" $TEST_SOKOL \
+    "$CLANG" --analyze -std=c99 -Isrc -Itests -I"$SOKOL" -DSKCC_TEST_DIR="\"$PWD/tests\"" $TEST_SOKOL \
         -Xclang -analyzer-output=text -Xclang -analyzer-checker=$CHECKERS \
         -o /dev/null "$f" > "$OUT/$(echo "$f" | tr / _).txt" 2>&1 &
 done
