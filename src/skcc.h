@@ -79,7 +79,8 @@
 
     MEMORY AND LOGGING
     ==================
-    Provide your own allocation functions in skcc_desc_t.allocator. When an
+    Provide your own allocation functions in skcc_desc_t.allocator. The
+    memory must be aligned for any type up to 8 bytes (as malloc()). When an
     allocation fails, skcc logs a panic and calls abort().
 
     skcc_desc_t.logger.func has the signature of slog_func() in sokol_log.h.
@@ -2350,7 +2351,7 @@ struct _skcc_arena_chunk_t {
     size_t size;
     size_t used;
     size_t last;        // offset of the last allocation
-    uint8_t data[];     // header is 32 bytes, so data is 16-byte aligned
+    uint8_t data[];     // header is 32 bytes (16 on 32-bit hosts): data has the alignment of the chunk memory
 };
 
 _SKCC_PRIVATE size_t _skcc_arena_align_up(size_t v) {
@@ -2384,7 +2385,9 @@ _SKCC_PRIVATE _skcc_arena_chunk_t* _skcc_arena_new_chunk(_skcc_arena_t* a, size_
     return c;
 }
 
-// zero-initialized memory, 16-byte aligned, never returns NULL
+// zero-initialized memory, never returns NULL; sizes are rounded up to 16
+// bytes, so each allocation has the alignment of the allocator's memory (up
+// to 16; malloc() gives at least 8, skcc needs at most 8)
 _SKCC_PRIVATE void* _skcc_arena_alloc(_skcc_arena_t* a, size_t size) {
     SKCC_ASSERT(a && (a->chunk_size > 0) && (size <= _SKCC_ARENA_MAX_ALLOC));
     size = _skcc_arena_align_up(_SKCC_MAX(size, (size_t)1));
@@ -3100,19 +3103,20 @@ typedef struct {
     int64_t value;
 } _skcc_input_int_t;
 
-// decimal or hex integer in [min, max]
+// decimal or hex integer in [min, max], as sokol-shdc (std::from_chars):
+// a '-' only on a decimal value and only when allow_neg, no '+', any
+// number of leading zeros
 _SKCC_PRIVATE _skcc_input_int_t _skcc_input_parse_int_value(_skcc_str_t s, bool allow_neg, int64_t min, int64_t max) {
+    int base = 10;
     bool neg = false;
-    if (allow_neg && (s.len > 0) && (s.ptr[0] == '-')) {
+    if ((s.len >= 2) && (s.ptr[0] == '0') && ((s.ptr[1] == 'x') || (s.ptr[1] == 'X'))) {
+        base = 16;
+        s = _skcc_str_sub(s, 2, s.len - 2);
+    } else if (allow_neg && (s.len > 0) && (s.ptr[0] == '-')) {
         neg = true;
         s = _skcc_str_sub(s, 1, s.len - 1);
     }
-    int base = 10;
-    if ((s.len > 2) && (s.ptr[0] == '0') && ((s.ptr[1] == 'x') || (s.ptr[1] == 'X'))) {
-        base = 16;
-        s = _skcc_str_sub(s, 2, s.len - 2);
-    }
-    if ((s.len == 0) || (s.len > 20)) {
+    if (s.len == 0) {
         return (_skcc_input_int_t){0};
     }
     int64_t v = 0;
@@ -3192,7 +3196,7 @@ _SKCC_PRIVATE bool _skcc_input_parse_const_tag(_skcc_input_t* inp, const _skcc_i
             ok = r.ok;
             c.value = r.value;
             if (!ok) {
-                _skcc_diag_error(d, line->loc, "value of int @const '%.*s' must be a valid 32-bit integer (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
+                _skcc_diag_error(d, line->loc, "value of int @const '%.*s' must be a valid signed 32-bit integer (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
             }
             break;
         }
@@ -3201,7 +3205,7 @@ _SKCC_PRIVATE bool _skcc_input_parse_const_tag(_skcc_input_t* inp, const _skcc_i
             ok = r.ok;
             c.value = r.value;
             if (!ok) {
-                _skcc_diag_error(d, line->loc, "value of uint @const '%.*s' must be a valid 32-bit integer (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
+                _skcc_diag_error(d, line->loc, "value of uint @const '%.*s' must be a valid unsigned 32-bit integer (got '%.*s')", _SKCC_STR_ARG(c.name), _SKCC_STR_ARG(val));
             }
             break;
         }
@@ -3406,9 +3410,16 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
         if (!_skcc_input_outside_block_check(inp, line, "@header", *cur)) {
             return false;
         }
-        const char* rest = tag.ptr + tag.len;
-        _skcc_str_t text = { .ptr = rest, .len = (int)((line->text.ptr + line->text.len) - rest) };
-        _skcc_arr_push(inp->arena, &inp->headers, _skcc_str_trim(text));
+        // the words joined with single spaces (as sokol-shdc)
+        _skcc_strbuf_t sb;
+        _skcc_sb_init(&sb, inp->arena);
+        for (int i = 1; i < n; i++) {
+            if (i > 1) {
+                _skcc_sb_putc(&sb, ' ');
+            }
+            _skcc_sb_put(&sb, toks[i]);
+        }
+        _skcc_arr_push(inp->arena, &inp->headers, _skcc_sb_str(&sb));
     } else if (_skcc_str_eq_cstr(tag, "@block") || _skcc_str_eq_cstr(tag, "@vs") || _skcc_str_eq_cstr(tag, "@fs") || _skcc_str_eq_cstr(tag, "@cs")) {
         _skcc_snippet_kind_t kind = _skcc_str_eq_cstr(tag, "@block") ? _SKCC_SNIPPET_BLOCK : _skcc_str_eq_cstr(tag, "@vs") ? _SKCC_SNIPPET_VS : _skcc_str_eq_cstr(tag, "@fs") ? _SKCC_SNIPPET_FS : _SKCC_SNIPPET_CS;
         int s = _skcc_input_open_snippet(inp, line, toks, n, *cur, kind);
@@ -3425,8 +3436,10 @@ _SKCC_PRIVATE bool _skcc_input_parse_line(_skcc_input_t* inp, int line_index, in
             _skcc_diag_error(d, line->loc, "@include_block must be inside a @block, @vs or @fs block.");
             return false;
         }
+        // any closed snippet (@block, @vs, @fs, @cs), as sokol-shdc; the
+        // open snippet (itself) is not closed
         int src = _skcc_input_find_snippet(inp, toks[1]);
-        if ((src < 0) || (inp->snippets.items[src].kind != _SKCC_SNIPPET_BLOCK) || !inp->snippets.items[src].closed) {
+        if ((src < 0) || !inp->snippets.items[src].closed) {
             _skcc_diag_error(d, line->loc, "@block '%.*s' not found for including.", _SKCC_STR_ARG(toks[1]));
             return false;
         }
@@ -4017,6 +4030,7 @@ typedef struct {
     struct {
         _skcc_pp_cond_t items[_SKCC_PP_MAX_COND_DEPTH];
         int len;
+        int overflow;   // conditionals above the max depth (inactive, after the error)
     } conds;
 } _skcc_pp_t;
 
@@ -4047,6 +4061,9 @@ _SKCC_PRIVATE int _skcc_pp_find_macro(const _skcc_pp_t* pp, _skcc_str_t name) {
 
 _SKCC_PRIVATE bool _skcc_pp_is_active(const _skcc_pp_t* pp) {
     SKCC_ASSERT(pp->conds.len >= 0);
+    if (pp->conds.overflow > 0) {
+        return false;
+    }
     return (pp->conds.len == 0) || pp->conds.items[pp->conds.len - 1].active;
 }
 
@@ -4374,6 +4391,11 @@ _SKCC_PRIVATE _skcc_pp_range_t _skcc_pp_line_range(_skcc_pp_t* pp) {
     }
     r.len = f->pos - r.start;
     return r;
+}
+
+// for 'defined', #ifdef and #ifndef: __LINE__ and __FILE__ are macros
+_SKCC_PRIVATE bool _skcc_pp_is_defined(const _skcc_pp_t* pp, _skcc_str_t name) {
+    return (_skcc_pp_find_macro(pp, name) >= 0) || _skcc_str_eq_cstr(name, "__LINE__") || _skcc_str_eq_cstr(name, "__FILE__");
 }
 
 _SKCC_PRIVATE bool _skcc_pp_is_predefined(const _skcc_pp_t* pp, _skcc_str_t name) {
@@ -4708,7 +4730,7 @@ _SKCC_PRIVATE _skcc_pp_value_t _skcc_pp_eval_cond(_skcc_pp_t* pp, const _skcc_to
                 _skcc_diag_error(pp->d, loc, "invalid use of 'defined'");
                 return (_skcc_pp_value_t){0};
             }
-            bool def = (_skcc_pp_find_macro(pp, toks[k].text) >= 0) || _skcc_str_eq_cstr(toks[k].text, "__LINE__") || _skcc_str_eq_cstr(toks[k].text, "__FILE__");
+            bool def = _skcc_pp_is_defined(pp, toks[k].text);
             _skcc_arr_push(pp->a, &pre, _skcc_pp_make_tok(_SKCC_TOK_INT_LIT, def ? _SKCC_STR("1") : _SKCC_STR("0"), toks[i].loc));
             i = paren ? (k + 1) : k;
         } else {
@@ -4777,9 +4799,8 @@ _SKCC_PRIVATE bool _skcc_pp_handle_extension(_skcc_pp_t* pp, const _skcc_token_t
         _skcc_diag_error(pp->d, loc, "extension '%.*s' is not supported", _SKCC_STR_ARG(ext));
         return false;
     }
-    if (enable || _skcc_str_eq_cstr(behavior, "warn")) {
-        _skcc_diag_warning(pp->d, loc, "extension '%.*s' is not supported, ignored", _SKCC_STR_ARG(ext));
-    }
+    // enable, warn and disable: a warning, as glslang
+    _skcc_diag_warning(pp->d, loc, "extension '%.*s' is not supported, ignored", _SKCC_STR_ARG(ext));
     return true;
 }
 
@@ -4803,9 +4824,14 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
     _skcc_pp_cond_t* top = (pp->conds.len > 0) ? &pp->conds.items[pp->conds.len - 1] : 0;
 
     if (_skcc_str_eq_cstr(name, "if") || _skcc_str_eq_cstr(name, "ifdef") || _skcc_str_eq_cstr(name, "ifndef")) {
-        if (pp->conds.len >= _SKCC_PP_MAX_COND_DEPTH) {
-            _skcc_diag_error(pp->d, loc, "#if nesting too deep");
-            return false;
+        if ((pp->conds.overflow > 0) || (pp->conds.len >= _SKCC_PP_MAX_COND_DEPTH)) {
+            // count the level, so that its #elif, #else and #endif give no second error
+            pp->conds.overflow++;
+            if (pp->conds.overflow == 1) {
+                _skcc_diag_error(pp->d, loc, "#if nesting too deep");
+                return false;
+            }
+            return true;
         }
         _skcc_pp_cond_t c = { .parent_active = _skcc_pp_is_active(pp), .loc = loc };
         bool v = false;
@@ -4822,9 +4848,12 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
             } else {
                 if ((num_args != 1) || (args[0].kind != _SKCC_TOK_IDENT)) {
                     _skcc_diag_error(pp->d, loc, "#%.*s needs one macro name", _SKCC_STR_ARG(name));
+                    // skip all branches, as for a bad #if expression
+                    c.taken = true;
+                    pp->conds.items[pp->conds.len++] = c;
                     return false;
                 }
-                v = _skcc_pp_find_macro(pp, args[0].text) >= 0;
+                v = _skcc_pp_is_defined(pp, args[0].text);
                 if (_skcc_str_eq_cstr(name, "ifndef")) {
                     v = !v;
                 }
@@ -4833,6 +4862,13 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
         c.active = c.parent_active && v;
         c.taken = c.active;
         pp->conds.items[pp->conds.len++] = c;
+        return true;
+    }
+    if (pp->conds.overflow > 0) {
+        // inside a conditional above the max depth
+        if (_skcc_str_eq_cstr(name, "endif")) {
+            pp->conds.overflow--;
+        }
         return true;
     }
     if (_skcc_str_eq_cstr(name, "elif")) {
@@ -4844,6 +4880,9 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
         if (top->parent_active && !top->taken) {
             _skcc_pp_value_t cond = _skcc_pp_eval_cond(pp, args, num_args, loc);
             if (!cond.ok) {
+                // skip the other branches too
+                top->active = false;
+                top->taken = true;
                 return false;
             }
             v = (cond.value != 0);
@@ -8364,6 +8403,11 @@ _SKCC_PRIVATE _skcc_sema_int_lit_t _skcc_sema_parse_int_lit(_skcc_sema_ctx_t* c,
     if ((t.len > 1) && (t.ptr[0] == '0') && ((t.ptr[1] == 'x') || (t.ptr[1] == 'X'))) {
         base = 16;
         i = 2;
+        if (t.len == 2) {
+            // as glslang ("bad digit in hexadecimal literal")
+            _skcc_sema_error(c, n->loc, "hexadecimal literal '%s' has no digits", _skcc_sema_cname(c, n->text));
+            return (_skcc_sema_int_lit_t){0};
+        }
     } else if ((t.len > 1) && (t.ptr[0] == '0')) {
         base = 8;
         i = 1;
@@ -8747,6 +8791,27 @@ _SKCC_PRIVATE bool _skcc_sema_is_interp_qual(uint32_t q) {
 #define _SKCC_SEMA_MEMORY_QUALS (_SKCC_QUAL_READONLY | _SKCC_QUAL_WRITEONLY | _SKCC_QUAL_COHERENT | _SKCC_QUAL_VOLATILE | _SKCC_QUAL_RESTRICT)
 #define _SKCC_SEMA_PRECISION_QUALS (_SKCC_QUAL_HIGHP | _SKCC_QUAL_MEDIUMP | _SKCC_QUAL_LOWP)
 
+// as glslang: precision qualifiers only on float, int, uint and opaque types
+// (also vectors, matrices and arrays of them)
+_SKCC_PRIVATE bool _skcc_sema_check_precision(_skcc_sema_ctx_t* c, _skcc_src_loc_t loc, uint32_t q, const _skcc_type_t* t) {
+    if (!(q & _SKCC_SEMA_PRECISION_QUALS)) {
+        return true;
+    }
+    const _skcc_type_t* e = t;
+    while (e->kind == _SKCC_TYPE_ARRAY) {
+        e = e->elem;
+    }
+    bool ok = _skcc_types_is_opaque(e);
+    if ((e->kind <= _SKCC_TYPE_MATRIX) && (e->kind != _SKCC_TYPE_VOID)) {
+        _skcc_type_kind_t k = _skcc_types_base(e);
+        ok = (k == _SKCC_TYPE_FLOAT) || (k == _SKCC_TYPE_INT) || (k == _SKCC_TYPE_UINT);
+    }
+    if (!ok) {
+        _skcc_sema_error(c, loc, "type '%s' can't have a precision qualifier", _skcc_sema_tname(c, t));
+    }
+    return ok;
+}
+
 _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_declare_struct(_skcc_sema_ctx_t* c, _skcc_ast_node_t* n) {
     if (n->ty) {
         return n->ty;   // anonymous struct shared by several declarators
@@ -8776,6 +8841,8 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_declare_struct(_skcc_sema_ctx_t* c,
         }
         if (mt->kind == _SKCC_TYPE_VOID) {
             _skcc_sema_error(c, m->loc, "struct member '%s' can't be void", _skcc_sema_cname(c, m->name));
+            ok = false;
+        } else if (!_skcc_sema_check_precision(c, m->loc, m->quals.flags, mt)) {
             ok = false;
         } else if (_skcc_types_contains_opaque(mt)) {
             _skcc_sema_error(c, m->loc, "opaque types in structs are not supported ('%s')", _skcc_sema_cname(c, m->name));
@@ -9780,17 +9847,17 @@ _SKCC_PRIVATE _skcc_const_val_t* _skcc_sema_fold_builtin(_skcc_sema_ctx_t* c, _s
     return cv;
 }
 
-// collect user functions with a name (global scope)
-_SKCC_PRIVATE int _skcc_sema_user_funcs(_skcc_sema_ctx_t* c, _skcc_str_t name, _skcc_sym_t** out, int max) {
-    int n = 0;
+// collect user functions with a name (global scope), no limit
+_SKCC_PRIVATE _skcc_sym_list_t _skcc_sema_user_funcs(_skcc_sema_ctx_t* c, _skcc_str_t name) {
+    _skcc_sym_list_t res = {0};
     int end = (c->scopes.len > 1) ? c->scopes.items[1] : c->names.len;
-    for (int i = 0; (i < end) && (n < max); i++) {
+    for (int i = 0; i < end; i++) {
         _skcc_sym_t* s = c->names.items[i].sym;
         if ((s->kind == _SKCC_SYM_FUNC) && _skcc_str_eq(s->name, name)) {
-            out[n++] = s;
+            _skcc_arr_push(c->a, &res, s);
         }
     }
-    return n;
+    return res;
 }
 
 _SKCC_PRIVATE void _skcc_sema_add_unique(_skcc_arena_t* a, _skcc_sym_list_t* l, _skcc_sym_t* s) {
@@ -10332,8 +10399,9 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_call(_skcc_sema_ctx_t* c, _sk
         _skcc_sema_error(c, n->loc, "'%s' is not a function", _skcc_sema_cname(c, n->name));
         return 0;
     }
-    _skcc_sym_t* funcs[64];
-    int num_funcs = _skcc_sema_user_funcs(c, n->name, funcs, _SKCC_COUNTOF(funcs));
+    _skcc_sym_list_t ufuncs = _skcc_sema_user_funcs(c, n->name);
+    _skcc_sym_t** funcs = ufuncs.items;
+    int num_funcs = ufuncs.len;
     const _skcc_builtin_sig_arr_t* sigs = _skcc_builtins_lookup(&c->s->builtins, n->name);
     if ((num_funcs == 0) && !sigs) {
         _skcc_sema_error(c, n->loc, "no function '%s'", _skcc_sema_cname(c, n->name));
@@ -10476,6 +10544,15 @@ _SKCC_PRIVATE const _skcc_type_t* _skcc_sema_check_expr(_skcc_sema_ctx_t* c, _sk
 
 // check all layout entries for a context, evaluate the values;
 // image: the image type for format qualifiers (or NULL)
+_SKCC_PRIVATE bool _skcc_sema_layout_has(const _skcc_ast_quals_t* q, const char* name) {
+    for (int i = 0; i < q->layout.len; i++) {
+        if (_skcc_sema_ieq(q->layout.items[i].name, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 _SKCC_PRIVATE bool _skcc_sema_check_layout(_skcc_sema_ctx_t* c, _skcc_ast_quals_t* q, _skcc_sema_layout_ctx_t lc, const _skcc_type_t* image) {
     bool ok = true;
     for (int i = 0; i < q->layout.len; i++) {
@@ -10534,6 +10611,14 @@ _SKCC_PRIVATE bool _skcc_sema_check_layout(_skcc_sema_ctx_t* c, _skcc_ast_quals_
             }
         }
     }
+    // as glslang: component and index only with a location in the same layout
+    for (int i = 0; ok && (i < q->layout.len); i++) {
+        const _skcc_ast_layout_t* l = &q->layout.items[i];
+        if ((_skcc_sema_ieq(l->name, "component") || _skcc_sema_ieq(l->name, "index")) && !_skcc_sema_layout_has(q, "location")) {
+            _skcc_sema_error(c, l->loc, "layout qualifier '%s' needs 'location'", _skcc_sema_cname(c, l->name));
+            ok = false;
+        }
+    }
     return ok;
 }
 
@@ -10550,15 +10635,6 @@ _SKCC_PRIVATE int _skcc_sema_layout_int(const _skcc_ast_quals_t* q, const char* 
         }
     }
     return v;
-}
-
-_SKCC_PRIVATE bool _skcc_sema_layout_has(const _skcc_ast_quals_t* q, const char* name) {
-    for (int i = 0; i < q->layout.len; i++) {
-        if (_skcc_sema_ieq(q->layout.items[i].name, name)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 // layout values of a variable or block
@@ -10640,9 +10716,10 @@ _SKCC_PRIVATE bool _skcc_sema_check_io_type(_skcc_sema_ctx_t* c, _skcc_src_loc_t
             return false;
         }
     }
-    if ((vs_in || fs_out) && (_skcc_sema_is_interp_qual(q) || (q & _SKCC_QUAL_INVARIANT))) {
-        _skcc_sema_error(c, loc, "qualifier '%s' can't be used on %s", _skcc_sema_first_qual_name(q & (_SKCC_QUAL_FLAT | _SKCC_QUAL_SMOOTH | _SKCC_QUAL_NOPERSPECTIVE | _SKCC_QUAL_CENTROID | _SKCC_QUAL_SAMPLE | _SKCC_QUAL_INVARIANT)),
-            vs_in ? "vertex shader inputs" : "fragment shader outputs");
+    // invariant on fragment shader outputs is allowed (as glslang)
+    if ((vs_in || fs_out) && (_skcc_sema_is_interp_qual(q) || (vs_in && (q & _SKCC_QUAL_INVARIANT)))) {
+        uint32_t bad = _SKCC_QUAL_FLAT | _SKCC_QUAL_SMOOTH | _SKCC_QUAL_NOPERSPECTIVE | _SKCC_QUAL_CENTROID | _SKCC_QUAL_SAMPLE | (vs_in ? _SKCC_QUAL_INVARIANT : 0);
+        _skcc_sema_error(c, loc, "qualifier '%s' can't be used on %s", _skcc_sema_first_qual_name(q & bad), vs_in ? "vertex shader inputs" : "fragment shader outputs");
         return false;
     }
     if ((stage == _SKCC_STAGE_FS) && (st == _SKCC_STORAGE_IN) && !(q & _SKCC_QUAL_FLAT) &&
@@ -10706,7 +10783,7 @@ _SKCC_PRIVATE void _skcc_sema_redeclare_builtin(_skcc_sema_ctx_t* c, _skcc_ast_n
             return;
         }
     } else if (_skcc_str_eq_cstr(n->name, "gl_FragDepth")) {
-        ok = (_skcc_sema_storage_of(q) == _SKCC_STORAGE_OUT) && (t == s->type) && _skcc_sema_check_layout(c, &n->quals, _SKCC_SEMA_LC_FRAG_DEPTH, 0);
+        ok = (_skcc_sema_storage_of(q) == _SKCC_STORAGE_OUT) && (t == s->type) && _skcc_sema_check_layout(c, &n->quals, _SKCC_SEMA_LC_FRAG_DEPTH, 0) && !n->a;
         static const char* modes[] = { "depth_any", "depth_greater", "depth_less", "depth_unchanged" };
         for (int i = 0; ok && (i < 4); i++) {
             if (_skcc_sema_layout_has(&n->quals, modes[i])) {
@@ -10714,7 +10791,7 @@ _SKCC_PRIVATE void _skcc_sema_redeclare_builtin(_skcc_sema_ctx_t* c, _skcc_ast_n
             }
         }
     } else if (_skcc_str_eq_cstr(n->name, "gl_FragCoord")) {
-        ok = (_skcc_sema_storage_of(q) == _SKCC_STORAGE_IN) && (t == s->type) && _skcc_sema_check_layout(c, &n->quals, _SKCC_SEMA_LC_FRAG_COORD, 0);
+        ok = (_skcc_sema_storage_of(q) == _SKCC_STORAGE_IN) && (t == s->type) && _skcc_sema_check_layout(c, &n->quals, _SKCC_SEMA_LC_FRAG_COORD, 0) && !n->a;
         if (ok && _skcc_sema_layout_has(&n->quals, "pixel_center_integer")) {
             _skcc_sema_error(c, n->loc, "pixel_center_integer is not supported in Vulkan GLSL");
             return;
@@ -10772,6 +10849,8 @@ _SKCC_PRIVATE void _skcc_sema_declare_var(_skcc_sema_ctx_t* c, _skcc_ast_node_t*
     bool ok = true;
     if (t->kind == _SKCC_TYPE_VOID) {
         _skcc_sema_error(c, n->loc, "variable '%s' can't be void", _skcc_sema_cname(c, n->name));
+        ok = false;
+    } else if (!_skcc_sema_check_precision(c, n->loc, q, t)) {
         ok = false;
     }
     if (!global) {
@@ -11022,6 +11101,9 @@ _SKCC_PRIVATE void _skcc_sema_declare_block(_skcc_sema_ctx_t* c, _skcc_ast_node_
             _skcc_sema_error(c, m->loc, "block member '%s' can't have type '%s'", _skcc_sema_cname(c, m->name), _skcc_sema_tname(c, mt));
             return;
         }
+        if (!_skcc_sema_check_precision(c, m->loc, mq, mt)) {
+            return;
+        }
         if (mq & _skcc_sema_storage_quals & ~q) {
             _skcc_sema_error(c, m->loc, "block member '%s' has another storage qualifier than its block", _skcc_sema_cname(c, m->name));
             return;
@@ -11196,6 +11278,9 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         _skcc_sema_error(c, n->loc, "functions can't return '%s'", _skcc_sema_tname(c, ret));
         return;
     }
+    if (!_skcc_sema_check_precision(c, n->loc, n->quals.flags, ret)) {
+        return;
+    }
     int np = n->list.len;
     const _skcc_type_t** params = _SKCC_ARENA_NEW_N(c->a, const _skcc_type_t*, np + 1);
     uint32_t* pquals = _SKCC_ARENA_NEW_N(c->a, uint32_t, np + 1);
@@ -11209,6 +11294,9 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         p->ty = t;
         if (t->kind == _SKCC_TYPE_VOID) {
             _skcc_sema_error(c, p->loc, "parameters can't be void");
+            return;
+        }
+        if (!_skcc_sema_check_precision(c, p->loc, q, t)) {
             return;
         }
         if (_skcc_sema_count_bits(q & (_SKCC_QUAL_IN | _SKCC_QUAL_OUT | _SKCC_QUAL_INOUT)) > 1) {
@@ -11251,8 +11339,9 @@ _SKCC_PRIVATE void _skcc_sema_declare_function(_skcc_sema_ctx_t* c, _skcc_ast_no
         return;
     }
     // earlier declaration of the same function
-    _skcc_sym_t* funcs[64];
-    int num = _skcc_sema_user_funcs(c, n->name, funcs, _SKCC_COUNTOF(funcs));
+    _skcc_sym_list_t ufuncs = _skcc_sema_user_funcs(c, n->name);
+    _skcc_sym_t** funcs = ufuncs.items;
+    int num = ufuncs.len;
     _skcc_sym_t* f = 0;
     for (int i = 0; i < num; i++) {
         if (_skcc_sema_same_params(funcs[i], params, np)) {
@@ -15935,7 +16024,7 @@ _SKCC_PRIVATE _skcc_src_loc_t _skcc_reflect_resource_loc(const _skcc_reflect_rc_
 }
 
 // the binding of a resource as written in the shader, -1 when missing
-_SKCC_PRIVATE int _skcc_reflect_declared_binding(const _skcc_reflect_rc_t* c, _skcc_str_t name, bool is_block) {
+_SKCC_PRIVATE int _skcc_reflect_declared_binding(_skcc_reflect_rc_t* c, _skcc_str_t name, bool is_block) {
     for (int i = 0; i < c->sema->globals.len; i++) {
         const _skcc_sym_t* s = c->sema->globals.items[i];
         const _skcc_type_t* t = s->type;
@@ -15946,11 +16035,10 @@ _SKCC_PRIVATE int _skcc_reflect_declared_binding(const _skcc_reflect_rc_t* c, _s
         if ((block == is_block) && _skcc_str_eq(block ? t->name : s->name, name)) {
             if (s->layout.binding < 0) {
                 // same message and place as glslang in sokol-shdc
-                _skcc_reflect_rc_t* mc = (_skcc_reflect_rc_t*)c;
                 _skcc_src_loc_t loc = s->loc;
                 loc.col = 0;
-                _skcc_diag_error(mc->d, loc, "'binding' : %s", block ? "uniform/buffer blocks require layout(binding=X)" : "sampler/texture/image requires layout(binding=X)");
-                mc->ok = false;
+                _skcc_diag_error(c->d, loc, "'binding' : %s", block ? "uniform/buffer blocks require layout(binding=X)" : "sampler/texture/image requires layout(binding=X)");
+                c->ok = false;
             }
             return s->layout.binding;
         }
@@ -16328,7 +16416,7 @@ _SKCC_PRIVATE _skcc_refl_programs_res_t _skcc_refl_programs(_skcc_arena_t* a, _s
 // --- lookups and names ---
 
 #define _SKCC_REFLECT_FIND_BY_VAR(fn, T, field)                                      \
-    const T* fn(const _skcc_refl_bindings_t* b, uint32_t var) {              \
+    _SKCC_PRIVATE const T* fn(const _skcc_refl_bindings_t* b, uint32_t var) {              \
         for (int i = 0; i < b->field.len; i++) {                       \
             if ((var != 0) && (b->field.items[i].var == var)) {       \
                 return &b->field.items[i];                             \
@@ -16684,8 +16772,9 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                         }
                     }
                 }
-                _skcc_refl_pair_t* p = (_skcc_refl_pair_t*)_skcc_refl_find_pair(b, tv, sv);
-                if (!p) {
+                const _skcc_refl_pair_t* found = _skcc_refl_find_pair(b, tv, sv);
+                int pi = found ? (int)(found - b->pairs.items) : b->pairs.len;
+                if (!found) {
                     _skcc_refl_pair_t np = {
                         .stage = out.stage,
                         .slot = b->pairs.len,
@@ -16696,12 +16785,12 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                         .smp_var = sv,
                     };
                     _skcc_arr_push(a, &b->pairs, np);
-                    p = &b->pairs.items[b->pairs.len - 1];
                 }
                 if (shadow) {
-                    p->shadow = true;
-                    ((_skcc_refl_texture_t*)tx)->sample_type = _SKCC_SAMPLE_TYPE_DEPTH;
-                    ((_skcc_refl_sampler_t*)sm)->type = _SKCC_SAMPLER_TYPE_COMPARISON;
+                    // the lookups return const pointers into b: write through the index
+                    b->pairs.items[pi].shadow = true;
+                    b->textures.items[tx - b->textures.items].sample_type = _SKCC_SAMPLE_TYPE_DEPTH;
+                    b->samplers.items[sm - b->samplers.items].type = _SKCC_SAMPLER_TYPE_COMPARISON;
                 }
             }
         }
@@ -26940,9 +27029,10 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
         };
     }
     if (too_many) {
+        // no source location: the path is "<skcc>", as for all such messages
         _skcc.res.messages[_skcc.res.num_messages - 1] = (skcc_message_t){
             .type = SKCC_MESSAGETYPE_ERROR,
-            .path = _skcc_cstr(job->desc.path),
+            .path = _skcc_cstr(_skcc_diag_file_path(&job->diag, _SKCC_DIAG_FILE_SKCC)),
             .text = _skcc_cstr(_skcc_str_fmt(&job->arena, "too many errors (%d), only the first %d are listed", job->diag.num_errors, _SKCC_DIAG_MAX_ERRORS)),
         };
     }

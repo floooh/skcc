@@ -106,7 +106,9 @@ The front end and optimizer keep these rules. Backends assert them.
 - Types and constants are unique: the builder returns the existing id for
   an equal type or constant (lookup by linear search or a small hash).
 - `spv_write()` makes the binary word stream. `spv_read()` parses a binary
-  stream (for tests and for `--spirv-in` debugging), only for the skcc subset.
+  stream, only for the skcc subset: the command line tool reads the
+  `spirv_vk` binary back for the SPIR-V text listing in its output
+  (`src/out/out.c`), and the tests use it.
 - `spv_dump()` writes a text listing similar to `spirv-dis` for tests and
   debugging.
 - String operands (`OpName`, `OpMemberName`, `OpEntryPoint`,

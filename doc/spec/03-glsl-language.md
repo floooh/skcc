@@ -62,10 +62,11 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
 - `#extension name : behavior` (`require`, `enable`, `warn`, `disable`;
   `all` only with `warn` or `disable`): extensions that are core in 4.50 are
   accepted without a message. An unknown extension with `require` is an
-  error, with other behaviors a warning.
+  error, with `enable`, `warn` and `disable` a warning (as glslang).
 - Predefined macros: `__LINE__`, `__FILE__`, `__VERSION__` (450),
   `GL_core_profile` (1), `VULKAN` (100), and `<extension> 1` for each core
-  4.50 extension in the list in `front/pp.c`.
+  4.50 extension in the list in `front/pp.c`. All are defined for
+  `defined`, `#ifdef` and `#ifndef` (also `__LINE__` and `__FILE__`, as in C).
 - Macro names starting with `GL_` are reserved (error). `__` in a macro name
   is allowed (glslang only warns).
 - `#if` expressions: integer arithmetic in 64 bits, as in the C preprocessor.
@@ -78,12 +79,17 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
   `#if` nesting 64 (error "#if nesting too deep"), nesting of `(`, unary
   operators and `?:` in an `#if` expression 256 (the parser limit, error
   "#if expression nesting too deep"). An error in a macro expansion is
-  reported once; a failed `#if` skips its branches up to its `#endif`.
+  reported once. A failed `#if`, `#ifdef`, `#ifndef` or `#elif` (bad
+  expression or arguments) and an `#if` above the nesting limit take no
+  branch up to the matching `#endif`, with no follow-up error.
 
 ## Lexical rules (`front/lex`)
 
 - All GLSL 4.50 tokens, literals with `u`/`U`, `f`/`F` and `lf`/`LF` suffixes,
-  decimal, octal and hex integers, line continuation.
+  decimal, octal and hex integers, line continuation. `front/sema` reads
+  the integer values: a hex literal without digits (`0x`) is an error
+  ("hexadecimal literal '0x' has no digits", glslang: "bad digit in
+  hexadecimal literal").
 - Line continuation (backslash and newline, also backslash and `\r\n`) is
   removed before tokens are made, as in glslang and C: also inside a
   token (`fl\<newline>oat` is `float`), a number and a comment (a `//`
@@ -212,7 +218,8 @@ Rules:
 - Overload resolution follows section 6.1: an exact match wins, else the
   single best match by conversion rank, else the error "ambiguous call". A
   built-in that exists only in another stage gives the error
-  "'f(...)' is not available in <stage> shaders".
+  "'f(...)' is not available in <stage> shaders". A function name can have
+  any number of overloads.
 - Built-in argument rules: texture offsets and gather components are
   constant expressions, atomic functions take a buffer or shared variable,
   `interpolateAt*` takes a fragment shader input.
@@ -242,14 +249,29 @@ Rules:
   conversions (`05-optimizer.md`).
 - Specialization constants fold with their default values (array sizes,
   `gl_WorkGroupSize`). Where the spec requires a compile-time constant
-  (case labels, `const` globals), a spec-constant expression is an error.
+  (case labels), a spec-constant expression is an error. A `const` global
+  can have a spec-constant initializer (`const int M = N*2;`, `N` a
+  specialization constant), as in glslang: `M` is a spec-constant
+  expression too, not a compile-time constant. A spec-constant index is
+  checked against the array or vector size with its default value (error
+  "index N is out of range (size M)"). glslang does not check it, but
+  sokol_gfx has no specialization, so the default is the value, and the
+  GLSL output (the spec constant is its default value there) would not
+  compile.
 - Declarations: scopes of section 4.2 (the function body shares the
   parameter scope; a loop body has no extra scope), storage and qualifier
   rules per stage, stage in/out type rules (`flat` for integer fragment
   shader inputs, no bool in/out, ...), implicitly sized arrays (the size
   comes from the largest constant index or a later redeclaration),
   redeclaration of built-ins (`gl_PerVertex`, `gl_ClipDistance`,
-  `gl_FragDepth` with a depth layout, `invariant gl_Position`).
+  `gl_FragDepth` with a depth layout, `invariant gl_Position`; a
+  redeclaration has no initializer, else "invalid redeclaration of
+  built-in 'x'"). `invariant` is allowed on vertex and fragment shader
+  outputs (as glslang), not on vertex shader inputs.
+- Precision qualifiers (`highp`, `mediump`, `lowp`) only on float, int,
+  uint and opaque types (also vectors, matrices and arrays of them), as
+  glslang: on `bool`, `double` and struct types the error is "type 'T'
+  can't have a precision qualifier". Else they have no effect.
 - Blocks: std140 for uniform blocks, std430 for buffer and push_constant
   blocks, `row_major`/`column_major`, `offset` and `align` with alignment
   and overlap checks, runtime arrays only as the last buffer member, one
@@ -262,7 +284,9 @@ Rules:
   `xfb_buffer` 14, `xfb_offset` 8190, `xfb_stride` 16382, `offset` and
   `align` 268435456 (the block size limit), `local_size_*` 2147483647
   (then the range check 1..1024, 1..64). Error "value of layout qualifier
-  'x' is too large (max N)".
+  'x' is too large (max N)". `component` and `index` need a `location` in
+  the same layout (as glslang, error "layout qualifier 'component' needs
+  'location'").
 - Size limits (`front/sema`, so that sizes and offsets fit in `int`):
   - An array size is at most 4194304 (`SEMA_MAX_ARRAY_SIZE`, error
     "array size N is too large (max 4194304)"). A type (arrays and structs
@@ -310,6 +334,11 @@ Limitations:
 - `texelFetch` and other functions on a `texture*` without a sampler (a
   glslang extension behaviour) are not supported. The GLSL 4.50 spec does
   not allow them either.
+- A write through a dynamic index into a swizzle (`v.zw[i] = 1.0`,
+  `v.zw[i]++`, `v.zw[i] += x`, `v.zw[i]` as an `out` or `inout` argument)
+  is not supported (error "this assignment target is not supported" in
+  `spirv/lower`). glslang accepts it. A constant index (`v.zw[1] = 1.0`)
+  and a read (`x = v.zw[i]`) are supported.
 - GLSL 4.60 built-ins and the noise functions are not in the built-in
   table.
 - `gl_Max*` constants take the glslang default resource values.

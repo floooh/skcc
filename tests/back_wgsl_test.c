@@ -326,6 +326,10 @@ TEST(wgsl_shadow_lookups) {
         "a shadow texture lookup with gradients is not supported by wgsl");
     T_EQ_CSTR(wgsl_gen(_skcc_str_fmt(t_arena(), src, "    s += texture(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), 1.0);\n").ptr),
         "a shadow texture lookup with a bias is not supported by wgsl");
+    T_EQ_CSTR(wgsl_gen(_skcc_str_fmt(t_arena(), src, "    s += textureLod(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), 1.0);\n").ptr),
+        "a shadow texture lookup with a LOD other than 0 is not supported by wgsl");
+    T_EQ_CSTR(wgsl_gen(_skcc_str_fmt(t_arena(), src, "    s += textureLod(sampler2DShadow(dtex, cmp), vec3(uv, 0.5), uv.x);\n").ptr),
+        "a shadow texture lookup with a LOD other than 0 is not supported by wgsl");
 }
 
 TEST(wgsl_scalar_geometric) {

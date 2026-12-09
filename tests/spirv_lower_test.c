@@ -494,6 +494,19 @@ TEST(lower_lvalues) {
         "void set(out float x) { x = 3.0; }\n"
         "void main() { float f; f.x = 2.0; set(f.x); vec4 v; v.x.x = f; v.yzw = vec3(f.xx, f); c = v; }\n");
     T_EQ_CSTR(lower(_SKCC_STAGE_FS, "void main() { float f; f.xx = vec2(1.0); }\n"), "assignment: swizzle with repeated components is not an l-value");
+    // a write through a dynamic index into a swizzle is not supported (glslang accepts it)
+    static const char* swz_dyn[] = {
+        "v.zw[i] = 1.0;",
+        "v.zw[i]++;",
+        "v.zw[i] += 1.0;",
+        "set(v.zw[i]);",
+    };
+    for (int k = 0; k < _SKCC_COUNTOF(swz_dyn); k++) {
+        _skcc_str_t src = _skcc_str_fmt(t_arena(), "layout(location=0) out vec4 c;\nlayout(location=0) flat in int i;\nvoid set(out float x) { x = 3.0; }\nvoid main() { vec4 v = vec4(0.0); %s c = v; }\n", swz_dyn[k]);
+        T_EQ_CSTR(lower(_SKCC_STAGE_FS, src.ptr), "this assignment target is not supported");
+    }
+    // a constant index is supported
+    LOWER(_SKCC_STAGE_FS, "layout(location=0) out vec4 c;\nvoid main() { vec4 v = vec4(0.0); v.zw[1] = 1.0; v.zw[0]++; c = v; }\n");
 }
 
 TEST(lower_capabilities) {

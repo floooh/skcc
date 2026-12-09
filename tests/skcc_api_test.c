@@ -217,12 +217,16 @@ TEST(api_errors) {
     // no target language
     T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = api_src }));
     T_ASSERT(api_has(skcc_message(0).text, "no target shader language"));
+    // a message without a source location has the path "<skcc>"
+    T_EQ_CSTR(_skcc_str_from_cstr(skcc_message(0).path), "<skcc>");
+    T_EQ_INT(skcc_message(0).line, 0);
     T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .source = api_src, .slangs = { .glsl410 = false } }));
     T_ASSERT(api_has(skcc_message(0).text, "no target shader language"));
     // no source
     T_ASSERT(!skcc_compile(&(skcc_compile_desc_t){ .slangs = { .glsl410 = true } }));
     T_EQ_INT(skcc_num_messages(), 1);
     T_ASSERT(api_has(skcc_message(0).text, "no source"));
+    T_EQ_CSTR(_skcc_str_from_cstr(skcc_message(0).path), "<skcc>");
 }
 
 TEST(api_too_many_errors) {
@@ -243,7 +247,7 @@ TEST(api_too_many_errors) {
     skcc_message_t last = skcc_message(50);
     T_EQ_INT(last.type, SKCC_MESSAGETYPE_ERROR);
     T_EQ_INT(last.line, 0);
-    T_EQ_CSTR(_skcc_str_from_cstr(last.path), "shader.glsl");
+    T_EQ_CSTR(_skcc_str_from_cstr(last.path), "<skcc>");
     T_ASSERT(api_has(last.text, "too many errors (60), only the first 50 are listed"));
 }
 

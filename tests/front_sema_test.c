@@ -114,6 +114,8 @@ TEST(sema_literals) {
     T_EQ_CSTR(sema_expr("", "0xFFFFFFFF"), "int = -1");
     T_EQ_CSTR(sema_expr("", "true"), "bool = true");
     T_EQ_CSTR(sema_expr("", "0x100000000"), "error: integer literal '0x100000000' does not fit in 32 bits");
+    T_EQ_CSTR(sema_expr("", "0x"), "error: hexadecimal literal '0x' has no digits");
+    T_EQ_CSTR(sema_expr("", "0Xu"), "error: hexadecimal literal '0Xu' has no digits");
 }
 
 TEST(sema_operators) {
@@ -469,6 +471,18 @@ TEST(sema_stage_io) {
     T_EQ_CSTR(vs("invariant in vec4 a; void main() {}"), "qualifier 'invariant' can't be used on vertex shader inputs");
     T_EQ_CSTR(vs("out vec4 a; invariant a; invariant gl_Position; void main() {}"), "");
     T_EQ_CSTR(fs("in vec4 a; invariant a; void main() {}"), "'invariant' can only be used on outputs");
+    // invariant fragment shader outputs (as glslang)
+    T_EQ_CSTR(fs("layout(location=0) invariant out vec4 c; void main() { c = vec4(1); }"), "");
+    T_EQ_CSTR(fs("layout(location=0) flat invariant out vec4 c; void main() { c = vec4(1); }"), "qualifier 'flat' can't be used on fragment shader outputs");
+    // precision qualifiers only on float, int, uint and opaque types (as glslang)
+    T_EQ_CSTR(fs("struct S { highp vec4 v; lowp ivec2 i[2]; }; layout(binding=0) uniform mediump texture2D t; highp float f(highp uvec2 u) { return 1.0; } void main() { highp mat4 m; }"), "");
+    T_EQ_CSTR(fs("void main() { highp bool b = true; }"), "type 'bool' can't have a precision qualifier");
+    T_EQ_CSTR(fs("struct S { float x; }; void main() { highp S s; }"), "type 'S' can't have a precision qualifier");
+    T_EQ_CSTR(fs("void main() { mediump double d[2]; }"), "type 'double[2]' can't have a precision qualifier");
+    T_EQ_CSTR(fs("void f(lowp dvec2 d) {} void main() {}"), "type 'dvec2' can't have a precision qualifier");
+    T_EQ_CSTR(fs("highp bvec2 f() { return bvec2(true); } void main() {}"), "type 'bvec2' can't have a precision qualifier");
+    T_EQ_CSTR(fs("struct S { highp bool b; }; void main() {}"), "type 'bool' can't have a precision qualifier");
+    T_EQ_CSTR(fs("layout(binding=0) buffer B { highp bool b; }; void main() {}"), "type 'bool' can't have a precision qualifier");
     T_EQ_CSTR(fs("void main() { gl_Position = vec4(0); }"), "undeclared identifier 'gl_Position'");
     T_EQ_CSTR(vs("void main() { gl_VertexIndex = 1; }"), "assignment: can't write to input 'gl_VertexIndex'");
     T_EQ_CSTR(fs("void main() { gl_FragDepth = gl_FragCoord.z; gl_SampleMask[0] = 1; }"), "");
@@ -482,6 +496,10 @@ TEST(sema_stage_io) {
     T_ASSERT(sema_sema.modes.depth_layout == _SKCC_DEPTH_LAYOUT_GREATER);
     T_EQ_CSTR(vs("out vec4 gl_Foo; void main() {}"), "identifiers starting with 'gl_' are reserved ('gl_Foo')");
     T_EQ_CSTR(vs("in int gl_VertexIndex; void main() {}"), "invalid redeclaration of built-in 'gl_VertexIndex'");
+    // no initializer on a redeclaration
+    T_EQ_CSTR(fs("layout(depth_any) out float gl_FragDepth = 0.5; void main() {}"), "invalid redeclaration of built-in 'gl_FragDepth'");
+    T_EQ_CSTR(fs("in vec4 gl_FragCoord = vec4(0.0); void main() {}"), "invalid redeclaration of built-in 'gl_FragCoord'");
+    T_EQ_CSTR(vs("out vec4 gl_Position = vec4(0.0); void main() {}"), "invalid redeclaration of built-in 'gl_Position'");
     // io blocks
     T_EQ_CSTR(vs("out V { vec2 uv; flat int id; } v; void main() {}"), "");
     T_EQ_CSTR(fs("in V { vec2 uv; flat int id; } v; out vec4 c; void main() { c = vec4(v.uv, 0, 1); }"), "");
@@ -539,6 +557,11 @@ TEST(sema_layouts) {
     T_ASSERT((global_sym("t")->layout.binding == 3) && (global_sym("t")->layout.set == 1));
     T_EQ_CSTR(fs("layout(location=0, index=1) out vec4 c; void main() {}"), "");
     T_EQ_CSTR(vs("layout(location=0, index=1) out vec4 c; void main() {}"), "layout qualifier 'index' can't be used on vertex shader outputs");
+    // component and index need a location in the same layout (as glslang)
+    T_EQ_CSTR(fs("layout(index=1) out vec4 c; void main() {}"), "layout qualifier 'index' needs 'location'");
+    T_EQ_CSTR(vs("layout(component=1) out vec2 a; void main() {}"), "layout qualifier 'component' needs 'location'");
+    T_EQ_CSTR(vs("layout(location=0) out B { layout(component=1) vec2 a; } b; void main() {}"), "layout qualifier 'component' needs 'location'");
+    T_EQ_CSTR(vs("layout(location=0, component=2) out vec2 a; void main() {}"), "");
     // images
     T_EQ_CSTR(cs("layout(binding=0, rgba8) writeonly uniform image2D img; layout(binding=1, r32i) uniform iimage2D a; void main() {}"), "");
     T_EQ_CSTR(cs("layout(binding=0, rgba8i) uniform image2D img; void main() {}"), "image format 'rgba8i' does not match 'image2D'");
@@ -625,6 +648,16 @@ TEST(sema_limits) {
     T_EQ_CSTR(fs(sema_struct_chain(_SKCC_SEMA_MAX_TYPE_DEPTH)), "");
     T_EQ_CSTR(fs(sema_struct_chain(_SKCC_SEMA_MAX_TYPE_DEPTH + 10)), "type nesting too deep (more than 64 levels of arrays and structs)");
     T_EQ_INT(diag.num_errors, 1);
+    // no limit for the overloads of a function
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (int i = 1; i <= 80; i++) {
+        _skcc_sb_printf(&sb, "int f(float a[%d]) { return %d; }\n", i, i);
+    }
+    _skcc_sb_puts(&sb, "int f(float a[80]);\nvoid main() { float x[80]; int r = f(x); }\n");
+    T_EQ_CSTR(fs(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "");
+    _skcc_sb_puts(&sb, "int f(float a[80]) { return 0; }\n");
+    T_EQ_CSTR(fs(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb))), "redefinition of function 'f'");
 }
 
 TEST(sema_memory_qualifiers) {

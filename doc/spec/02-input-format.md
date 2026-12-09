@@ -48,13 +48,13 @@ The module is `front/input`.
 |-----|------|-------|--------|
 | `@module` | name | outside blocks, once | prefix for generated names |
 | `@ctype` | glsl_type c_type | outside blocks | C type for uniform members; glsl_type as accepted by sokol-shdc (float, vecN, bool, bvecN, int, ivecN, uint, uvecN, matN, matNxM, int64_t, uint64_t); no duplicates |
-| `@header` | text... | outside blocks | text line copied to the output header, in order |
+| `@header` | text... | outside blocks | text line copied to the output header, in order; the words joined with single spaces (as sokol-shdc) |
 | `@block` | name | outside blocks | start a code block |
 | `@vs` | name | outside blocks | start a vertex shader |
 | `@fs` | name | outside blocks | start a fragment shader |
 | `@cs` | name | outside blocks | start a compute shader |
 | `@end` | - | inside a block | end the current block |
-| `@include_block` | name | inside a block | insert the lines of a previous `@block` |
+| `@include_block` | name | inside a block | insert the lines of a previous `@block`, `@vs`, `@fs` or `@cs` |
 | `@include` | path | anywhere | insert a file (see above) |
 | `@program` | name vs fs, or name cs | outside blocks | define a program |
 | `@glsl_options`, `@hlsl_options`, `@msl_options` | `fixup_clipspace`, `flip_vert_y` (1 or more) | inside `@vs` | backend options for this shader |
@@ -65,7 +65,9 @@ The module is `front/input`.
 Rules:
 
 - Names of `@block`, `@vs`, `@fs`, `@cs` share one name space and are unique.
-- `@include_block` can only reference a block that is closed already.
+- `@include_block` can reference any snippet (`@block`, `@vs`, `@fs`,
+  `@cs`) that is closed already (as sokol-shdc), not the open snippet
+  itself. Else the error is "@block 'name' not found for including.".
   A block can include a block more than once, so the code can double per
   level: when the code of the current block gets larger than 256 MB, it is
   the error "@include_block 'name': code is too large (max 268435456
@@ -79,8 +81,13 @@ Rules:
 
 ## @const
 
-- `int`: decimal or `0x` hex, 32-bit signed range.
-- `uint`: decimal or `0x` hex, 32-bit unsigned range. GLSL value gets a `u` suffix.
+- `int`: decimal or `0x` hex, 32-bit signed range. A `-` only on a decimal
+  value (`-0x10` is an error). Else the error "value of int @const 'X'
+  must be a valid signed 32-bit integer (got '...')".
+- `uint`: decimal or `0x` hex, 32-bit unsigned range, no sign. GLSL value
+  gets a `u` suffix. Else the error "... must be a valid unsigned 32-bit
+  integer ...".
+- As sokol-shdc (`std::from_chars`): no `+`, any number of leading zeros.
 - `bool`: `true` or `false`.
 - The name is a valid identifier, unique, and does not start with `gl_`.
 - Each const becomes a line `const <type> <name> = <value>;` at the start of
@@ -99,8 +106,9 @@ module makes one source text. The source has these lines, in order:
 4. The block lines (with `@include_block` expanded).
 
 skcc does not insert `#version 450`. The front end is always GLSL 450.
-The prefix lines (1. to 3.) get a synthetic origin (`<skcc>`). The line map
-maps every other line to its file and line.
+The define lines (1. and 2.) get a synthetic origin (`<skcc>`, line 1, 2,
+...). Each `@const` line (3.) gets the location of its `@const` tag. The
+line map maps every other line to its file and line.
 
 ## Diagnostics
 

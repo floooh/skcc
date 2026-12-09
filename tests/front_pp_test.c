@@ -182,6 +182,49 @@ TEST(pp_expansion_errors_once) {
     T_EQ_CSTR(pp_first_error(), "macro expansion too deep");
 }
 
+TEST(pp_failed_conditionals) {
+    // a failed #if, #ifdef or #elif takes no branch and gives no second error
+    static const char* cases[] = {
+        "#if 1 +\na\n#else\nb\n#endif\nc\n",
+        "#if 1\n#if 1 +\na\n#endif\n#else\nb\n#endif\nc\n",
+        "#ifdef\na\n#else\nb\n#endif\nc\n",
+        "#ifndef A B\na\n#elif 1\nb\n#endif\nc\n",
+        "#if 0\na\n#elif 1 +\nb\n#else\nd\n#endif\nc\n",
+    };
+    for (int i = 0; i < _SKCC_COUNTOF(cases); i++) {
+        bool ok;
+        T_EQ_CSTR(pp(cases[i], &ok), "c");
+        T_ASSERT(!ok);
+        T_EQ_INT(diag.num_errors, 1);
+    }
+    // nesting too deep: one error, the levels above the max take no branch
+    bool ok;
+    const int n = _SKCC_PP_MAX_COND_DEPTH + 2;
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    for (int i = 0; i < n; i++) {
+        _skcc_sb_puts(&sb, "#if 1\n");
+    }
+    _skcc_sb_puts(&sb, "a\n#else\nb\n");
+    for (int i = 0; i < n; i++) {
+        _skcc_sb_puts(&sb, "#endif\n");
+    }
+    _skcc_sb_puts(&sb, "c\n");
+    T_EQ_CSTR(pp(_skcc_str_cstr(t_arena(), _skcc_sb_str(&sb)), &ok), "c");
+    T_ASSERT(!ok);
+    T_EQ_INT(diag.num_errors, 1);
+    T_EQ_CSTR(pp_first_error(), "#if nesting too deep");
+}
+
+TEST(pp_line_file_defined) {
+    // __LINE__ and __FILE__ are defined macros (as in C)
+    bool ok;
+    T_EQ_CSTR(pp("#ifdef __LINE__\na\n#endif\n#ifdef __FILE__\nb\n#endif\n", &ok), "a\nb");
+    T_ASSERT(ok);
+    T_EQ_CSTR(pp("#ifndef __LINE__\na\n#else\nb\n#endif\n#if defined(__FILE__) && defined __LINE__\nc\n#endif\n", &ok), "b\nc");
+    T_ASSERT(ok);
+}
+
 TEST(pp_if_expression_depth) {
     const int n = _SKCC_PARSE_MAX_DEPTH + 10;
     const char* deep[] = {
@@ -305,6 +348,11 @@ TEST(pp_extensions) {
     T_ASSERT(ok);
     T_EQ_INT(diag.msgs.len, 1);
     T_EQ_INT(diag.msgs.items[0].kind, _SKCC_DIAG_WARNING);
+    // glslang warns also for warn and disable
+    T_EQ_CSTR(pp("#extension GL_EXT_foo : warn\n#extension GL_EXT_bar : disable\nx\n", &ok), "x");
+    T_ASSERT(ok);
+    T_EQ_INT(diag.msgs.len, 2);
+    T_EQ_INT(diag.msgs.items[1].kind, _SKCC_DIAG_WARNING);
     T_EQ_CSTR(pp("#ifdef GL_ARB_gpu_shader5\nyes\n#endif\n#if VULKAN == 100 && GL_core_profile\nvk\n#endif\n", &ok), "yes\nvk");
 }
 
@@ -312,6 +360,8 @@ void suite_front_pp(void) {
     RUN(pp_token_pasting);
     RUN(pp_line_directive);
     RUN(pp_extensions);
+    RUN(pp_failed_conditionals);
+    RUN(pp_line_file_defined);
     RUN(pp_object_macro);
     RUN(pp_function_macro);
     RUN(pp_recursion_stops);

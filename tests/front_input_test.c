@@ -42,6 +42,7 @@ TEST(input_basic) {
           "@module bla\n"
           "@ctype mat4 hmm_mat4\n"
           "@header #include \"x.h\"\n"
+          "@header   a  \t b    c  \n"
           "@vs vs\n"
           "@glsl_options flip_vert_y fixup_clipspace\n"
           "in vec4 pos; // comment\n"
@@ -59,8 +60,10 @@ TEST(input_basic) {
     T_EQ_CSTR(inp.module, "bla");
     T_EQ_INT(inp.ctypes.len, 1);
     T_EQ_CSTR(inp.ctypes.items[0].c_type, "hmm_mat4");
-    T_EQ_INT(inp.headers.len, 1);
+    T_EQ_INT(inp.headers.len, 2);
     T_EQ_CSTR(inp.headers.items[0], "#include \"x.h\"");
+    // the words joined with single spaces (as sokol-shdc)
+    T_EQ_CSTR(inp.headers.items[1], "a b c");
     T_EQ_INT(inp.snippets.len, 2);
     T_EQ_INT(inp.snippets.items[0].kind, _SKCC_SNIPPET_VS);
     T_EQ_INT(inp.snippets.items[0].lines.len, 2);
@@ -73,7 +76,30 @@ TEST(input_basic) {
     // comment removed, origin kept
     const _skcc_input_line_t* l = &inp.lines.items[inp.snippets.items[0].lines.items[0]];
     T_EQ_CSTR(_skcc_str_trim(l->text), "in vec4 pos;");
-    T_EQ_INT(l->loc.line, 6);
+    T_EQ_INT(l->loc.line, 7);
+}
+
+TEST(input_include_block_any_snippet) {
+    // as sokol-shdc: @include_block takes any closed snippet, also @vs, @fs, @cs
+    const mem_file_t files[] = {
+        { "x.glsl",
+          "@vs vs\n"
+          "float f() { return 1.0; }\n"
+          "@end\n"
+          "@fs fs\n"
+          "@include_block vs\n"
+          "void main() {}\n"
+          "@end\n"
+          "@cs cs\n"
+          "@include_block fs\n"
+          "@end\n"
+          "@program p vs fs\n" },
+        { 0, 0 },
+    };
+    _skcc_input_t inp;
+    T_ASSERT(input_parse(&inp, files));
+    T_EQ_INT(inp.snippets.items[1].lines.len, 2);
+    T_EQ_INT(inp.snippets.items[2].lines.len, 2);
 }
 
 TEST(input_include_and_block) {
@@ -114,6 +140,9 @@ TEST(input_compute_and_types) {
           "@const int NUM 0x10\n"
           "@const uint MASK 255\n"
           "@const bool ON true\n"
+          "@const int NEG -2147483648\n"
+          "@const uint ZEROS 000000000000000000000000004294967295\n"
+          "@const int HEXZ 0X00000000000000000000007fffffff\n"
           "@image_sample_type tex unfilterable_float\n"
           "@sampler_type smp nonfiltering\n"
           "@cs cs\n"
@@ -124,10 +153,13 @@ TEST(input_compute_and_types) {
     };
     _skcc_input_t inp;
     T_ASSERT(input_parse(&inp, files));
-    T_EQ_INT(inp.consts.len, 3);
+    T_EQ_INT(inp.consts.len, 6);
     T_EQ_INT(inp.consts.items[0].value, 16);
     T_EQ_INT(inp.consts.items[1].type, _SKCC_CONST_TYPE_UINT);
     T_EQ_INT(inp.consts.items[2].value, 1);
+    T_ASSERT(inp.consts.items[3].value == INT32_MIN);
+    T_ASSERT(inp.consts.items[4].value == UINT32_MAX);
+    T_ASSERT(inp.consts.items[5].value == INT32_MAX);
     T_EQ_INT(inp.image_sample_types.items[0].type, _SKCC_SAMPLE_TYPE_UNFILTERABLE_FLOAT);
     T_EQ_INT(inp.sampler_types.items[0].type, _SKCC_SAMPLER_TYPE_NONFILTERING);
     T_EQ_INT(inp.programs.items[0].cs, 0);
@@ -179,8 +211,16 @@ TEST(input_errors) {
         { "@vs a\n@end\n@vs a\n@end\n", "x.glsl:3:0: error: @block, @vs, @fs and @cs tag names must be unique (@vs a)." },
         { "@vs a\n@end\n@program p a b\n", "x.glsl:3:0: error: @fs 'b' not found for @program 'p'." },
         { "@vs a\n@include_block b\n@end\n", "x.glsl:2:0: error: @block 'b' not found for including." },
+        { "@vs a\n@include_block a\n@end\n", "x.glsl:2:0: error: @block 'a' not found for including." },
         { "@fs a\n@glsl_options flip_vert_y\n@end\n", "x.glsl:2:0: error: @glsl_options must be inside a @vs block" },
-        { "@const int X 0x100000000\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid 32-bit integer (got '0x100000000')" },
+        { "@const int X 0x100000000\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid signed 32-bit integer (got '0x100000000')" },
+        { "@const int X 0x80000000\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid signed 32-bit integer (got '0x80000000')" },
+        { "@const int X -0x10\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid signed 32-bit integer (got '-0x10')" },
+        { "@const int X 0x-10\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid signed 32-bit integer (got '0x-10')" },
+        { "@const int X +1\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid signed 32-bit integer (got '+1')" },
+        { "@const int X 0x\n", "x.glsl:1:0: error: value of int @const 'X' must be a valid signed 32-bit integer (got '0x')" },
+        { "@const uint X -1\n", "x.glsl:1:0: error: value of uint @const 'X' must be a valid unsigned 32-bit integer (got '-1')" },
+        { "@const uint X 4294967296\n", "x.glsl:1:0: error: value of uint @const 'X' must be a valid unsigned 32-bit integer (got '4294967296')" },
         { "@const int gl_X 1\n", "x.glsl:1:0: error: @const name 'gl_X' must not start with 'gl_' (reserved in GLSL)" },
         { "@image_sample_type tex bla\n", "x.glsl:1:0: error: second arg of @image_sample_type tag must be one of float|unfilterable_float|sint|uint|depth" },
         { "#pragma sokol vs\n", "x.glsl:1:0: error: '#pragma sokol' should be followed by a @tag, got `vs`." },
@@ -290,6 +330,7 @@ TEST(input_size_limits) {
 
 void suite_front_input(void) {
     RUN(input_basic);
+    RUN(input_include_block_any_snippet);
     RUN(input_include_and_block);
     RUN(input_compute_and_types);
     RUN(input_assemble_source);

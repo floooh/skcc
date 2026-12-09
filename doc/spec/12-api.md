@@ -73,7 +73,8 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 
 The include callback gets the joined path (`source_path` directory and the
 `@include` path, as `02-input-format.md`) and returns the null-terminated
-file text or NULL (error "can't read file"). skcc copies the text. A text
+file text or NULL (error "Failed to open @include file '<path>'", the
+sokol-shdc text, at the `@include` line). skcc copies the text. A text
 above 256 MB is an error, as for `source`. The
 text must stay valid until `skcc_compile()` returns. skcc also copies
 `source`.
@@ -81,7 +82,13 @@ text must stay valid until `skcc_compile()` returns. skcc also copies
 ## Results
 
 `skcc_message_t`: `type` (error or warning), `path`, `line` and `column`
-(1-based, 0: unknown), `text` (message without location).
+(1-based, 0: unknown), `text` (message without location). `path` is the
+path of the source file or `@include` file of the message (as
+`source_path` and the include callback get it). A message without a
+source location has the path `<skcc>` and line 0: "no source", "no target
+shader language", "shader language ... is not enabled", "too many
+errors". Messages of the generated prefix lines also have the path
+`<skcc>` (`02-input-format.md`).
 
 `skcc_shader_t` has the layout of `sg_shader_desc` (sokol_gfx.h, views
 version) with skcc types, plus `valid` and the resource names:
