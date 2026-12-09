@@ -1,7 +1,7 @@
 // LLM maintained
 //
 // fibs project file for local skcc development: the command line tool
-// 'skcc' and the tests 'skcc-test'. Other projects import fibs-skcc.ts
+// 'skcc' and the tests 'skcc-test'. Other projects import fibs-skcc-lib.ts
 // (skcc.h as a library) or fibs-skcc-tool.ts (the command line tool)
 // instead, see the comments in those files.
 import { Builder, Configurer } from 'jsr:@floooh/fibs@^1';

@@ -86,7 +86,7 @@ To work in VSCode (needs the CMake Tools, C/C++ and CodeLLDB extensions):
 
 Two fibs modules, which can also be imported together:
 
-- `fibs-skcc.ts`: `skcc.h` as the interface target `skcc-lib` (include
+- `fibs-skcc-lib.ts`: `skcc.h` as the interface target `skcc-lib` (include
   directory `src/`)
 - `fibs-skcc-tool.ts`: the command `fibs skcc install` and the job
   `sokolskcc`, which compiles a shader into a C header (like the job
@@ -96,7 +96,7 @@ Two fibs modules, which can also be imported together:
 c.addImport({
     name: 'skcc',
     url: 'https://github.com/floooh/skcc',
-    files: ['fibs-skcc.ts', 'fibs-skcc-tool.ts'],
+    files: ['fibs-skcc-lib.ts', 'fibs-skcc-tool.ts'],
 });
 ```
 

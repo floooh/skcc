@@ -5,7 +5,7 @@
 //   c.addImport({
 //       name: 'skcc',
 //       url: 'https://github.com/floooh/skcc',
-//       files: ['fibs-skcc.ts'],
+//       files: ['fibs-skcc-lib.ts'],
 //   });
 //
 // It adds the interface target 'skcc-lib': the include directory src/

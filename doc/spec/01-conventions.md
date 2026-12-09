@@ -47,7 +47,7 @@ LLM maintained.
 - Targets: `skcc` (command line tool, `src/app/main.c`) and `skcc-test`
   (tests, `tests/main.c`). Both are single translation units.
 - fibs files: `fibs.ts` (local development: `skcc` and `skcc-test`),
-  `fibs-skcc.ts` (for other projects: the interface target `skcc-lib`)
+  `fibs-skcc-lib.ts` (for other projects: the interface target `skcc-lib`)
   and `fibs-skcc-tool.ts` (for other projects: the command
   `fibs skcc install` and the job `sokolskcc`; the target `skcc` exists
   only during the install; its compiler options are shared with

@@ -22,7 +22,7 @@
 // build: src/app/main.c includes the skcc.h implementation and all tool
 // modules.
 //
-// This module can be imported together with fibs-skcc.ts (skcc.h as the
+// This module can be imported together with fibs-skcc-lib.ts (skcc.h as the
 // interface target 'skcc-lib'): no names collide.
 import { Builder, Config, Configurer, conf, log, Project, proj, Schema, Target, TargetBuilder, util } from 'jsr:@floooh/fibs@^1';
 import { basename } from 'jsr:@std/path@^1';
