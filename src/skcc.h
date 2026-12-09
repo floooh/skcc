@@ -16392,6 +16392,12 @@ _SKCC_PRIVATE void _skcc_reflect_scan_interface(_skcc_reflect_rc_t* c, _skcc_ref
         _skcc_reflect_error(c, "%s '%.*s': location %d is too large (max %d)", what, _SKCC_STR_ARG(name), loc, max_loc);
         return;
     }
+    // sokol_gfx has one vertex attribute per location, and the reflection
+    // has one per variable: no arrays and matrices (they use more locations)
+    if (vs_in && ((t->op == _SKCC_SPV_OP_TYPE_ARRAY) || (t->op == _SKCC_SPV_OP_TYPE_MATRIX))) {
+        _skcc_reflect_error(c, "vertex input '%.*s': arrays and matrices are not supported as vertex attributes", _SKCC_STR_ARG(name));
+        return;
+    }
     _skcc_refl_type_t type = { .name = name, .cols = 1, .rows = 1 };
     const _skcc_spv_inst_t* e = _skcc_reflect_strip_arrays(c, t);
     if (e->op == _SKCC_SPV_OP_TYPE_STRUCT) {
@@ -21040,14 +21046,15 @@ _SKCC_PRIVATE _skcc_tg_ios_t _skcc_tg_io_vars(_skcc_tg_t* g, bool in, const char
 
 // true for a matrix or array stage IO variable with a location, with the error
 // "<...> is not supported" (MSL and WGSL: no matrix or array members with a
-// location; sokol-shdc splits them into vectors)
+// location; sokol-shdc splits them into vectors); vertex inputs never get
+// here, spirv/reflect rejects them
 _SKCC_PRIVATE bool _skcc_tg_io_matrix_or_array(_skcc_tg_t* g, _skcc_stage_t stage, bool in, uint32_t type) {
     const _skcc_spv_inst_t* t = _skcc_tg_def(g, type);
     if (!t || ((t->op != _SKCC_SPV_OP_TYPE_MATRIX) && (t->op != _SKCC_SPV_OP_TYPE_ARRAY))) {
         return false;
     }
-    const char* what = (in && (stage == _SKCC_STAGE_VS)) ? "a matrix or array vertex input"
-                     : (!in && (stage == _SKCC_STAGE_FS)) ? "an array fragment output" : "a matrix or array varying";
+    SKCC_ASSERT(!(in && (stage == _SKCC_STAGE_VS)));
+    const char* what = (!in && (stage == _SKCC_STAGE_FS)) ? "an array fragment output" : "a matrix or array varying";
     _skcc_tg_need(g, what, false);
     return true;
 }
@@ -22701,7 +22708,6 @@ typedef struct {
         uint32_t pos_var;               // gl_Position output, 0: none
         uint32_t coord_var;             // gl_FragCoord input, 0: none
         _skcc_str_t mask_in, mask_out;  // gl_SampleMaskIn, gl_SampleMask: local arrays
-        _SKCC_ARR(_skcc_str_t) mat_in;  // matrix vertex inputs: prologue lines that make the local matrix
     } io;
 } _skcc_hlsl_hl_t;
 
@@ -23586,10 +23592,6 @@ _SKCC_PRIVATE void _skcc_hlsl_prologue(_skcc_tg_t* g) {
     if (c->io.has_out) {
         _skcc_tg_line(g, "skcc_output stage_output = (skcc_output)0;");
     }
-    for (int k = 0; k < c->io.mat_in.len; k++) {
-        _skcc_str_t line = c->io.mat_in.items[k];
-        _skcc_tg_line(g, "%.*s", _SKCC_STR_ARG(line));
-    }
     if (c->io.coord_var) {
         _skcc_tg_line(g, "stage_input.gl_FragCoord.w = 1.0 / stage_input.gl_FragCoord.w;");
     }
@@ -23738,77 +23740,6 @@ _SKCC_PRIVATE void _skcc_hlsl_interp_quals(_skcc_hlsl_hl_t* c, _skcc_strbuf_t* s
     }
 }
 
-// matrix vertex input or array of matrices: one vector member per GLSL column
-// (location), "<name>_<column>" or "<name>_<index>..._<column>" at
-// TEXCOORD<location>; the prologue makes the local matrix from them as rows
-// (the HLSL matrix is the transposed GLSL matrix). A matrix in the input
-// signature would get them as columns (column_major). False for other types.
-_SKCC_PRIVATE bool _skcc_hlsl_matrix_input(_skcc_hlsl_hl_t* c, _skcc_strbuf_t* body, const _skcc_tg_io_t* io, const char* var) {
-    _skcc_tg_t* g = &c->g;
-    _SKCC_ARR(uint32_t) dims = {0};     // array lengths, outermost first
-    uint32_t num = 1;                   // number of matrices
-    const _skcc_spv_inst_t* mt = _skcc_hlsl_def(c, io->type);
-    while (mt->op == _SKCC_SPV_OP_TYPE_ARRAY) {
-        uint32_t len = _skcc_tg_const_u32_val(g, mt->ops[1], 1);
-        _skcc_arr_push(g->a, &dims, len);
-        num *= len;
-        mt = _skcc_hlsl_def(c, mt->ops[0]);
-    }
-    if (mt->op != _SKCC_SPV_OP_TYPE_MATRIX) {
-        return false;
-    }
-    uint32_t* idx = _SKCC_ARENA_NEW_N(g->a, uint32_t, dims.len + 1);
-    _skcc_str_t mtn = g->hooks.type_name(g, mt->id);
-    _skcc_str_t local = _skcc_hlsl_decl(g, io->type, io->member);
-    _skcc_strbuf_t mk;
-    _skcc_sb_init(&mk, g->a);
-    _skcc_sb_printf(&mk, "%.*s = ", _SKCC_STR_ARG(local));
-    uint32_t loc = io->loc;
-    for (uint32_t e = 0; e < num; e++) {
-        // array indices of matrix e, the braces that open before it and close after it
-        uint32_t rest = e;
-        for (int k = dims.len - 1; k >= 0; k--) {
-            idx[k] = rest % dims.items[k];
-            rest /= dims.items[k];
-        }
-        int open = 0;
-        while ((open < dims.len) && (idx[dims.len - 1 - open] == 0)) {
-            open++;
-        }
-        int close = 0;
-        while ((close < dims.len) && (idx[dims.len - 1 - close] == dims.items[dims.len - 1 - close] - 1)) {
-            close++;
-        }
-        _skcc_strbuf_t prefix;
-        _skcc_sb_init(&prefix, g->a);
-        _skcc_sb_put(&prefix, io->member);
-        for (int k = 0; k < dims.len; k++) {
-            _skcc_sb_printf(&prefix, "_%u", idx[k]);
-        }
-        _skcc_str_t pre = _skcc_sb_str(&prefix);
-        _skcc_sb_puts(&mk, (e > 0) ? ", " : "");
-        for (int k = 0; k < open; k++) {
-            _skcc_sb_puts(&mk, "{ ");
-        }
-        _skcc_sb_printf(&mk, "%.*s(", _SKCC_STR_ARG(mtn));
-        for (uint32_t col = 0; col < mt->ops[1]; col++) {
-            _skcc_str_t cn = _skcc_str_fmt(g->a, "%.*s_%u", _SKCC_STR_ARG(pre), col);
-            _skcc_str_t d = _skcc_hlsl_decl(g, mt->ops[0], cn);
-            _skcc_sb_printf(body, "    %.*s : TEXCOORD%u;\n", _SKCC_STR_ARG(d), loc);
-            _skcc_sb_printf(&mk, "%s%s.%.*s", (col > 0) ? ", " : "", var, _SKCC_STR_ARG(cn));
-            loc++;
-        }
-        _skcc_sb_puts(&mk, ")");
-        for (int k = 0; k < close; k++) {
-            _skcc_sb_puts(&mk, " }");
-        }
-    }
-    _skcc_sb_puts(&mk, ";");
-    _skcc_arr_push(g->a, &c->io.mat_in, _skcc_sb_str(&mk));
-    _skcc_tg_fix_name(g, io->var->id, io->member);
-    return true;
-}
-
 // the stage input or output struct, members ordered by location, built-ins last
 _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
     _skcc_tg_t* g = &c->g;
@@ -23853,8 +23784,6 @@ _SKCC_PRIVATE bool _skcc_hlsl_io_struct(_skcc_hlsl_hl_t* c, bool in) {
             } else if (b == _SKCC_SPV_BUILTIN_FRAG_COORD) {
                 c->io.coord_var = id;
             }
-        } else if (in && (c->stage == _SKCC_STAGE_VS) && _skcc_hlsl_matrix_input(c, &body, io, var)) {
-            continue;
         } else {
             bool target = !in && (c->stage == _SKCC_STAGE_FS);
             uint32_t index = 0;

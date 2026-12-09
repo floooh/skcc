@@ -261,10 +261,11 @@ TEST(msl_discard_return) {
 }
 
 TEST(msl_io_matrix_array) {
-    // sokol-shdc flattens matrix vertex inputs and array and matrix varyings, skcc does not
+    // sokol-shdc flattens array and matrix varyings, skcc does not; matrix
+    // vertex inputs are an error of spirv/reflect for all targets
     const char* vs_in =
         "@vs vs\nin vec4 position;\nin mat4 inst_xform;\nvoid main() { gl_Position = inst_xform * position; }\n@end\n" TRIVIAL_FS PROG_TAIL;
-    T_EQ_CSTR(msl_gen(vs_in, _SKCC_SLANG_BIT(MAC)), "a matrix or array vertex input is not supported by metal_macos");
+    T_EQ_CSTR(msl_gen(vs_in, _SKCC_SLANG_BIT(MAC)), "vertex input 'inst_xform': arrays and matrices are not supported as vertex attributes");
     const char* varying =
         "@vs vs\nin vec4 position;\nout vec4 arr[2];\nvoid main() { gl_Position = position; arr[0] = position; arr[1] = position; }\n@end\n"
         "@fs fs\nin vec4 arr[2];\nout vec4 c;\nvoid main() { c = arr[0] + arr[1]; }\n@end\n" PROG_TAIL;

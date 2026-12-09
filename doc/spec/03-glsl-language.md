@@ -388,6 +388,11 @@ Limitations:
 - Uniform blocks: `layout(binding=N) uniform name { ... };` N in 0..7.
   Member types: float, vec2-4, int, ivec2-4, mat4, arrays of vec4, ivec4, mat4.
   An instance name is allowed. std140 layout.
+- Vertex inputs: scalars and vectors only. A matrix or array vertex input
+  is an error ("vertex input 'm': arrays and matrices are not supported as
+  vertex attributes"): sokol_gfx has one vertex attribute per location and
+  the reflection one per variable. sokol-shdc accepts a single matrix, but
+  its reflection then misses the attributes of the other columns.
 - Storage buffers: `layout(binding=N) [readonly] buffer name { T items[]; };`
   N in 0..31, one flexible array member, struct or basic element type,
   std430 layout. Read-only in vertex and fragment shaders.

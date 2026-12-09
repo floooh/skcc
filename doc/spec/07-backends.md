@@ -131,9 +131,10 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
   the GLSL `vec4`: MSL `float4(x)`, WGSL `vec4f(x, 0.0f, 0.0f, 0.0f)`.
   `textureGather` on a depth texture has no component argument; a
   component other than 0 is an error.
-- MSL and WGSL stage IO: matrix and array vertex inputs, array fragment
-  outputs and matrix and array varyings are an error (sokol-shdc flattens
-  them, skcc does not; `tg_io_matrix_or_array()`).
+- MSL and WGSL stage IO: array fragment outputs and matrix and array
+  varyings are an error (sokol-shdc flattens them, skcc does not;
+  `tg_io_matrix_or_array()`). Matrix and array vertex inputs are an error
+  of `spirv/reflect` for all targets (see `03-glsl-language.md`).
 - Options per vertex shader (from `@glsl_options`, `@hlsl_options`,
   `@msl_options`; WGSL has no option tag):
   - `flip_vert_y`: `pos.y = -pos.y` at the end of the entry point.
@@ -233,22 +234,9 @@ the optimizer output: one function (the entry point), no calls.
   `struct skcc_output` (local `stage_output`, zero at the start, returned at
   each return). Members ordered by location, built-ins last. The interface
   variables are named `stage_input.<name>` and `stage_output.<name>`.
-  Vertex inputs and varyings: `TEXCOORD<location>`. A matrix vertex input
-  is one vector member per GLSL column,
-  `<name>_<column> : TEXCOORD<location + column>` (the locations of the
-  columns, as sokol_gfx feeds them), and the prologue makes the local
-  `<matrix type> <name> = <matrix type>(stage_input.<name>_0, ...)`: the
-  columns become the rows of the HLSL matrix. A matrix in the input
-  signature would get them as columns (`column_major`), the transposed
-  matrix. An array of matrices (also an array of arrays) is split the same
-  way, one member `<name>_<index>..._<column>` per column of each element
-  with the next location (the GLSL locations of the columns), and the local
-  array gets a brace initializer:
-  `float4x4 ms[2] = { float4x4(stage_input.ms_0_0, ...), float4x4(...) };`.
-  The reflection has one attribute at the first location (as sokol-shdc,
-  which rejects arrays of matrices for HLSL). Arrays of vectors and scalars
-  stay arrays (`float3 va[2] : TEXCOORD<location>`, one register per
-  element). Matrix varyings stay matrices (the same layout on both sides).
+  Vertex inputs and varyings: `TEXCOORD<location>`. Vertex inputs are
+  never matrices or arrays (`spirv/reflect` rejects them). Matrix varyings
+  stay matrices (the same layout on both sides).
   `gl_Position`:
   `SV_Position`. Fragment outputs: `SV_Target<location + index>`
   (dual-source blending: `Index` 1 is `SV_Target1`). `gl_FragCoord`:

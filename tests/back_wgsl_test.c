@@ -289,9 +289,10 @@ TEST(wgsl_discard_return) {
 }
 
 TEST(wgsl_io_matrix_array) {
-    // sokol-shdc flattens matrix vertex inputs and array and matrix varyings, skcc does not
+    // sokol-shdc flattens array and matrix varyings, skcc does not; matrix
+    // vertex inputs are an error of spirv/reflect for all targets
     T_EQ_CSTR(wgsl_gen("@vs vs\nin vec4 position;\nin mat4 inst_xform;\nvoid main() { gl_Position = inst_xform * position; }\n@end\n" TRIVIAL_FS PROG_TAIL),
-        "a matrix or array vertex input is not supported by wgsl");
+        "vertex input 'inst_xform': arrays and matrices are not supported as vertex attributes");
     T_EQ_CSTR(wgsl_gen(
         "@vs vs\nin vec4 position;\nout mat2 vm;\nvoid main() { gl_Position = position; vm = mat2(position); }\n@end\n"
         "@fs fs\nin mat2 vm;\nout vec4 c;\nvoid main() { c = vec4(vm[0], vm[1]); }\n@end\n" PROG_TAIL),

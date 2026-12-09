@@ -224,6 +224,22 @@ TEST(reflect_storage_image_access) {
 TEST(reflect_errors) {
     static const struct { const char* src; const char* err; } cases[] = {
         {
+            // sokol_gfx: one vertex attribute per location
+            "@vs vs\nin vec4 pos;\nin mat4 xform;\nvoid main() { gl_Position = xform * pos; }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "vertex input 'xform': arrays and matrices are not supported as vertex attributes",
+        },
+        {
+            "@vs vs\nin vec4 pos[2];\nvoid main() { gl_Position = pos[0] + pos[1]; }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "vertex input 'pos': arrays and matrices are not supported as vertex attributes",
+        },
+        {
+            "@vs vs\nin vec4 pos;\nin mat2 ms[2];\nvoid main() { gl_Position = pos + vec4(ms[0][0], ms[1][1]); }\n@end\n"
+            "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
+            "vertex input 'ms': arrays and matrices are not supported as vertex attributes",
+        },
+        {
             // sokol_gfx has no readonly storage images: declared or never written
             "@cs cs\nlayout(local_size_x=32) in;\n"
             "layout(binding=0, rgba8) uniform readonly image2D img;\n"
