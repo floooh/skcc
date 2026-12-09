@@ -136,7 +136,8 @@ LLM maintained.
   returns -1 for a missing key. The hash is FNV-1a over the key bytes (no
   pointer values). Never iterate over the slots for output (see
   Determinism). Use it for lookups that would scan a list that grows with
-  the input (`front/sema` names, unique SPIR-V types and constants).
+  the input (`front/sema` names, unique SPIR-V types and constants,
+  the used names and member names of `back/textgen`).
 - Strings: `str_t` (pointer + length), not null-terminated by default.
   `str_cstr()` makes a null-terminated copy in the arena.
 

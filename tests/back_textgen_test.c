@@ -214,6 +214,172 @@ TEST(textgen_member_names) {
     T_EQ_CSTR(_skcc_tg_member_name(&g, st, 0), "input");
 }
 
+TEST(textgen_name_index) {
+    _skcc_tg_t g;
+    _skcc_spv_module_t m;
+    _skcc_strbuf_t sb;
+    _skcc_diag_t d;
+    _skcc_spv_init(&m, t_arena());
+    uint32_t f = _skcc_spv_type_float(&m, 32);
+    uint32_t st = _skcc_spv_type_distinct(&m, _SKCC_SPV_OP_TYPE_STRUCT, (uint32_t[]){ f, f, f }, 3);
+    // the first OpName counts, the first non-empty OpMemberName counts
+    _skcc_spv_name(&m, st, _SKCC_STR("first"));
+    _skcc_spv_name(&m, st, _SKCC_STR("second"));
+    _skcc_spv_member_name(&m, st, 0, _SKCC_STR(""));
+    _skcc_spv_member_name(&m, st, 0, _SKCC_STR("m0"));
+    _skcc_spv_member_name(&m, st, 1, _SKCC_STR("m1"));
+    _skcc_spv_member_name(&m, st, 1, _SKCC_STR("other"));
+    init_tg(&g, &m, &sb, &d);
+    T_EQ_CSTR(_skcc_tg_opname(&g, st), "first");
+    T_EQ_CSTR(_skcc_tg_opname(&g, f), "");
+    T_EQ_CSTR(_skcc_tg_opname(&g, m.bound + 10), "");
+    T_EQ_CSTR(_skcc_tg_member_name(&g, st, 0), "m0");
+    T_EQ_CSTR(_skcc_tg_member_name(&g, st, 1), "m1");
+    T_EQ_CSTR(_skcc_tg_member_name(&g, st, 2), "_m2");
+    T_EQ_CSTR(_skcc_tg_member_name(&g, f, 0), "_m0");
+}
+
+TEST(textgen_used_names) {
+    _skcc_tg_t g;
+    _skcc_spv_module_t m;
+    _skcc_strbuf_t sb;
+    _skcc_diag_t d;
+    textgen_init(&g, &m, &sb, &d);
+    // fixed names (interface, resources) and names marked as used are taken
+    _skcc_tg_fix_name(&g, 1, _SKCC_STR("pos"));
+    _skcc_tg_use_name(&g, _SKCC_STR("stage_input"));
+    _skcc_tg_use_name(&g, _SKCC_STR("v_5"));
+    T_ASSERT(_skcc_tg_name_used(&g, _SKCC_STR("pos")));
+    T_ASSERT(_skcc_tg_name_used(&g, _SKCC_STR("stage_input")));
+    T_ASSERT(!_skcc_tg_name_used(&g, _SKCC_STR("stage_inpu")));
+    T_ASSERT(!_skcc_tg_name_used(&g, _SKCC_STR("")));
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("pos"), 2), "pos_2");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("stage_input"), 3), "stage_input_3");
+    // a user name that is the generated "<name>_<id>": the counter suffix
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("v"), 4), "v");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("v"), 5), "v_5_1");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("v_5_2"), 6), "v_5_2");
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("v"), 5), "v_5_3");
+    // many names: each check is a map lookup
+    char buf[32];
+    for (int i = 0; i < 1000; i++) {
+        snprintf(buf, sizeof(buf), "n%d", i);
+        T_EQ_CSTR(_skcc_tg_unique(&g, _skcc_str_from_cstr(buf), (uint32_t)(100 + i)), buf);
+    }
+    T_EQ_CSTR(_skcc_tg_unique(&g, _SKCC_STR("n999"), 7), "n999_7");
+}
+
+// vertex shader "v = a; v += 1.0;" n times: a chain of n dependent adds
+static const char* add_chain_src(int n) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs vs\nin float a;\nvoid main() {\n    float v = a;\n");
+    for (int i = 0; i < n; i++) {
+        _skcc_sb_puts(&sb, "    v += 1.0;\n");
+    }
+    _skcc_sb_puts(&sb, "    gl_Position = vec4(v);\n}\n@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
+// number of lines with text
+static int count_lines_with(_skcc_str_t s, const char* text) {
+    int n = 0;
+    int start = 0;
+    for (int i = 0; i <= s.len; i++) {
+        if ((i == s.len) || (s.ptr[i] == '\n')) {
+            if (textgen_has((_skcc_str_t){ .ptr = s.ptr + start, .len = i - start }, text)) {
+                n++;
+            }
+            start = i + 1;
+        }
+    }
+    return n;
+}
+
+// temporary "_<n>" declared on the first line with text, "" when there is none
+static const char* first_temp_with(_skcc_str_t s, const char* text) {
+    int start = 0;
+    for (int i = 0; i <= s.len; i++) {
+        if ((i == s.len) || (s.ptr[i] == '\n')) {
+            _skcc_str_t line = { .ptr = s.ptr + start, .len = i - start };
+            if (textgen_has(line, text)) {
+                for (int k = 0; k + 1 < line.len; k++) {
+                    if ((line.ptr[k] == '_') && (line.ptr[k + 1] >= '0') && (line.ptr[k + 1] <= '9')) {
+                        int e = k + 1;
+                        while ((e < line.len) && (line.ptr[e] >= '0') && (line.ptr[e] <= '9')) {
+                            e++;
+                        }
+                        return _skcc_str_cstr(t_arena(), (_skcc_str_t){ .ptr = line.ptr + k, .len = e - k });
+                    }
+                }
+                return "";
+            }
+            start = i + 1;
+        }
+    }
+    return "";
+}
+
+TEST(textgen_expr_depth) {
+    static const _skcc_slang_t slangs[] = { _SKCC_SLANG_GLSL410, _SKCC_SLANG_GLSL300ES, _SKCC_SLANG_HLSL5, _SKCC_SLANG_METAL_MACOS, _SKCC_SLANG_WGSL };
+    uint32_t bits = 0;
+    for (int i = 0; i < _SKCC_COUNTOF(slangs); i++) {
+        bits |= _SKCC_SLANG_BIT(slangs[i]);
+    }
+    tp.no_opt = false;
+    // the load of 'a' and n - 1 forwarded adds (the last add is used 4 times,
+    // it gets a temporary): depth n, at the limit one expression
+    T_EQ_CSTR(pipe_run(&tp, add_chain_src(_SKCC_TG_MAX_EXPR_DEPTH), bits, PIPE_BACKEND), "");
+    for (int i = 0; i < _SKCC_COUNTOF(slangs); i++) {
+        _skcc_str_t s = pipe_source(&tp, slangs[i], "vs");
+        const char* two = (slangs[i] == _SKCC_SLANG_WGSL) ? "+ 1.0f + 1.0f" : "+ 1.0 + 1.0";
+        T_EQ_INT(count_lines_with(s, "+ 1.0"), 1);
+        T_EQ_INT(count_lines_with(s, two), 1);
+    }
+    T_ASSERT(pipe_src_valid(&tp));
+    // one add more: the add at depth limit + 1 gets a temporary, the
+    // next statement starts from it
+    T_EQ_CSTR(pipe_run(&tp, add_chain_src(_SKCC_TG_MAX_EXPR_DEPTH + 1), bits, PIPE_BACKEND), "");
+    for (int i = 0; i < _SKCC_COUNTOF(slangs); i++) {
+        _skcc_str_t s = pipe_source(&tp, slangs[i], "vs");
+        const char* two = (slangs[i] == _SKCC_SLANG_WGSL) ? "+ 1.0f + 1.0f" : "+ 1.0 + 1.0";
+        T_EQ_INT(count_lines_with(s, "+ 1.0"), 2);
+        T_EQ_INT(count_lines_with(s, two), 1);
+        const char* t = first_temp_with(s, two);
+        T_ASSERT(t[0] == '_');
+        char expect[64];
+        snprintf(expect, sizeof(expect), "= %s + 1.0", t);
+        T_ASSERT(textgen_has(s, expect));
+    }
+    T_HAS(pipe_source(&tp, _SKCC_SLANG_GLSL410, "vs"), "    float _");
+    T_HAS(pipe_source(&tp, _SKCC_SLANG_HLSL5, "vs"), "    float _");
+    T_HAS(pipe_source(&tp, _SKCC_SLANG_METAL_MACOS, "vs"), "    float _");
+    T_HAS(pipe_source(&tp, _SKCC_SLANG_WGSL, "vs"), "    var _");
+    T_ASSERT(pipe_src_valid(&tp));
+}
+
+// a call chain of n functions, each one if level deeper after inlining
+static const char* if_chain_src(int n) {
+    _skcc_strbuf_t sb;
+    _skcc_sb_init(&sb, t_arena());
+    _skcc_sb_puts(&sb, "@vs vs\nin float a;\nfloat f0(float x) { return x * 1.5; }\n");
+    for (int i = 1; i < n; i++) {
+        _skcc_sb_printf(&sb, "float f%d(float x) { float r = x; if (x > 0.0) { r = f%d(x) + 1.0; } return r; }\n", i, i - 1);
+    }
+    _skcc_sb_printf(&sb, "void main() { gl_Position = vec4(f%d(a)); }\n", n - 1);
+    _skcc_sb_puts(&sb, "@end\n@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
+    return _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb));
+}
+
+TEST(textgen_nesting_limit) {
+    tp.no_opt = false;
+    // the function body and n - 1 nested if bodies
+    T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+    T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING + 1), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "control flow nesting is too deep");
+    // SPIR-V output has no walker
+    T_EQ_CSTR(pipe_run(&tp, if_chain_src(_SKCC_TG_MAX_NESTING + 1), _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_BACKEND), "");
+}
+
 TEST(textgen_assign_array) {
     _skcc_tg_t g;
     _skcc_spv_module_t m;
@@ -296,6 +462,10 @@ void suite_back_textgen(void) {
     RUN(textgen_loops);
     RUN(textgen_forwarding);
     RUN(textgen_member_names);
+    RUN(textgen_name_index);
+    RUN(textgen_used_names);
+    RUN(textgen_expr_depth);
+    RUN(textgen_nesting_limit);
     RUN(textgen_assign_array);
     RUN(textgen_literals);
     RUN(textgen_tables);

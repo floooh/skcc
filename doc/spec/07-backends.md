@@ -48,6 +48,14 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
     the vertex shader options).
   - Unsupported forms are errors: `OpPhi`, a jump out of a nested loop or
     switch, a loop exit in a continue block inside a switch.
+  - Nesting: the walker recurses once per nested statement body (if,
+    else, loop, switch case, copied continue block). More than 256 nested
+    bodies (`TG_MAX_NESTING`) or 64 nested loops and switches
+    (`TG_MAX_SCOPES`) are an error "control flow nesting is too deep"
+    (inlining can nest deeper than the parser allows,
+    `03-glsl-language.md`). Statements one after the other are a loop,
+    not a recursion; a walk that comes to more blocks than the function
+    has is an internal error (a branch cycle).
 - Expression forwarding: each result has a kind (pure, load, side effect,
   inline, custom).
   - A pure result or a load used once in the same block is written at its
@@ -59,6 +67,20 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
     members; their components are written as `[k]`.
   - All other results get a temporary named `_<id>`. A temporary used in
     another block is declared at the top of the function.
+  - Depth limit: the depth of a forwarded or inline value is 1 + the
+    largest depth of its forwarded and inline operands (other operands,
+    constants and temporaries count 0). A forwarded value with a depth
+    above 256 (`TG_MAX_EXPR_DEPTH`) is not forwarded: it gets a temporary
+    as above (same name, declaration and place) and depth 0. So one
+    statement has at most 256 levels of forwarded values below its own
+    value (pointer and opaque values are always inline; their chains
+    follow the type nesting, at most 64 levels). The depth comes from
+    the SPIR-V operands in block order, not from the backend's writer,
+    so it is the same for all text backends (only the kinds of the
+    backends differ). An expression below the limit does not change.
+  - The analysis resets the per id state only for the ids that the
+    function defines or uses, not for all ids of the module (linear time
+    with many functions).
 - Names: `OpName` names. Runs of `__` become `_` (reserved in GLSL).
   Names that collide with target keywords, type names or built-in
   function names (all locals, also the inlined ones, are declared at the
@@ -76,9 +98,12 @@ that can fail return a result with `ok` (`tg_deco()`, `tg_const_u32()`,
   type names only, so a member `dst` stays `dst`, as in sokol-shdc).
   Duplicate names get a `_<id>` suffix, and
   `_<id>_<k>` (k = 1, 2, ...) when that name is used too; never a
-  temporary name `_<n>`. Interface and resource
-  names never change (reflection uses them), except where a rule below
-  says so. MSL and WGSL bind resources by slot only: a resource variable
+  temporary name `_<n>`. The used names are a `base/map` set
+  (`tg_name_used()`, `tg_use_name()`), the first `OpName` of each id and
+  the first non-empty `OpMemberName` of each member are indexed once in
+  `tg_init()`: no name lookup scans a list that grows with the input.
+  Interface and resource names never change (reflection uses them),
+  except where a rule below says so. MSL and WGSL bind resources by slot only: a resource variable
   (uniform block instance, storage buffer, texture, sampler, storage
   image) with a reserved name gets a unique name (`tg_fix_resource_names()`). GLSL keeps all struct member names (`opts.keep_member_names`): they
   are valid in the input, and sokol_gfx GL finds uniform members by name.

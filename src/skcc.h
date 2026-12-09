@@ -2073,6 +2073,11 @@ typedef struct {
 } _skcc_tg_scope_t;
 
 #define _SKCC_TG_MAX_SCOPES (64)
+// nested statement bodies (if, else, loop, case), the walker recurses once per level
+#define _SKCC_TG_MAX_NESTING (256)
+// forwarded values nest at most this deep in one expression, a deeper
+// value gets a temporary (the expression writers recurse once per level)
+#define _SKCC_TG_MAX_EXPR_DEPTH (256)
 
 // target options from tg_desc_t.opts; a backend can set entry_ret later
 typedef struct {
@@ -2110,6 +2115,8 @@ typedef struct {
     bool is_entry;
     _skcc_tg_scope_t scopes[_SKCC_TG_MAX_SCOPES];
     int num_scopes;
+    int nesting;                    // nested walks (statement bodies)
+    int num_blocks;
     bool no_break;                  // in a copied continue block inside a switch
 } _skcc_tg_fn_t;
 
@@ -2132,9 +2139,13 @@ struct _skcc_tg_t {
     int* def_idx;
     uint32_t* user_block;
     int* user_idx;
+    int* depth;                     // expression depth of a forwarded or inline value
     const _skcc_spv_block_t** blocks;     // by label id
     int* block_pos;                 // by label id, order in the function
-    _SKCC_ARR(_skcc_str_t) used_names;
+    _skcc_map_t used_names;         // names in use (value 1)
+    const _skcc_spv_inst_t** opname;      // by id: the first OpName
+    _skcc_map_t member_names;       // {struct id, member index}: index in member_name_strs
+    _skcc_str_t* member_name_strs;  // first non-empty OpMemberName of each member
     _skcc_tg_fn_t fn;               // current function
     _skcc_tg_mod_t mod;
     _skcc_tg_opts_t opts;
@@ -19038,6 +19049,32 @@ _SKCC_PRIVATE void _skcc_tg_error(_skcc_tg_t* g, const char* fmt, ...) {
     g->ok = false;
 }
 
+// name lookups without a scan of the debug section: the first OpName of
+// each id, the first non-empty OpMemberName of each struct member
+_SKCC_PRIVATE void _skcc_textgen_index_names(_skcc_tg_t* g) {
+    const _skcc_spv_inst_t* first = g->m->sections[_SKCC_SPV_SEC_DEBUG].first;
+    int num = 0;
+    for (const _skcc_spv_inst_t* i = first; i; i = i->next) {
+        num += (i->op == _SKCC_SPV_OP_MEMBER_NAME) ? 1 : 0;
+    }
+    g->member_name_strs = _SKCC_ARENA_NEW_N(g->a, _skcc_str_t, num + 1);
+    _skcc_map_init(&g->member_names, g->a);
+    int k = 0;
+    for (const _skcc_spv_inst_t* i = first; i; i = i->next) {
+        if ((i->op == _SKCC_SPV_OP_NAME) && (i->ops[0] <= g->bound) && !g->opname[i->ops[0]]) {
+            g->opname[i->ops[0]] = i;
+        } else if (i->op == _SKCC_SPV_OP_MEMBER_NAME) {
+            _skcc_str_t s = _skcc_spv_get_str(g->a, i->ops, i->num_ops, 2);
+            if ((s.len > 0) && (_skcc_map_get_words(&g->member_names, i->ops, 2) < 0)) {
+                SKCC_ASSERT(k < num);
+                g->member_name_strs[k] = s;
+                _skcc_map_set_words(&g->member_names, i->ops, 2, k);
+                k++;
+            }
+        }
+    }
+}
+
 _SKCC_PRIVATE void _skcc_tg_init(_skcc_tg_t* g, const _skcc_tg_desc_t* desc) {
     _skcc_arena_t* a = desc->a;
     uint32_t n = desc->m->bound + 1;
@@ -19059,10 +19096,14 @@ _SKCC_PRIVATE void _skcc_tg_init(_skcc_tg_t* g, const _skcc_tg_desc_t* desc) {
         .def_idx = _SKCC_ARENA_NEW_N(a, int, n),
         .user_block = _SKCC_ARENA_NEW_N(a, uint32_t, n),
         .user_idx = _SKCC_ARENA_NEW_N(a, int, n),
+        .depth = _SKCC_ARENA_NEW_N(a, int, n),
         .blocks = _SKCC_ARENA_NEW_N(a, const _skcc_spv_block_t*, n),
         .block_pos = _SKCC_ARENA_NEW_N(a, int, n),
+        .opname = _SKCC_ARENA_NEW_N(a, const _skcc_spv_inst_t*, n),
         .opts = desc->opts,
     };
+    _skcc_map_init(&g->used_names, a);
+    _skcc_textgen_index_names(g);
 }
 
 // --- module lookups ---
@@ -19077,25 +19118,21 @@ _SKCC_PRIVATE _skcc_str_t _skcc_tg_string(const _skcc_tg_t* g, const _skcc_spv_i
 
 // OpName or ""
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_opname(const _skcc_tg_t* g, uint32_t id) {
-    for (const _skcc_spv_inst_t* i = g->m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
-        if ((i->op == _SKCC_SPV_OP_NAME) && (i->ops[0] == id)) {
-            return _skcc_tg_string(g, i, 1);
-        }
+    if ((id <= g->bound) && g->opname[id]) {
+        return _skcc_tg_string(g, g->opname[id], 1);
     }
     return _SKCC_STR("");
 }
 
 // OpMemberName or "_m<idx>"
 _SKCC_PRIVATE _skcc_str_t _skcc_tg_member_name(const _skcc_tg_t* g, uint32_t sid, int idx) {
-    for (const _skcc_spv_inst_t* i = g->m->sections[_SKCC_SPV_SEC_DEBUG].first; i; i = i->next) {
-        if ((i->op == _SKCC_SPV_OP_MEMBER_NAME) && (i->ops[0] == sid) && (i->ops[1] == (uint32_t)idx)) {
-            _skcc_str_t s = _skcc_tg_string(g, i, 2);
-            if (s.len > 0) {
-                bool (*reserved)(_skcc_str_t) = g->hooks.reserved_member ? g->hooks.reserved_member : g->hooks.reserved;
-                bool rename = !g->opts.keep_member_names && reserved && reserved(s);
-                return rename ? _skcc_str_fmt(g->a, "%.*s_", _SKCC_STR_ARG(s)) : s;
-            }
-        }
+    uint32_t key[2] = { sid, (uint32_t)idx };
+    int k = _skcc_map_get_words(&g->member_names, key, 2);
+    if (k >= 0) {
+        _skcc_str_t s = g->member_name_strs[k];
+        bool (*reserved)(_skcc_str_t) = g->hooks.reserved_member ? g->hooks.reserved_member : g->hooks.reserved;
+        bool rename = !g->opts.keep_member_names && reserved && reserved(s);
+        return rename ? _skcc_str_fmt(g->a, "%.*s_", _SKCC_STR_ARG(s)) : s;
     }
     return _skcc_str_fmt(g->a, "_m%d", idx);
 }
@@ -19334,13 +19371,13 @@ _SKCC_PRIVATE _skcc_tg_img_ops_t _skcc_tg_image_ops(_skcc_tg_t* g, const _skcc_s
 
 // --- names ---
 
-_SKCC_PRIVATE bool _skcc_textgen_name_used(const _skcc_tg_t* g, _skcc_str_t s) {
-    for (int i = 0; i < g->used_names.len; i++) {
-        if (_skcc_str_eq(g->used_names.items[i], s)) {
-            return true;
-        }
-    }
-    return false;
+_SKCC_PRIVATE bool _skcc_tg_name_used(const _skcc_tg_t* g, _skcc_str_t s) {
+    return _skcc_map_get_str(&g->used_names, s) >= 0;
+}
+
+// mark a name as used: tg_unique does not give it to another id
+_SKCC_PRIVATE void _skcc_tg_use_name(_skcc_tg_t* g, _skcc_str_t s) {
+    _skcc_map_set_str(&g->used_names, s, 1);
 }
 
 // true when s is in a word list sorted in byte order (strcmp)
@@ -19377,7 +19414,7 @@ _SKCC_PRIVATE bool _skcc_textgen_is_temp_name(_skcc_str_t s) {
 // a name that never changes (interface and resource names)
 _SKCC_PRIVATE void _skcc_tg_fix_name(_skcc_tg_t* g, uint32_t id, _skcc_str_t name) {
     g->names[id] = name;
-    _skcc_arr_push(g->a, &g->used_names, name);
+    _skcc_tg_use_name(g, name);
 }
 
 // a unique name, based on the wish (reserved words get a '_' suffix)
@@ -19396,15 +19433,15 @@ _SKCC_PRIVATE _skcc_str_t _skcc_tg_unique(_skcc_tg_t* g, _skcc_str_t wish, uint3
     if (_skcc_str_starts_with(s, _SKCC_STR("gl_")) || _skcc_textgen_is_temp_name(s) || (g->hooks.reserved && g->hooks.reserved(s))) {
         s = _skcc_str_fmt(g->a, "%.*s%s", _SKCC_STR_ARG(s), _skcc_str_ends_with(s, _SKCC_STR("_")) ? "0" : "_");
     }
-    if (_skcc_textgen_name_used(g, s)) {
+    if (_skcc_tg_name_used(g, s)) {
         // "<name>_<id>", then "<name>_<id>_<k>" until the name is free
         _skcc_str_t base = _skcc_str_fmt(g->a, "%.*s%s%u", _SKCC_STR_ARG(s), _skcc_str_ends_with(s, _SKCC_STR("_")) ? "" : "_", id);
         s = base;
-        for (uint32_t k = 1; _skcc_textgen_name_used(g, s) || _skcc_textgen_is_temp_name(s); k++) {
+        for (uint32_t k = 1; _skcc_tg_name_used(g, s) || _skcc_textgen_is_temp_name(s); k++) {
             s = _skcc_str_fmt(g->a, "%.*s_%u", _SKCC_STR_ARG(base), k);
         }
     }
-    _skcc_arr_push(g->a, &g->used_names, s);
+    _skcc_tg_use_name(g, s);
     return s;
 }
 
@@ -19655,17 +19692,35 @@ _SKCC_PRIVATE _skcc_textgen_ids_t _skcc_textgen_operands(_skcc_tg_t* g, const _s
     return (_skcc_textgen_ids_t){ .idx = idx, .num = num };
 }
 
+// per id state of the analysis back to zero
+_SKCC_PRIVATE void _skcc_textgen_reset_id(_skcc_tg_t* g, uint32_t id) {
+    if (id <= g->bound) {
+        g->flags[id] = 0;
+        g->uses[id] = 0;
+        g->def_block[id] = 0;
+        g->user_block[id] = 0;
+        g->depth[id] = 0;
+    }
+}
+
 _SKCC_PRIVATE void _skcc_textgen_analyze(_skcc_tg_t* g, const _skcc_spv_func_t* f) {
-    uint32_t n = g->bound + 1;
-    _skcc_clear(g->flags, sizeof(uint16_t) * n);
-    _skcc_clear(g->uses, sizeof(int) * n);
-    _skcc_clear(g->def_block, sizeof(uint32_t) * n);
-    _skcc_clear(g->user_block, sizeof(uint32_t) * n);
     int buf[64];
+    // reset the ids that the function defines or uses, not all ids (that
+    // takes quadratic time with many functions)
+    for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+        for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+            _skcc_textgen_reset_id(g, i->id);
+            _skcc_textgen_ids_t ops = _skcc_textgen_operands(g, i, buf, 64);
+            for (int j = 0; j < ops.num; j++) {
+                _skcc_textgen_reset_id(g, i->ops[ops.idx[j]]);
+            }
+        }
+    }
     int pos = 0;
     for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
         g->blocks[b->label] = b;
         g->block_pos[b->label] = pos++;
+        g->fn.num_blocks = pos;
         int k = 0;
         for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next, k++) {
             if (i->id) {
@@ -19775,6 +19830,31 @@ _SKCC_PRIVATE void _skcc_textgen_analyze(_skcc_tg_t* g, const _skcc_spv_func_t* 
                     break;
                 }
             }
+        }
+    }
+    // expression depth: 1 + the largest depth of the forwarded and inline
+    // operands. A forwarded value deeper than TG_MAX_EXPR_DEPTH is not
+    // forwarded (it gets a temporary, depth 0). The block order puts each
+    // definition before its uses, so the operands have their depth already.
+    for (const _skcc_spv_block_t* b = f->first; b; b = b->next) {
+        for (const _skcc_spv_inst_t* i = b->insts.first; i; i = i->next) {
+            if (!i->id || !(g->flags[i->id] & (_SKCC_TEXTGEN_F_FWD | _SKCC_TEXTGEN_F_INLINE))) {
+                continue;
+            }
+            int d = 0;
+            _skcc_textgen_ids_t ops = _skcc_textgen_operands(g, i, buf, 64);
+            for (int j = 0; j < ops.num; j++) {
+                uint32_t x = i->ops[ops.idx[j]];
+                if ((x <= g->bound) && (g->flags[x] & (_SKCC_TEXTGEN_F_FWD | _SKCC_TEXTGEN_F_INLINE))) {
+                    d = _SKCC_MAX(d, g->depth[x]);
+                }
+            }
+            d++;
+            if ((d > _SKCC_TG_MAX_EXPR_DEPTH) && !(g->flags[i->id] & _SKCC_TEXTGEN_F_INLINE)) {
+                g->flags[i->id] &= (uint16_t)~_SKCC_TEXTGEN_F_FWD;
+                d = 0;
+            }
+            g->depth[i->id] = d;
         }
     }
     // temporaries
@@ -20387,12 +20467,20 @@ _SKCC_PRIVATE void _skcc_textgen_emit_loop(_skcc_tg_t* g, const _skcc_spv_block_
 }
 
 _SKCC_PRIVATE void _skcc_textgen_walk(_skcc_tg_t* g, uint32_t label, uint32_t stop) {
+    if (g->fn.nesting >= _SKCC_TG_MAX_NESTING) {
+        if (g->ok) {
+            _skcc_tg_error(g, "control flow nesting is too deep");
+        }
+        return;
+    }
+    g->fn.nesting++;
+    // each block comes at most once in one walk, more is a cycle
     int guard = 0;
     while (label && (label != stop) && g->ok) {
         const _skcc_spv_block_t* b = (label <= g->bound) ? g->blocks[label] : 0;
-        if (!b || (++guard > 100000)) {
+        if (!b || (++guard > g->fn.num_blocks)) {
             _skcc_tg_error(g, "internal error: bad branch target %u", label);
-            return;
+            break;
         }
         const _skcc_spv_inst_t* term = _skcc_spv_block_terminator(b);
         const _skcc_spv_inst_t* mi = term ? term->prev : 0;
@@ -20403,6 +20491,7 @@ _SKCC_PRIVATE void _skcc_textgen_walk(_skcc_tg_t* g, uint32_t label, uint32_t st
         }
         label = _skcc_textgen_block_body(g, b, stop);
     }
+    g->fn.nesting--;
 }
 
 // body of a function: '{', local variables, statements, '}'; the caller
@@ -20643,7 +20732,7 @@ _SKCC_PRIVATE bool _skcc_textgen_fix_resource(_skcc_tg_t* g, uint32_t var, _skcc
 // the reflection keeps the GLSL names), the other names come first
 _SKCC_PRIVATE void _skcc_tg_fix_resource_names(_skcc_tg_t* g, const _skcc_refl_bindings_t* b, const char* const* fixed, int num_fixed, bool rename) {
     for (int k = 0; k < num_fixed; k++) {
-        _skcc_arr_push(g->a, &g->used_names, _skcc_str_from_cstr(fixed[k]));
+        _skcc_tg_use_name(g, _skcc_str_from_cstr(fixed[k]));
     }
     for (int pass = 0; pass < 2; pass++) {
         for (int k = 0; k < b->ubs.len; k++) {
@@ -22212,14 +22301,11 @@ _SKCC_PRIVATE void _skcc_glsl_fix_names(_skcc_glsl_gl_t* c, const bool* used) {
     // interface or resource variable with the same name is an error
     for (int i = 0; i < b->pairs.len; i++) {
         const _skcc_refl_pair_t* p = &b->pairs.items[i];
-        for (int k = 0; k < g->used_names.len; k++) {
-            if (_skcc_str_eq(g->used_names.items[k], p->name)) {
-                _skcc_tg_error(g, "the combined texture-sampler name '%.*s' (texture '%.*s', sampler '%.*s') is already the name of another variable", _SKCC_STR_ARG(p->name),
-                    _SKCC_STR_ARG(p->tex_name), _SKCC_STR_ARG(p->smp_name));
-                break;
-            }
+        if (_skcc_tg_name_used(g, p->name)) {
+            _skcc_tg_error(g, "the combined texture-sampler name '%.*s' (texture '%.*s', sampler '%.*s') is already the name of another variable", _SKCC_STR_ARG(p->name),
+                _SKCC_STR_ARG(p->tex_name), _SKCC_STR_ARG(p->smp_name));
         }
-        _skcc_arr_push(g->a, &g->used_names, p->name);
+        _skcc_tg_use_name(g, p->name);
     }
 }
 
@@ -23843,7 +23929,7 @@ _SKCC_PRIVATE void _skcc_hlsl_fix_names(_skcc_hlsl_hl_t* c) {
         // the flat cbuffer members "<inst>_<member>" are globals too
         const _skcc_spv_inst_t* st = _skcc_tg_pointee(g, _skcc_hlsl_def(c, ub->var)->type);
         for (int m = 0; m < st->num_ops; m++) {
-            _skcc_arr_push(g->a, &g->used_names, _skcc_hlsl_ub_member(c, ub, m));
+            _skcc_tg_use_name(g, _skcc_hlsl_ub_member(c, ub, m));
         }
     }
 }

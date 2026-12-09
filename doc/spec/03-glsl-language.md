@@ -138,18 +138,31 @@ array dimension, struct specifier, initializer list, unary operator,
 `?:` and assignment counts a level, and so does each operator of a
 left-deep chain (binary operators, the comma operator, postfix `[]`, `.`,
 `++`, `--`). So the AST height is below the limit and the recursive
-passes (sema, lower, the AST dump, the text backends) have a bounded C
-stack (about 0.5 MB at the limit in a debug build, the expression
-writers of the text backends use the most). After this error the parser
-skips the rest of the snippet without more errors.
+passes over the AST (sema, lower, the AST dump) have a bounded C stack
+(about 0.5 MB at the limit in a debug build). After this error the
+parser skips the rest of the snippet without more errors.
 
-Known gap: the text backends forward single-use values into one
-expression, so the expression writer recurses once per forwarded value,
-not once per AST level. A long chain of non-constant values (e.g. 20000
-statements `v += 1.0;`, or a long call chain on a non-constant input after
-inlining) gives a deep expression and can overflow the C stack in the
-GLSL, HLSL and MSL backends (WGSL at a larger size). SPIR-V output is not
-affected.
+The text backends do not work on the AST but on the optimized SPIR-V,
+where inlining can make values and control flow nest deeper than the
+source. Their own limits keep their C stack bounded (`07-backends.md`,
+shared rules):
+
+- Expressions: the expression writer recurses once per value that is
+  forwarded into the expression of its user. A forwarded value nests at
+  most 256 levels deep (`TG_MAX_EXPR_DEPTH`); a deeper value gets a
+  temporary, so a long chain of non-constant values (e.g. 160000
+  statements `v += 1.0;`, or a long call chain on a non-constant input
+  after inlining) becomes a few statements of at most 256 levels each.
+  This is not an error, and the output of shorter chains does not
+  change. Measured in a debug build (arm64): 0.8 to 1.8 KB of C stack per
+  level, at most about 0.47 MB at the limit.
+- Statements: nested statement bodies (if, else, loop, switch case) nest
+  at most 256 levels (`TG_MAX_NESTING`, error "control flow nesting is
+  too deep", about 0.33 KB of C stack per level in a debug build); loops
+  and switches at most 64 (`TG_MAX_SCOPES`, the same error). Statements
+  one after the other do not recurse.
+
+SPIR-V output (`spirv_vk`) has none of these limits.
 
 Qualifiers: all storage, auxiliary (`centroid`, `sample`, `patch`),
 interpolation, parameter, precision, variance (`invariant`), `precise` and
