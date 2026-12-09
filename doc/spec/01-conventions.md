@@ -48,9 +48,10 @@ LLM maintained.
   (tests, `tests/main.c`). Both are single translation units.
 - fibs files: `fibs.ts` (local development: `skcc` and `skcc-test`),
   `fibs-skcc.ts` (for other projects: the interface target `skcc-lib`)
-  and `fibs-skcc-tool.ts` (for other projects: the target `skcc`; its
-  compiler options are shared with `fibs.ts`). Both import modules can be
-  imported into one project.
+  and `fibs-skcc-tool.ts` (for other projects: the command
+  `fibs skcc install` and the job `sokolskcc`; the target `skcc` exists
+  only during the install; its compiler options are shared with
+  `fibs.ts`). Both import modules can be imported into one project.
 - `build_macos.sh`, `build_linux.sh`, `build_win.cmd`: build the tool into
   `build/` with the C compiler only (no cmake, no fibs; `build_win.cmd`
   runs in a Visual Studio Developer Command Prompt). CI runs them.

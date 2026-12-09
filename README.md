@@ -88,7 +88,9 @@ Two fibs modules, which can also be imported together:
 
 - `fibs-skcc.ts`: `skcc.h` as the interface target `skcc-lib` (include
   directory `src/`)
-- `fibs-skcc-tool.ts`: the command line tool as the target `skcc`
+- `fibs-skcc-tool.ts`: the command `fibs skcc install` and the job
+  `sokolskcc`, which compiles a shader into a C header (like the job
+  `sokolshdc` of sokol-shdc)
 
 ```ts
 c.addImport({
@@ -97,6 +99,17 @@ c.addImport({
     files: ['fibs-skcc.ts', 'fibs-skcc-tool.ts'],
 });
 ```
+
+`fibs skcc install` builds the tool with the host release config and
+copies it to `.fibs/sdks/skcc/`. The job uses this binary and warns when
+it is missing or older than the import. Add the job to a target:
+
+```ts
+t.addJob({ job: 'sokolskcc', args: { src: 'shader.glsl' } });
+```
+
+Job arguments: `src`, `out`, `srcDir`, `outDir`, `slang`, `fmt`,
+`defines`, `module`, `reflection`, `errfmt` (run `fibs list jobs`).
 
 `fibs.ts` is only for local development.
 
