@@ -86,6 +86,7 @@ Library (see the comment at the top of `src/skcc.h`):
 ```c
 #include "sokol_gfx.h"
 #define SKCC_SOKOL_GLUE
+#define SKCC_ENABLE_MSL
 #define SKCC_IMPL
 #include "skcc.h"
 
@@ -105,8 +106,10 @@ if (skcc_compile(&(skcc_compile_desc_t){
 skcc_shutdown();
 ```
 
-Without `SKCC_SOKOL_GLUE`, `skcc_shader()` returns the same data in skcc's
-own structs. The library does no file I/O: `@include` files come from a
+`SKCC_ENABLE_GLSL`, `SKCC_ENABLE_HLSL`, `SKCC_ENABLE_MSL`,
+`SKCC_ENABLE_WGSL` and `SKCC_ENABLE_SPIRV_VK` select the backends that are
+compiled in (at least one). Without `SKCC_SOKOL_GLUE`, `skcc_shader()`
+returns the same data in skcc's own structs. The library does no file I/O: `@include` files come from a
 callback. It does not have the output formats of the command line tool
 (C header, Zig, bare, YAML) or `--bytecode`.
 

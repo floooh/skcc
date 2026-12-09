@@ -10,6 +10,12 @@
 #define _POSIX_C_SOURCE 200809L     // popen (driver/bytecode.c)
 #endif
 #define SKCC_IMPL
+// all backends
+#define SKCC_ENABLE_GLSL
+#define SKCC_ENABLE_HLSL
+#define SKCC_ENABLE_MSL
+#define SKCC_ENABLE_WGSL
+#define SKCC_ENABLE_SPIRV_VK
 #include "skcc.h"
 #include "driver/fs.c"
 #include "driver/cli.c"

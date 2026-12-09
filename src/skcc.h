@@ -17,6 +17,18 @@
     implementation. The implementation is C99 (not C++), the declarations
     can also be used from C++.
 
+    Select the backends with these defines before including the
+    implementation, at least one is required (else #error):
+
+        SKCC_ENABLE_GLSL        - glsl410, glsl430, glsl300es, glsl310es
+        SKCC_ENABLE_HLSL        - hlsl4, hlsl5
+        SKCC_ENABLE_MSL         - metal_macos, metal_ios, metal_sim
+        SKCC_ENABLE_WGSL        - wgsl
+        SKCC_ENABLE_SPIRV_VK    - spirv_vk
+
+    A shader language of a backend that is not enabled is a compile error
+    of skcc_compile().
+
     Optionally provide the following defines before including the
     implementation:
 
@@ -453,6 +465,13 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
 #ifdef SKCC_IMPL
 #ifndef SKCC_IMPL_INCLUDED
 #define SKCC_IMPL_INCLUDED (1)
+#if !defined(SKCC_ENABLE_GLSL) && !defined(SKCC_ENABLE_HLSL) && !defined(SKCC_ENABLE_MSL) && !defined(SKCC_ENABLE_WGSL) && !defined(SKCC_ENABLE_SPIRV_VK)
+#error "skcc.h: define at least one of SKCC_ENABLE_GLSL, SKCC_ENABLE_HLSL, SKCC_ENABLE_MSL, SKCC_ENABLE_WGSL, SKCC_ENABLE_SPIRV_VK"
+#endif
+// the text backends share back/textgen
+#if defined(SKCC_ENABLE_GLSL) || defined(SKCC_ENABLE_HLSL) || defined(SKCC_ENABLE_MSL) || defined(SKCC_ENABLE_WGSL)
+#define _SKCC_ENABLE_TEXTGEN (1)
+#endif
 #include <string.h>
 #include <stdarg.h>
 #include <stdlib.h>     // malloc, free, abort, strtod, strtoull
@@ -1898,6 +1917,7 @@ typedef struct {
 } _skcc_refl_t;
 
 // >>> back/textgen.h
+#if defined(_SKCC_ENABLE_TEXTGEN)
 // textgen: shared parts of the text backends: names, use counts, expression
 // forwarding, temporaries and the structured control flow walker.
 // See doc/spec/07-backends.md (Shared rules).
@@ -2052,6 +2072,7 @@ typedef struct {
     _skcc_str_t member;           // struct member name (built-ins: "gl_Position", "gl_FragCoord" or the OpName)
 } _skcc_tg_io_t;
 typedef _SKCC_ARR(_skcc_tg_io_t) _skcc_tg_ios_t;
+#endif
 
 // >>> job.h
 // job: runs the compiler pipeline: input, front end, lowering, optimizer,
@@ -2619,6 +2640,40 @@ _SKCC_PRIVATE const char* _skcc_family_define(_skcc_family_t f) {
         case _SKCC_FAMILY_WGSL: return "SOKOL_WGSL";
         case _SKCC_FAMILY_SPIRV: return 0;
         default: SKCC_ASSERT_UNREACHABLE();
+    }
+}
+
+// the SKCC_ENABLE_* define of a family's backend
+_SKCC_PRIVATE const char* _skcc_family_enable_define(_skcc_family_t f) {
+    switch (f) {
+        case _SKCC_FAMILY_GLSL: return "SKCC_ENABLE_GLSL";
+        case _SKCC_FAMILY_HLSL: return "SKCC_ENABLE_HLSL";
+        case _SKCC_FAMILY_MSL: return "SKCC_ENABLE_MSL";
+        case _SKCC_FAMILY_WGSL: return "SKCC_ENABLE_WGSL";
+        case _SKCC_FAMILY_SPIRV: return "SKCC_ENABLE_SPIRV_VK";
+        default: SKCC_ASSERT_UNREACHABLE();
+    }
+}
+
+// the backend of a family is compiled in (SKCC_ENABLE_*)
+_SKCC_PRIVATE bool _skcc_family_enabled(_skcc_family_t f) {
+    switch (f) {
+#if defined(SKCC_ENABLE_GLSL)
+        case _SKCC_FAMILY_GLSL: return true;
+#endif
+#if defined(SKCC_ENABLE_HLSL)
+        case _SKCC_FAMILY_HLSL: return true;
+#endif
+#if defined(SKCC_ENABLE_MSL)
+        case _SKCC_FAMILY_MSL: return true;
+#endif
+#if defined(SKCC_ENABLE_WGSL)
+        case _SKCC_FAMILY_WGSL: return true;
+#endif
+#if defined(SKCC_ENABLE_SPIRV_VK)
+        case _SKCC_FAMILY_SPIRV: return true;
+#endif
+        default: return false;
     }
 }
 
@@ -17572,6 +17627,7 @@ _SKCC_PRIVATE void _skcc_opt_run(_skcc_spv_module_t* m) {
 }
 
 // >>> back/textgen.c
+#if defined(_SKCC_ENABLE_TEXTGEN)
 // per-id flags
 enum {
     _SKCC_TEXTGEN_F_FWD = (1 << 0),       // written at its single use
@@ -19345,8 +19401,10 @@ _SKCC_PRIVATE bool _skcc_tg_constant(_skcc_tg_t* g, const _skcc_spv_inst_t* i, c
             return false;
     }
 }
+#endif
 
 // >>> back/glsl.c
+#if defined(SKCC_ENABLE_GLSL)
 // glsl: GLSL backend (glsl410, glsl430, glsl300es, glsl310es).
 // See doc/spec/07-backends.md.
 
@@ -20756,8 +20814,10 @@ _SKCC_PRIVATE bool _skcc_glsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     *out = _skcc_sb_str(&sb);
     return g->ok;
 }
+#endif
 
 // >>> back/hlsl.c
+#if defined(SKCC_ENABLE_HLSL)
 // hlsl: HLSL backend (hlsl4, hlsl5). See doc/spec/07-backends.md.
 
 typedef struct {
@@ -21900,8 +21960,10 @@ _SKCC_PRIVATE bool _skcc_hlsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     *out = _skcc_sb_str(&sb);
     return g->ok;
 }
+#endif
 
 // >>> back/msl.c
+#if defined(SKCC_ENABLE_MSL)
 // msl: Metal Shading Language backend (metal_macos, metal_ios, metal_sim).
 // See doc/spec/07-backends.md.
 
@@ -22996,8 +23058,10 @@ _SKCC_PRIVATE bool _skcc_msl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_
     *out = _skcc_sb_str(&sb);
     return g->ok;
 }
+#endif
 
 // >>> back/spirv_vk.c
+#if defined(SKCC_ENABLE_SPIRV_VK)
 // spirv_vk: SPIR-V binary for sokol_gfx Vulkan. See doc/spec/07-backends.md.
 
 typedef struct {
@@ -23082,8 +23146,10 @@ _SKCC_PRIVATE bool _skcc_spirv_vk_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_
     out->len = (int)size;
     return true;
 }
+#endif
 
 // >>> back/wgsl.c
+#if defined(SKCC_ENABLE_WGSL)
 // wgsl: WGSL backend. See doc/spec/07-backends.md.
 
 typedef struct {
@@ -24317,6 +24383,7 @@ _SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
     *out = _skcc_sb_str(&sb);
     return g->ok;
 }
+#endif
 
 // >>> back/back.c
 // back: backend dispatch by shader language. See doc/spec/07-backends.md.
@@ -24325,11 +24392,21 @@ _SKCC_PRIVATE bool _skcc_wgsl_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag
 // each option tag (OPTS_GLSL, OPTS_HLSL, OPTS_MSL)
 _SKCC_PRIVATE bool _skcc_back_gen(_skcc_str_t* out, _skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, const uint32_t* opts) {
     switch (_skcc_slang_family(slang)) {
+#if defined(SKCC_ENABLE_GLSL)
         case _SKCC_FAMILY_GLSL: return _skcc_glsl_gen(out, a, d, loc, m, refl, slang, opts[_SKCC_OPTS_GLSL]);
+#endif
+#if defined(SKCC_ENABLE_HLSL)
         case _SKCC_FAMILY_HLSL: return _skcc_hlsl_gen(out, a, d, loc, m, refl, slang, opts[_SKCC_OPTS_HLSL]);
+#endif
+#if defined(SKCC_ENABLE_MSL)
         case _SKCC_FAMILY_MSL: return _skcc_msl_gen(out, a, d, loc, m, refl, slang, opts[_SKCC_OPTS_MSL]);
+#endif
+#if defined(SKCC_ENABLE_WGSL)
         case _SKCC_FAMILY_WGSL: return _skcc_wgsl_gen(out, a, d, loc, m, refl, slang);
+#endif
+#if defined(SKCC_ENABLE_SPIRV_VK)
         case _SKCC_FAMILY_SPIRV: return _skcc_spirv_vk_gen(out, a, d, loc, m, refl);
+#endif
         default:
             _skcc_diag_error(d, loc, "%s output is not implemented", _skcc_slang_name(slang));
             return false;
@@ -24442,6 +24519,18 @@ _SKCC_PRIVATE bool _skcc_job_is_stage_snippet(const _skcc_input_snippet_t* s) {
 
 // run the pipeline, false on errors (messages in job->diag)
 _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
+    // shader languages of backends that are not compiled in
+    bool enabled = true;
+    for (int s = 0; s < _SKCC_SLANG_NUM; s++) {
+        const _skcc_family_t f = _skcc_slang_family((_skcc_slang_t)s);
+        if ((job->desc.slangs & _SKCC_SLANG_BIT(s)) && !_skcc_family_enabled(f)) {
+            _skcc_diag_error(&job->diag, _skcc_job_no_loc, "shader language '%s' is not enabled (%s)", _skcc_slang_name((_skcc_slang_t)s), _skcc_family_enable_define(f));
+            enabled = false;
+        }
+    }
+    if (!enabled) {
+        return false;
+    }
     if (!_skcc_input_parse(&job->res.input, &job->arena, &job->diag, job->desc.path, job->desc.read_fn, job->desc.read_user)) {
         return false;
     }

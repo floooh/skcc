@@ -165,6 +165,15 @@ is noreturn (GCC, clang and MSVC), so the analyzer does not follow paths
 past a failed assert. A false positive gets an `SKCC_ASSERT()` for the
 invariant.
 
+## Backend configs
+
+`tests/configs.sh` builds `skcc.h` with each backend alone
+(`SKCC_ENABLE_GLSL`, ..., `SKCC_ENABLE_SPIRV_VK`; `-Wall -Wextra -Wpedantic
+-Wshadow -Werror`) and runs `tests/configs_main.c`: the enabled shader
+language compiles, the languages of the other backends give the "not
+enabled" error. Without any `SKCC_ENABLE_*` the build must stop with the
+`#error`. CI runs it on Linux and macOS.
+
 ## CI
 
 `.github/workflows/build.yml` (GitHub Actions, on push and pull request):

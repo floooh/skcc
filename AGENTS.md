@@ -43,6 +43,10 @@ the tool, the tests and `skcc.h` alone) after each milestone and before a code r
 report 0 warnings. Fix a real finding. For a false positive, add the
 `SKCC_ASSERT()` for the invariant that the analyzer cannot see.
 
+Backend configs: run `sh tests/configs.sh` after a change of the
+`SKCC_ENABLE_*` defines or of a backend section (`skcc.h` with each backend
+alone, warnings as errors).
+
 ## References
 
 - sokol-shdc source: `~/projects/sokol-tools/src/shdc/` (behaviour reference).

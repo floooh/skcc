@@ -29,6 +29,9 @@ jobs:
             ./fibs config ${{ matrix.platform }}-debug
             ./fibs build
             ./fibs run skcc-test
+        - name: backend configs
+          if: matrix.os != 'windows-latest'
+          run: sh tests/configs.sh
         - name: ${{ matrix.platform }}-release
           run: |
             ./fibs config ${{ matrix.platform }}-release

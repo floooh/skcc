@@ -12,6 +12,7 @@ defined before the include. Section `api` of `skcc.h`, tests in
 | Define | Meaning |
 |--------|---------|
 | `SKCC_IMPL` | compile the implementation in this translation unit |
+| `SKCC_ENABLE_GLSL`, `SKCC_ENABLE_HLSL`, `SKCC_ENABLE_MSL`, `SKCC_ENABLE_WGSL`, `SKCC_ENABLE_SPIRV_VK` | backends that are compiled in; at least one, else `#error`. A shader language of a backend that is not enabled is the compile error `shader language '<slang>' is not enabled (SKCC_ENABLE_<X>)`. The command line tool and the tests enable all. |
 | `SKCC_ASSERT(c)` | own assert macro; default: an always-on check that logs (panic) and calls `abort()` |
 | `SKCC_SOKOL_GLUE` | add `skcc_shader_desc()`; `sokol_gfx.h` must be included before `skcc.h`, else `#error` |
 
