@@ -26868,6 +26868,7 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_wgsl_gen(_skcc_arena_t* a, _skcc_diag_t* d,
 // source of one stage module (SPIR-V: the binary as bytes); opts: the INPUT_OPT_* bits of
 // each option tag (OPTS_GLSL, OPTS_HLSL, OPTS_MSL)
 _SKCC_PRIVATE _skcc_back_res_t _skcc_back_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, const uint32_t* opts) {
+    (void)opts;
     switch (_skcc_slang_family(slang)) {
 #if defined(SKCC_ENABLE_GLSL)
         case _SKCC_FAMILY_GLSL: return _skcc_glsl_gen(a, d, loc, m, refl, slang, opts[_SKCC_OPTS_GLSL]);
