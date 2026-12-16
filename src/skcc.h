@@ -2364,8 +2364,13 @@ struct _skcc_arena_chunk_t {
     size_t size;
     size_t used;
     size_t last;        // offset of the last allocation
-    uint8_t data[];     // header is 32 bytes (16 on 32-bit hosts): data has the alignment of the chunk memory
+    // the data follows the header (no flexible array member: MSVC warning C4200)
 };
+
+// the header is 32 bytes (16 on 32-bit hosts): the data has the alignment of the chunk memory
+_SKCC_PRIVATE uint8_t* _skcc_arena_chunk_data(_skcc_arena_chunk_t* c) {
+    return (uint8_t*)(c + 1);
+}
 
 _SKCC_PRIVATE size_t _skcc_arena_align_up(size_t v) {
     SKCC_ASSERT(v <= _SKCC_ARENA_MAX_ALLOC);
@@ -2408,7 +2413,7 @@ _SKCC_PRIVATE void* _skcc_arena_alloc(_skcc_arena_t* a, size_t size) {
     if (!c || ((c->size - c->used) < size)) {
         c = _skcc_arena_new_chunk(a, size);
     }
-    void* ptr = c->data + c->used;
+    void* ptr = _skcc_arena_chunk_data(c) + c->used;
     c->last = c->used;
     c->used += size;
     a->total += size;
@@ -2428,9 +2433,9 @@ _SKCC_PRIVATE void* _skcc_arena_realloc(_skcc_arena_t* a, void* ptr, size_t old_
     _skcc_arena_chunk_t* c = a->head;
     size_t old_aligned = _skcc_arena_align_up(_SKCC_MAX(old_size, (size_t)1));
     size_t new_aligned = _skcc_arena_align_up(new_size);
-    if (c && ((uint8_t*)ptr == (c->data + c->last)) && ((c->last + new_aligned) <= c->size)) {
+    if (c && ((uint8_t*)ptr == (_skcc_arena_chunk_data(c) + c->last)) && ((c->last + new_aligned) <= c->size)) {
         // last allocation: grow in place
-        _skcc_clear(c->data + c->last + old_aligned, new_aligned - old_aligned);
+        _skcc_clear(_skcc_arena_chunk_data(c) + c->last + old_aligned, new_aligned - old_aligned);
         c->used = c->last + new_aligned;
         a->total += new_aligned - old_aligned;
         return ptr;
