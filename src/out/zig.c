@@ -30,7 +30,7 @@ static void zig_gen_slot_consts(zig_gen_t* g) {
         if (!p->stages[_SKCC_STAGE_VS]) {
             continue;
         }
-        for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+        for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
             const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
             if (a->slot >= 0) {
                 l(g, "pub const ATTR_%.*s_%.*s = %d;\n", _SKCC_STR_ARG(p->name), _SKCC_STR_ARG(a->name), a->slot);
@@ -230,7 +230,7 @@ static void zig_gen_refl_funcs(zig_gen_t* g, const _skcc_refl_program_t* p) {
     zig_refl_func_begin(g, p->name, "AttrSlot", "attr_name: []const u8", "usize");
     bool any = false;
     if (p->stages[_SKCC_STAGE_VS]) {
-        for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+        for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
             const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
             if (a->slot >= 0) {
                 zig_refl_case(g, "attr_name", a->name, int_str(g, a->slot));

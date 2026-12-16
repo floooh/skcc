@@ -1793,12 +1793,8 @@ typedef _SKCC_ARR(uint32_t) _skcc_spv_words_t;
 // reflect: reflection data of shader stages and programs, the sokol-shdc
 // resource rules and the backend bind slots. See doc/spec/06-reflection.md.
 
+// the bind slot limits are the public SKCC_MAX_* (sokol_gfx limits)
 enum {
-    _SKCC_REFL_MAX_UBS = 8,
-    _SKCC_REFL_MAX_VIEWS = 32,
-    _SKCC_REFL_MAX_SAMPLERS = 14,
-    _SKCC_REFL_MAX_PAIRS = 32,
-    _SKCC_REFL_MAX_ATTRS = 16,
     _SKCC_REFL_MAX_COLOR_ATTACHMENTS = 8,
 };
 
@@ -1832,14 +1828,6 @@ struct _skcc_refl_type_t {
     int num_items;
 };
 
-typedef enum {
-    _SKCC_REFL_IMAGE_INVALID,
-    _SKCC_REFL_IMAGE_2D,
-    _SKCC_REFL_IMAGE_CUBE,
-    _SKCC_REFL_IMAGE_3D,
-    _SKCC_REFL_IMAGE_ARRAY,
-} _skcc_refl_image_type_t;
-
 typedef struct {
     int slot;               // location, -1: unused
     _skcc_str_t name;
@@ -1865,7 +1853,7 @@ typedef struct {
     _skcc_stage_t stage;
     int slot;
     _skcc_str_t name;
-    _skcc_refl_image_type_t type;
+    skcc_image_type_t type;
     _skcc_sample_type_t sample_type;
     bool multisampled;
     struct {
@@ -1905,7 +1893,7 @@ typedef struct {
     _skcc_stage_t stage;
     int slot;
     _skcc_str_t name;
-    _skcc_refl_image_type_t type;
+    skcc_image_type_t type;
     uint32_t format;        // SPIR-V image format
     bool writeonly;         // writeonly, or never read
     struct {
@@ -1939,8 +1927,8 @@ typedef struct {
     _skcc_stage_t stage;
     int snippet;
     _skcc_str_t snippet_name;
-    _skcc_refl_attr_t inputs[_SKCC_REFL_MAX_ATTRS];     // index: location
-    _skcc_refl_attr_t outputs[_SKCC_REFL_MAX_ATTRS];
+    _skcc_refl_attr_t inputs[SKCC_MAX_VERTEX_ATTRIBUTES];     // index: location
+    _skcc_refl_attr_t outputs[SKCC_MAX_VERTEX_ATTRIBUTES];
     _skcc_refl_bindings_t bindings;
     int wg_size[3];
     int max_fs_output;
@@ -15859,8 +15847,8 @@ static const struct {
     .ub_group = 0,
     .view_group = 1,
     .smp_group = 1,
-    .smp_binding_base = _SKCC_REFL_MAX_VIEWS,
-    .msl_sbuf_base = _SKCC_REFL_MAX_UBS,
+    .smp_binding_base = SKCC_MAX_VIEW_BINDSLOTS,
+    .msl_sbuf_base = SKCC_MAX_UNIFORMBLOCK_BINDSLOTS,
 };
 
 // fills the backend slot fields of all resources from their sokol slots
@@ -15878,7 +15866,7 @@ _SKCC_PRIVATE void _skcc_slots_allocate(_skcc_refl_stage_t* out) {
     int msl_buffer = _skcc_slots_model.msl_sbuf_base;
     int msl_texture = 0;
     int glsl_simg = 0;
-    for (int slot = 0; slot < _SKCC_REFL_MAX_VIEWS; slot++) {
+    for (int slot = 0; slot < SKCC_MAX_VIEW_BINDSLOTS; slot++) {
         for (int i = 0; i < b->textures.len; i++) {
             _skcc_refl_texture_t* t = &b->textures.items[i];
             if (t->slot == slot) {
@@ -16200,13 +16188,14 @@ _SKCC_PRIVATE bool _skcc_reflect_type_equal(const _skcc_refl_type_t* a, const _s
 
 // --- stage reflection ---
 
-_SKCC_PRIVATE _skcc_refl_image_type_t _skcc_reflect_image_type(const _skcc_spv_inst_t* img) {
+// DEFAULT: not a sokol_gfx image type
+_SKCC_PRIVATE skcc_image_type_t _skcc_reflect_image_type(const _skcc_spv_inst_t* img) {
     uint32_t dim = img->ops[1];
     bool arrayed = (img->ops[3] != 0);
     if (arrayed) {
-        return (dim == _SKCC_SPV_DIM_2D) ? _SKCC_REFL_IMAGE_ARRAY : _SKCC_REFL_IMAGE_INVALID;
+        return (dim == _SKCC_SPV_DIM_2D) ? SKCC_IMAGETYPE_ARRAY : SKCC_IMAGETYPE_DEFAULT;
     }
-    return (dim == _SKCC_SPV_DIM_2D) ? _SKCC_REFL_IMAGE_2D : (dim == _SKCC_SPV_DIM_CUBE) ? _SKCC_REFL_IMAGE_CUBE : (dim == _SKCC_SPV_DIM_3D) ? _SKCC_REFL_IMAGE_3D : _SKCC_REFL_IMAGE_INVALID;
+    return (dim == _SKCC_SPV_DIM_2D) ? SKCC_IMAGETYPE_2D : (dim == _SKCC_SPV_DIM_CUBE) ? SKCC_IMAGETYPE_CUBE : (dim == _SKCC_SPV_DIM_3D) ? SKCC_IMAGETYPE_3D : SKCC_IMAGETYPE_DEFAULT;
 }
 
 // global variable behind a value or pointer, 0 when it isn't one
@@ -16375,7 +16364,7 @@ _SKCC_PRIVATE void _skcc_reflect_scan_interface(_skcc_reflect_rc_t* c, _skcc_ref
     // and the 16 attribute slots of the reflection for the vs-fs interface
     const bool fs_out = !in && (out->stage == _SKCC_STAGE_FS);
     const bool vs_in = in && (out->stage == _SKCC_STAGE_VS);
-    const int max_loc = fs_out ? (_SKCC_REFL_MAX_COLOR_ATTACHMENTS - 1) : (_SKCC_REFL_MAX_ATTRS - 1);
+    const int max_loc = fs_out ? (_SKCC_REFL_MAX_COLOR_ATTACHMENTS - 1) : (SKCC_MAX_VERTEX_ATTRIBUTES - 1);
     if (loc > max_loc) {
         const char* what = vs_in ? "vertex input" : fs_out ? "fragment output" : in ? "stage input" : "stage output";
         _skcc_reflect_error(c, "%s '%.*s': location %d is too large (max %d)", what, _SKCC_STR_ARG(name), loc, max_loc);
@@ -16555,7 +16544,7 @@ _SKCC_PRIVATE bool _skcc_reflect_merge(_skcc_reflect_rc_t* c, _skcc_refl_binding
 #undef _SKCC_REFLECT_MERGE
 
 _SKCC_PRIVATE bool _skcc_reflect_validate_program(_skcc_reflect_rc_t* c, const _skcc_refl_bindings_t* b) {
-    _skcc_str_t slots[_SKCC_REFL_MAX_VIEWS];
+    _skcc_str_t slots[SKCC_MAX_VIEW_BINDSLOTS];
     _skcc_clear(slots, sizeof(slots));
     for (int i = 0; i < b->ubs.len; i++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[i];
@@ -16625,8 +16614,8 @@ _SKCC_PRIVATE _skcc_refl_programs_res_t _skcc_refl_programs(_skcc_arena_t* a, _s
                 return fail;
             }
         }
-        if (p.bindings.pairs.len > _SKCC_REFL_MAX_PAIRS) {
-            _skcc_reflect_error(&c, "program uses %d texture-sampler pairs, maximum is %d", p.bindings.pairs.len, _SKCC_REFL_MAX_PAIRS);
+        if (p.bindings.pairs.len > SKCC_MAX_TEXTURE_SAMPLER_PAIRS) {
+            _skcc_reflect_error(&c, "program uses %d texture-sampler pairs, maximum is %d", p.bindings.pairs.len, SKCC_MAX_TEXTURE_SAMPLER_PAIRS);
             return fail;
         }
         for (int i = 0; i < p.bindings.pairs.len; i++) {
@@ -16638,7 +16627,7 @@ _SKCC_PRIVATE _skcc_refl_programs_res_t _skcc_refl_programs(_skcc_arena_t* a, _s
         const _skcc_refl_stage_t* vs = p.stages[_SKCC_STAGE_VS];
         const _skcc_refl_stage_t* fs = p.stages[_SKCC_STAGE_FS];
         if (vs && fs) {
-            for (int slot = 0; slot < _SKCC_REFL_MAX_ATTRS; slot++) {
+            for (int slot = 0; slot < SKCC_MAX_VERTEX_ATTRIBUTES; slot++) {
                 const _skcc_refl_attr_t* vo = &vs->outputs[slot];
                 const _skcc_refl_attr_t* fi = &fs->inputs[slot];
                 if (!_skcc_reflect_attr_equal(vo, fi)) {
@@ -16736,12 +16725,12 @@ _SKCC_PRIVATE const char* _skcc_refl_type_glsl(const _skcc_refl_type_t* t) {
 }
 
 // sokol_gfx names
-_SKCC_PRIVATE const char* _skcc_refl_image_type_name(_skcc_refl_image_type_t t) {
+_SKCC_PRIVATE const char* _skcc_refl_image_type_name(skcc_image_type_t t) {
     switch (t) {
-        case _SKCC_REFL_IMAGE_2D: return "SG_IMAGETYPE_2D";
-        case _SKCC_REFL_IMAGE_CUBE: return "SG_IMAGETYPE_CUBE";
-        case _SKCC_REFL_IMAGE_3D: return "SG_IMAGETYPE_3D";
-        case _SKCC_REFL_IMAGE_ARRAY: return "SG_IMAGETYPE_ARRAY";
+        case SKCC_IMAGETYPE_2D: return "SG_IMAGETYPE_2D";
+        case SKCC_IMAGETYPE_CUBE: return "SG_IMAGETYPE_CUBE";
+        case SKCC_IMAGETYPE_3D: return "SG_IMAGETYPE_3D";
+        case SKCC_IMAGETYPE_ARRAY: return "SG_IMAGETYPE_ARRAY";
         default: return "INVALID";
     }
 }
@@ -16782,7 +16771,7 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
         .snippet_name = inp->snippets.items[snippet].name,
         .wg_size = { 1, 1, 1 },
     };
-    for (int i = 0; i < _SKCC_REFL_MAX_ATTRS; i++) {
+    for (int i = 0; i < SKCC_MAX_VERTEX_ATTRIBUTES; i++) {
         out.inputs[i].slot = -1;
         out.outputs[i].slot = -1;
     }
@@ -16846,9 +16835,9 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
         c.loc = snippet_loc;
     }
     // resources
-    _skcc_reflect_slot_entry_t ub_slots[_SKCC_REFL_MAX_UBS];
-    _skcc_reflect_slot_entry_t view_slots[_SKCC_REFL_MAX_VIEWS];
-    _skcc_reflect_slot_entry_t smp_slots[_SKCC_REFL_MAX_SAMPLERS];
+    _skcc_reflect_slot_entry_t ub_slots[SKCC_MAX_UNIFORMBLOCK_BINDSLOTS];
+    _skcc_reflect_slot_entry_t view_slots[SKCC_MAX_VIEW_BINDSLOTS];
+    _skcc_reflect_slot_entry_t smp_slots[SKCC_MAX_SAMPLER_BINDSLOTS];
     _skcc_clear(ub_slots, sizeof(ub_slots));
     _skcc_clear(view_slots, sizeof(view_slots));
     _skcc_clear(smp_slots, sizeof(smp_slots));
@@ -16888,7 +16877,7 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                     .var = v->id,
                     .loc = c.loc,
                 };
-                if (!_skcc_reflect_add_slot(&c, ub_slots, _SKCC_REFL_MAX_UBS, ub.slot, bname, 0)) {
+                if (!_skcc_reflect_add_slot(&c, ub_slots, SKCC_MAX_UNIFORMBLOCK_BINDSLOTS, ub.slot, bname, 0)) {
                     break;
                 }
                 _skcc_reflect_type_res_t layout = _skcc_reflect_parse_toplevel(&c, tid);
@@ -16921,7 +16910,7 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                     .readonly = readonly,
                     .var = v->id,
                 };
-                if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, sb.slot, bname, 1)) {
+                if (!_skcc_reflect_add_slot(&c, view_slots, SKCC_MAX_VIEW_BINDSLOTS, sb.slot, bname, 1)) {
                     break;
                 }
                 _skcc_reflect_type_res_t layout = _skcc_reflect_parse_toplevel(&c, tid);
@@ -16959,7 +16948,7 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 .type = _SKCC_SAMPLER_TYPE_FILTERING,
                 .var = v->id,
             };
-            if (!_skcc_reflect_add_slot(&c, smp_slots, _SKCC_REFL_MAX_SAMPLERS, s.slot, vname, 2)) {
+            if (!_skcc_reflect_add_slot(&c, smp_slots, SKCC_MAX_SAMPLER_BINDSLOTS, s.slot, vname, 2)) {
                 break;
             }
             _skcc_arr_push(a, &b->samplers, s);
@@ -16994,7 +16983,7 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 .writeonly = writeonly,
                 .var = v->id,
             };
-            if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, s.slot, vname, 1)) {
+            if (!_skcc_reflect_add_slot(&c, view_slots, SKCC_MAX_VIEW_BINDSLOTS, s.slot, vname, 1)) {
                 break;
             }
             _skcc_arr_push(a, &b->simgs, s);
@@ -17009,11 +16998,11 @@ _SKCC_PRIVATE _skcc_refl_stage_res_t _skcc_refl_stage(_skcc_arena_t* a, _skcc_di
                 .multisampled = (t->ops[4] != 0),
                 .var = v->id,
             };
-            if (tx.type == _SKCC_REFL_IMAGE_INVALID) {
+            if (tx.type == SKCC_IMAGETYPE_DEFAULT) {
                 _skcc_reflect_error(&c, "texture '%.*s': unsupported texture type (must be texture2D[MS], texture3D, textureCube or texture2DArray)", _SKCC_STR_ARG(vname));
                 break;
             }
-            if (!_skcc_reflect_add_slot(&c, view_slots, _SKCC_REFL_MAX_VIEWS, tx.slot, vname, 1)) {
+            if (!_skcc_reflect_add_slot(&c, view_slots, SKCC_MAX_VIEW_BINDSLOTS, tx.slot, vname, 1)) {
                 break;
             }
             _skcc_arr_push(a, &b->textures, tx);
@@ -21028,7 +21017,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_tg_subst(_skcc_tg_t* g, const char* fmt, _skcc_s
 _SKCC_PRIVATE _skcc_tg_ios_t _skcc_tg_io_vars(_skcc_tg_t* g, bool in, const char* prefix) {
     _skcc_tg_ios_t res = {0};
     for (int pass = 0; pass < 2; pass++) {
-        for (int loc = 0; loc < ((pass == 0) ? _SKCC_REFL_MAX_ATTRS : 1); loc++) {
+        for (int loc = 0; loc < ((pass == 0) ? SKCC_MAX_VERTEX_ATTRIBUTES : 1); loc++) {
             for (int k = 0; k < g->mod.num_iface; k++) {
                 const _skcc_spv_inst_t* v = _skcc_tg_def(g, g->mod.iface[k]);
                 if ((v->ops[0] == _SKCC_SPV_SC_INPUT) != in) {
@@ -23825,9 +23814,9 @@ _SKCC_PRIVATE _skcc_str_t _skcc_hlsl_texture_type(_skcc_hlsl_hl_t* c, const _skc
     const char* comp = (t->sample_type == _SKCC_SAMPLE_TYPE_SINT) ? "int4" : (t->sample_type == _SKCC_SAMPLE_TYPE_UINT) ? "uint4" : "float4";
     const char* type;
     switch (t->type) {
-        case _SKCC_REFL_IMAGE_CUBE: type = "TextureCube"; break;
-        case _SKCC_REFL_IMAGE_3D: type = "Texture3D"; break;
-        case _SKCC_REFL_IMAGE_ARRAY: type = "Texture2DArray"; break;
+        case SKCC_IMAGETYPE_CUBE: type = "TextureCube"; break;
+        case SKCC_IMAGETYPE_3D: type = "Texture3D"; break;
+        case SKCC_IMAGETYPE_ARRAY: type = "Texture2DArray"; break;
         default: type = t->multisampled ? "Texture2DMS" : "Texture2D"; break;
     }
     return _skcc_str_fmt(c->g.a, "%s<%s>", type, comp);
@@ -23909,7 +23898,7 @@ _SKCC_PRIVATE void _skcc_hlsl_global_decls(_skcc_hlsl_hl_t* c) {
         if (norm[0]) {
             ct = _skcc_str_fmt(g->a, "%s %.*s", norm, _SKCC_STR_ARG(ct));
         }
-        const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "Texture3D" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "Texture2DArray" : "Texture2D";
+        const char* dim = (si->type == SKCC_IMAGETYPE_3D) ? "Texture3D" : (si->type == SKCC_IMAGETYPE_ARRAY) ? "Texture2DArray" : "Texture2D";
         _skcc_tg_line(g, "RW%s<%.*s> %.*s : register(u%d);", dim, _SKCC_STR_ARG(ct), _SKCC_STR_ARG(si->name), si->bind.hlsl_u);
         any = true;
     }
@@ -25130,9 +25119,9 @@ _SKCC_PRIVATE _skcc_str_t _skcc_msl_texture_type(_skcc_msl_ms_t* c, const _skcc_
     bool depth = _skcc_tg_depth_texture(&c->refl->bindings, t->var);
     const char* type = depth ? "depth2d" : "texture2d";
     switch (t->type) {
-        case _SKCC_REFL_IMAGE_CUBE: type = depth ? "depthcube" : "texturecube"; break;
-        case _SKCC_REFL_IMAGE_3D: type = "texture3d"; break;
-        case _SKCC_REFL_IMAGE_ARRAY: type = depth ? "depth2d_array" : "texture2d_array"; break;
+        case SKCC_IMAGETYPE_CUBE: type = depth ? "depthcube" : "texturecube"; break;
+        case SKCC_IMAGETYPE_3D: type = "texture3d"; break;
+        case SKCC_IMAGETYPE_ARRAY: type = depth ? "depth2d_array" : "texture2d_array"; break;
         default:
             if (t->multisampled) {
                 type = depth ? "depth2d_ms" : "texture2d_ms";
@@ -25199,7 +25188,7 @@ _SKCC_PRIVATE void _skcc_msl_global_decls(_skcc_msl_ms_t* c) {
     for (int k = 0; k < b->simgs.len; k++) {
         const _skcc_refl_simg_t* si = &b->simgs.items[k];
         const _skcc_spv_inst_t* it = _skcc_tg_pointee(g, _skcc_msl_def(c, si->var)->type);
-        const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture2d_array" : "texture2d";
+        const char* dim = (si->type == SKCC_IMAGETYPE_3D) ? "texture3d" : (si->type == SKCC_IMAGETYPE_ARRAY) ? "texture2d_array" : "texture2d";
         // read_write needs read-write texture tier 2 for most formats
         const char* acc = si->writeonly ? "write" : "read_write";
         const char* scalar = _skcc_msl_scalar_name(c, it->ops[0]);
@@ -26632,16 +26621,16 @@ _SKCC_PRIVATE _skcc_str_t _skcc_wgsl_texture_type(_skcc_wgsl_wg_t* c, const _skc
     const char* comp = (t->sample_type == _SKCC_SAMPLE_TYPE_SINT) ? "i32" : (t->sample_type == _SKCC_SAMPLE_TYPE_UINT) ? "u32" : "f32";
     if (_skcc_tg_depth_texture(&c->refl->bindings, t->var)) {
         switch (t->type) {
-            case _SKCC_REFL_IMAGE_CUBE: return _SKCC_STR("texture_depth_cube");
-            case _SKCC_REFL_IMAGE_ARRAY: return _SKCC_STR("texture_depth_2d_array");
+            case SKCC_IMAGETYPE_CUBE: return _SKCC_STR("texture_depth_cube");
+            case SKCC_IMAGETYPE_ARRAY: return _SKCC_STR("texture_depth_2d_array");
             default: return t->multisampled ? _SKCC_STR("texture_depth_multisampled_2d") : _SKCC_STR("texture_depth_2d");
         }
     }
     const char* type;
     switch (t->type) {
-        case _SKCC_REFL_IMAGE_CUBE: type = "texture_cube"; break;
-        case _SKCC_REFL_IMAGE_3D: type = "texture_3d"; break;
-        case _SKCC_REFL_IMAGE_ARRAY: type = "texture_2d_array"; break;
+        case SKCC_IMAGETYPE_CUBE: type = "texture_cube"; break;
+        case SKCC_IMAGETYPE_3D: type = "texture_3d"; break;
+        case SKCC_IMAGETYPE_ARRAY: type = "texture_2d_array"; break;
         default: type = t->multisampled ? "texture_multisampled_2d" : "texture_2d"; break;
     }
     return _skcc_str_fmt(c->g.a, "%s<%s>", type, comp);
@@ -26712,7 +26701,7 @@ _SKCC_PRIVATE void _skcc_wgsl_global_decls(_skcc_wgsl_wg_t* c) {
             _skcc_wgsl_need(c, _skcc_str_fmt(g->a, "storage image format %s", _skcc_spv_image_format_name(si->format)).ptr, false);
             fmt = "INVALID";
         }
-        const char* dim = (si->type == _SKCC_REFL_IMAGE_3D) ? "texture_storage_3d" : (si->type == _SKCC_REFL_IMAGE_ARRAY) ? "texture_storage_2d_array" : "texture_storage_2d";
+        const char* dim = (si->type == SKCC_IMAGETYPE_3D) ? "texture_storage_3d" : (si->type == SKCC_IMAGETYPE_ARRAY) ? "texture_storage_2d_array" : "texture_storage_2d";
         // read_write also for an image that is never written: the access must
         // match the bind group layout, and sokol_gfx makes it read-write for
         // each storage image that is not writeonly
@@ -27250,16 +27239,6 @@ _SKCC_PRIVATE skcc_pixel_format_t _skcc_pixel_format(uint32_t spv_format) {
     return (spv_format < 40) ? formats[spv_format] : SKCC_PIXELFORMAT_NONE;
 }
 
-_SKCC_PRIVATE skcc_image_type_t _skcc_image_type(_skcc_refl_image_type_t t) {
-    switch (t) {
-        case _SKCC_REFL_IMAGE_2D: return SKCC_IMAGETYPE_2D;
-        case _SKCC_REFL_IMAGE_CUBE: return SKCC_IMAGETYPE_CUBE;
-        case _SKCC_REFL_IMAGE_3D: return SKCC_IMAGETYPE_3D;
-        case _SKCC_REFL_IMAGE_ARRAY: return SKCC_IMAGETYPE_ARRAY;
-        default: return SKCC_IMAGETYPE_DEFAULT;
-    }
-}
-
 _SKCC_PRIVATE skcc_image_sample_type_t _skcc_sample_type(_skcc_sample_type_t t) {
     switch (t) {
         case _SKCC_SAMPLE_TYPE_FLOAT: return SKCC_IMAGESAMPLETYPE_FLOAT;
@@ -27544,7 +27523,7 @@ _SKCC_PRIVATE void _skcc_shader_attrs(skcc_shader_t* res, const _skcc_refl_progr
         return;
     }
     const _skcc_family_t f = _skcc_slang_family(sl);
-    for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+    for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
         const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
         if (a->slot < 0) {
             continue;
@@ -27567,9 +27546,8 @@ _SKCC_PRIVATE void _skcc_shader_ubs(skcc_shader_t* res, const _skcc_refl_program
     const _skcc_refl_bindings_t* b = &p->bindings;
     for (int i = 0; i < b->ubs.len; i++) {
         const _skcc_refl_ub_t* ub = &b->ubs.items[i];
-        if ((ub->slot < 0) || (ub->slot >= SKCC_MAX_UNIFORMBLOCK_BINDSLOTS)) {
-            continue;
-        }
+        // reflection checks the slot range
+        SKCC_ASSERT((ub->slot >= 0) && (ub->slot < SKCC_MAX_UNIFORMBLOCK_BINDSLOTS));
         skcc_shader_uniform_block_t* out = &res->uniform_blocks[ub->slot];
         out->stage = _skcc_shader_stage(ub->stage);
         out->name = _skcc_cstr(ub->name);
@@ -27604,13 +27582,12 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
     const _skcc_family_t f = _skcc_slang_family(sl);
     for (int i = 0; i < b->textures.len; i++) {
         const _skcc_refl_texture_t* t = &b->textures.items[i];
-        if ((t->slot < 0) || (t->slot >= SKCC_MAX_VIEW_BINDSLOTS)) {
-            continue;
-        }
+        // reflection checks the slot range
+        SKCC_ASSERT((t->slot >= 0) && (t->slot < SKCC_MAX_VIEW_BINDSLOTS));
         skcc_shader_texture_view_t* out = &res->views[t->slot].texture;
         out->stage = _skcc_shader_stage(t->stage);
         out->name = _skcc_cstr(t->name);
-        out->image_type = _skcc_image_type(t->type);
+        out->image_type = t->type;
         out->sample_type = _skcc_sample_type(t->sample_type);
         out->multisampled = t->multisampled;
         if (f == _SKCC_FAMILY_HLSL) {
@@ -27625,9 +27602,8 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
     }
     for (int i = 0; i < b->sbufs.len; i++) {
         const _skcc_refl_sbuf_t* sb = &b->sbufs.items[i];
-        if ((sb->slot < 0) || (sb->slot >= SKCC_MAX_VIEW_BINDSLOTS)) {
-            continue;
-        }
+        // reflection checks the slot range
+        SKCC_ASSERT((sb->slot >= 0) && (sb->slot < SKCC_MAX_VIEW_BINDSLOTS));
         skcc_shader_storage_buffer_view_t* out = &res->views[sb->slot].storage_buffer;
         out->stage = _skcc_shader_stage(sb->stage);
         out->name = _skcc_cstr(sb->name);
@@ -27647,13 +27623,12 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
     }
     for (int i = 0; i < b->simgs.len; i++) {
         const _skcc_refl_simg_t* si = &b->simgs.items[i];
-        if ((si->slot < 0) || (si->slot >= SKCC_MAX_VIEW_BINDSLOTS)) {
-            continue;
-        }
+        // reflection checks the slot range
+        SKCC_ASSERT((si->slot >= 0) && (si->slot < SKCC_MAX_VIEW_BINDSLOTS));
         skcc_shader_storage_image_view_t* out = &res->views[si->slot].storage_image;
         out->stage = _skcc_shader_stage(si->stage);
         out->name = _skcc_cstr(si->name);
-        out->image_type = _skcc_image_type(si->type);
+        out->image_type = si->type;
         out->access_format = _skcc_pixel_format(si->format);
         out->writeonly = si->writeonly;
         if (f == _SKCC_FAMILY_HLSL) {
@@ -27674,9 +27649,8 @@ _SKCC_PRIVATE void _skcc_shader_samplers(skcc_shader_t* res, const _skcc_refl_bi
     const _skcc_family_t f = _skcc_slang_family(sl);
     for (int i = 0; i < b->samplers.len; i++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[i];
-        if ((s->slot < 0) || (s->slot >= SKCC_MAX_SAMPLER_BINDSLOTS)) {
-            continue;
-        }
+        // reflection checks the slot range
+        SKCC_ASSERT((s->slot >= 0) && (s->slot < SKCC_MAX_SAMPLER_BINDSLOTS));
         skcc_shader_sampler_t* out = &res->samplers[s->slot];
         out->stage = _skcc_shader_stage(s->stage);
         out->name = _skcc_cstr(s->name);
@@ -27693,9 +27667,8 @@ _SKCC_PRIVATE void _skcc_shader_samplers(skcc_shader_t* res, const _skcc_refl_bi
     }
     for (int i = 0; i < b->pairs.len; i++) {
         const _skcc_refl_pair_t* tp = &b->pairs.items[i];
-        if ((tp->slot < 0) || (tp->slot >= SKCC_MAX_TEXTURE_SAMPLER_PAIRS)) {
-            continue;
-        }
+        // reflection checks the slot range
+        SKCC_ASSERT((tp->slot >= 0) && (tp->slot < SKCC_MAX_TEXTURE_SAMPLER_PAIRS));
         skcc_shader_texture_sampler_pair_t* out = &res->texture_sampler_pairs[tp->slot];
         out->stage = _skcc_shader_stage(tp->stage);
         out->view_slot = (uint8_t)_skcc_view_slot(b, tp->tex_name);

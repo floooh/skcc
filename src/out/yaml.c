@@ -50,12 +50,12 @@ static const char* type_str(const _skcc_refl_type_t* t) {
     return (t->base == _SKCC_REFL_BASE_STRUCT) ? "INVALID" : _skcc_refl_type_glsl(t);
 }
 
-static const char* image_type_str(_skcc_refl_image_type_t t) {
+static const char* image_type_str(skcc_image_type_t t) {
     switch (t) {
-        case _SKCC_REFL_IMAGE_2D: return "2d";
-        case _SKCC_REFL_IMAGE_CUBE: return "cube";
-        case _SKCC_REFL_IMAGE_3D: return "3d";
-        case _SKCC_REFL_IMAGE_ARRAY: return "array";
+        case SKCC_IMAGETYPE_2D: return "2d";
+        case SKCC_IMAGETYPE_CUBE: return "cube";
+        case SKCC_IMAGETYPE_3D: return "3d";
+        case SKCC_IMAGETYPE_ARRAY: return "array";
         default: return "invalid";
     }
 }
@@ -103,14 +103,14 @@ static void gen_func(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _skcc
 
 static void gen_attrs(yw_t* w, const out_desc_t* d, const _skcc_refl_stage_t* vs, _skcc_family_t fam) {
     bool any = false;
-    for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+    for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
         any |= (vs->inputs[k].slot >= 0);
     }
     if (!any) {
         return;
     }
     y_open(w, "attrs:");
-    for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+    for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
         const _skcc_refl_attr_t* at = &vs->inputs[k];
         if (at->slot < 0) {
             continue;
@@ -210,7 +210,7 @@ static void gen_views(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t fa
         return;
     }
     y_open(w, "views:");
-    for (int slot = 0; slot < _SKCC_REFL_MAX_VIEWS; slot++) {
+    for (int slot = 0; slot < SKCC_MAX_VIEW_BINDSLOTS; slot++) {
         for (int i = 0; i < b->textures.len; i++) {
             const _skcc_refl_texture_t* t = &b->textures.items[i];
             if (t->slot != slot) {

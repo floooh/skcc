@@ -57,7 +57,7 @@ TEST(reflect_texcube) {
     const _skcc_refl_texture_t* tex = &prog->bindings.textures.items[0];
     T_EQ_CSTR(tex->name, "tex");
     T_EQ_INT(tex->stage, _SKCC_STAGE_FS);
-    T_EQ_INT(tex->type, _SKCC_REFL_IMAGE_2D);
+    T_EQ_INT(tex->type, SKCC_IMAGETYPE_2D);
     T_EQ_INT(tex->sample_type, _SKCC_SAMPLE_TYPE_FLOAT);
     T_EQ_INT(prog->bindings.samplers.len, 1);
     T_EQ_INT(prog->bindings.samplers.items[0].type, _SKCC_SAMPLER_TYPE_FILTERING);

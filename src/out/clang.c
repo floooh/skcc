@@ -76,7 +76,7 @@ static void gen_slot_consts(gen_t* g) {
         if (!p->stages[_SKCC_STAGE_VS]) {
             continue;
         }
-        for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+        for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
             const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
             if (a->slot >= 0) {
                 l(g, "#define ATTR_%.*s%.*s_%.*s (%d)\n", _SKCC_STR_ARG(g->prefix), _SKCC_STR_ARG(p->name), _SKCC_STR_ARG(a->name), a->slot);
@@ -268,7 +268,7 @@ static void gen_refl_funcs(gen_t* g, const _skcc_refl_program_t* p) {
     const _skcc_refl_bindings_t* b = &p->bindings;
     refl_func_begin(g, "int", p->name, "attr_slot", "const char* attr_name", "(void)attr_name;");
     if (p->stages[_SKCC_STAGE_VS]) {
-        for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+        for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
             const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
             if (a->slot >= 0) {
                 refl_case(g, "attr_name", a->name, "%d", a->slot);

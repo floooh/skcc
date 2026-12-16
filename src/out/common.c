@@ -286,7 +286,7 @@ void out_gen_header(out_gen_t* g) {
         if (p->stages[_SKCC_STAGE_VS]) {
             out_cbl(g, "Attributes:\n");
             g->indent += 4;
-            for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+            for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
                 const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
                 if (a->slot >= 0) {
                     out_cbl(g, "ATTR_%.*s%.*s_%.*s => %d\n", _SKCC_STR_ARG(g->prefix), _SKCC_STR_ARG(p->name), _SKCC_STR_ARG(a->name), a->slot);
@@ -410,7 +410,7 @@ static void stage_funcs(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang_
 static void uniform_blocks(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
     const _skcc_refl_bindings_t* b = &p->bindings;
-    for (int slot = 0; slot < _SKCC_REFL_MAX_UBS; slot++) {
+    for (int slot = 0; slot < SKCC_MAX_UNIFORMBLOCK_BINDSLOTS; slot++) {
         for (int i = 0; i < b->ubs.len; i++) {
             const _skcc_refl_ub_t* ub = &b->ubs.items[i];
             if (ub->slot != slot) {
@@ -450,7 +450,7 @@ static void uniform_blocks(out_gen_t* g, const _skcc_refl_program_t* p, skcc_sla
 
 static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
-    for (int slot = 0; slot < _SKCC_REFL_MAX_VIEWS; slot++) {
+    for (int slot = 0; slot < SKCC_MAX_VIEW_BINDSLOTS; slot++) {
         for (int i = 0; i < b->textures.len; i++) {
             const _skcc_refl_texture_t* t = &b->textures.items[i];
             if (t->slot != slot) {
@@ -523,7 +523,7 @@ static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, skcc_slang_t sl)
 
 static void samplers(out_gen_t* g, const _skcc_refl_bindings_t* b, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
-    for (int slot = 0; slot < _SKCC_REFL_MAX_SAMPLERS; slot++) {
+    for (int slot = 0; slot < SKCC_MAX_SAMPLER_BINDSLOTS; slot++) {
         for (int i = 0; i < b->samplers.len; i++) {
             const _skcc_refl_sampler_t* s = &b->samplers.items[i];
             if (s->slot != slot) {
@@ -543,7 +543,7 @@ static void samplers(out_gen_t* g, const _skcc_refl_bindings_t* b, skcc_slang_t 
             }
         }
     }
-    for (int slot = 0; slot < _SKCC_REFL_MAX_PAIRS; slot++) {
+    for (int slot = 0; slot < SKCC_MAX_TEXTURE_SAMPLER_PAIRS; slot++) {
         for (int i = 0; i < b->pairs.len; i++) {
             const _skcc_refl_pair_t* tp = &b->pairs.items[i];
             if (tp->slot != slot) {
@@ -569,7 +569,7 @@ void out_gen_desc_fields(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang
         out_l(g, "desc.mtl_threads_per_threadgroup.z = %d;\n", cs->wg_size[2]);
     }
     if (p->stages[_SKCC_STAGE_VS]) {
-        for (int k = 0; k < _SKCC_REFL_MAX_ATTRS; k++) {
+        for (int k = 0; k < SKCC_MAX_VERTEX_ATTRIBUTES; k++) {
             const _skcc_refl_attr_t* a = &p->stages[_SKCC_STAGE_VS]->inputs[k];
             if (a->slot < 0) {
                 continue;

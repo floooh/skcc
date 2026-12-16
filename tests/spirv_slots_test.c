@@ -66,8 +66,8 @@ TEST(slots_fragment) {
     T_EQ_INT(rw->bind.hlsl_u, 2);
     T_EQ_INT(si->bind.hlsl_u, 3);
     // MSL: storage buffers after the uniform blocks, textures dense
-    T_EQ_INT(ro->bind.msl_buffer, _SKCC_REFL_MAX_UBS);
-    T_EQ_INT(rw->bind.msl_buffer, _SKCC_REFL_MAX_UBS + 1);
+    T_EQ_INT(ro->bind.msl_buffer, SKCC_MAX_UNIFORMBLOCK_BINDSLOTS);
+    T_EQ_INT(rw->bind.msl_buffer, SKCC_MAX_UNIFORMBLOCK_BINDSLOTS + 1);
     T_EQ_INT(t->bind.msl_texture, 0);
     T_EQ_INT(si->bind.msl_texture, 1);
     // WGSL and SPIR-V: views in group/set 1 at their slot
@@ -84,9 +84,9 @@ TEST(slots_fragment) {
     T_EQ_INT(s->bind.hlsl_s, 2);
     T_EQ_INT(s->bind.msl_sampler, 2);
     T_EQ_INT(s->bind.wgsl_group, 1);
-    T_EQ_INT(s->bind.wgsl_binding, _SKCC_REFL_MAX_VIEWS + 2);
+    T_EQ_INT(s->bind.wgsl_binding, SKCC_MAX_VIEW_BINDSLOTS + 2);
     T_EQ_INT(s->bind.spirv_set, 1);
-    T_EQ_INT(s->bind.spirv_binding, _SKCC_REFL_MAX_VIEWS + 2);
+    T_EQ_INT(s->bind.spirv_binding, SKCC_MAX_VIEW_BINDSLOTS + 2);
 }
 
 TEST(slots_compute) {
