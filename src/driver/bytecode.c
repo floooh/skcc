@@ -135,8 +135,8 @@ static mtl_result_t tool_failed(_skcc_diag_t* d, _skcc_src_loc_t loc, const char
     return MTL_NO_TOOL;
 }
 
-static mtl_lib_t metal_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, _skcc_slang_t sl, _skcc_str_t src, _skcc_str_t base) {
-    const bool macos = (sl == _SKCC_SLANG_METAL_MACOS);
+static mtl_lib_t metal_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, skcc_slang_t sl, _skcc_str_t src, _skcc_str_t base) {
+    const bool macos = (sl == SKCC_SLANG_METAL_MACOS);
     const char* sdk = macos ? "macosx" : "iphoneos";
     const char* std = macos ? "-mmacosx-version-min=10.11 -std=macos-metal1.2" : "-miphoneos-version-min=9.0 -std=ios-metal2.0";
     _skcc_str_t src_path = _skcc_str_fmt(a, "%.*s.metal", _SKCC_STR_ARG(base));
@@ -181,10 +181,10 @@ static _skcc_stage_t snippet_stage(_skcc_snippet_kind_t k) {
 }
 
 // as out_hlsl_target()
-static const char* d3d_target(_skcc_slang_t sl, _skcc_stage_t st) {
+static const char* d3d_target(skcc_slang_t sl, _skcc_stage_t st) {
     static const char* t4[_SKCC_STAGE_NUM] = { "vs_4_0", "ps_4_0", "cs_4_0" };
     static const char* t5[_SKCC_STAGE_NUM] = { "vs_5_0", "ps_5_0", "cs_5_0" };
-    return (sl == _SKCC_SLANG_HLSL4) ? t4[st] : t5[st];
+    return (sl == SKCC_SLANG_HLSL4) ? t4[st] : t5[st];
 }
 
 static pD3DCompile d3d_compile_func;
@@ -206,7 +206,7 @@ typedef struct {
     _skcc_str_t bytecode;   // len 0: none
 } d3d_res_t;
 
-static d3d_res_t d3d_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, _skcc_slang_t sl, _skcc_stage_t st, _skcc_str_t src) {
+static d3d_res_t d3d_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, skcc_slang_t sl, _skcc_stage_t st, _skcc_str_t src) {
     ID3DBlob* code = 0;
     ID3DBlob* errors = 0;
     HRESULT hr = d3d_compile_func(src.ptr, (SIZE_T)src.len, 0, 0, 0, "main", d3d_target(sl, st),
@@ -245,7 +245,7 @@ static d3d_res_t d3d_compile(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t 
 bytecode_res_t back_bytecode(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_input_t* inp, uint32_t slangs, const _skcc_str_t* sources, _skcc_str_t output_path, _skcc_str_t tmp_dir) {
     const int n = inp->snippets.len;
     // zero-initialized: len 0, no bytecode
-    _skcc_str_t* out = _SKCC_ARENA_NEW_N(a, _skcc_str_t, (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1));
+    _skcc_str_t* out = _SKCC_ARENA_NEW_N(a, _skcc_str_t, (size_t)SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1));
     bool ok = true;
 #if defined(__APPLE__) || defined(_WIN32)
     _skcc_str_t name = output_path;
@@ -255,13 +255,13 @@ bytecode_res_t back_bytecode(_skcc_arena_t* a, _skcc_diag_t* d, const _skcc_inpu
             break;
         }
     }
-    for (int si = 0; si < _SKCC_SLANG_NUM; si++) {
-        const _skcc_slang_t sl = (_skcc_slang_t)si;
+    for (int si = 0; si < SKCC_SLANG_NUM; si++) {
+        const skcc_slang_t sl = (skcc_slang_t)si;
         if (!(slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }
 #if defined(__APPLE__)
-        if ((sl != _SKCC_SLANG_METAL_MACOS) && (sl != _SKCC_SLANG_METAL_IOS)) {
+        if ((sl != SKCC_SLANG_METAL_MACOS) && (sl != SKCC_SLANG_METAL_IOS)) {
             continue;   // metal_sim: source code, as sokol-shdc
         }
 #else

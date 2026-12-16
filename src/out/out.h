@@ -30,7 +30,7 @@ typedef struct {
 
 // one shader array of the generated code: a stage snippet in one slang
 typedef struct {
-    _skcc_slang_t slang;
+    skcc_slang_t slang;
     _skcc_str_t snippet;          // snippet name
     const char* kind;       // "source", or "bytecode" (SPIR-V, --bytecode)
     _skcc_str_t text;             // readable source for the comment (SPIR-V: a listing)
@@ -50,6 +50,6 @@ bool out_next_line(_skcc_str_t* rest, _skcc_str_t* line);
 _skcc_str_t out_prefix(_skcc_arena_t* a, const out_desc_t* desc);
 // binary of a stage snippet: SPIR-V or bytecode, len 0 for source code
 // (and for SPIR-V without sources)
-_skcc_str_t out_binary(const out_desc_t* desc, _skcc_slang_t sl, int snippet);
+_skcc_str_t out_binary(const out_desc_t* desc, skcc_slang_t sl, int snippet);
 // instance name of a uniform block in the slang's own module (GL uniform names)
-_skcc_str_t out_ub_inst_name(const out_desc_t* desc, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, _skcc_slang_t sl);
+_skcc_str_t out_ub_inst_name(const out_desc_t* desc, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, skcc_slang_t sl);

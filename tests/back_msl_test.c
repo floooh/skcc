@@ -4,8 +4,8 @@
 #include "pipe.h"
 
 
-#define MAC _SKCC_SLANG_METAL_MACOS
-#define IOS _SKCC_SLANG_METAL_IOS
+#define MAC SKCC_SLANG_METAL_MACOS
+#define IOS SKCC_SLANG_METAL_IOS
 #define PROG_TAIL "@program p vs fs\n"
 #define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
 #define TRIVIAL_FS "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"

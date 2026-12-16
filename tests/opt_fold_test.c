@@ -15,7 +15,7 @@ static _skcc_str_t fold_run(const char* funcs, const char* body) {
     snprintf(buf, sizeof(buf), VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n%s}\n@end\n@program p vs fs\n", funcs, body);
     char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
     memcpy(src, buf, strlen(buf) + 1);
-    return pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND);
+    return pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_BACKEND);
 }
 
 static bool fold_has(_skcc_str_t s, const char* text) {
@@ -29,13 +29,13 @@ static bool fold_has(_skcc_str_t s, const char* text) {
 }
 
 #define T_HAS(text) do { \
-    _skcc_str_t s_ = pipe_source(&tp, _SKCC_SLANG_GLSL410, "fs"); \
+    _skcc_str_t s_ = pipe_source(&tp, SKCC_SLANG_GLSL410, "fs"); \
     test_state.num_checks++; \
     if (!fold_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, _SKCC_STR_ARG(s_)); return; } \
 } while (0)
 
 #define T_HAS_NOT(text) do { \
-    _skcc_str_t s_ = pipe_source(&tp, _SKCC_SLANG_GLSL410, "fs"); \
+    _skcc_str_t s_ = pipe_source(&tp, SKCC_SLANG_GLSL410, "fs"); \
     test_state.num_checks++; \
     if (fold_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' found in:\n%.*s", text, _SKCC_STR_ARG(s_)); return; } \
 } while (0)

@@ -639,22 +639,7 @@ typedef struct {
 } _skcc_diag_t;
 
 // >>> base/target.h
-// target: shader language targets ('slangs') and families.
-
-typedef enum {
-    _SKCC_SLANG_GLSL410,
-    _SKCC_SLANG_GLSL430,
-    _SKCC_SLANG_GLSL300ES,
-    _SKCC_SLANG_GLSL310ES,
-    _SKCC_SLANG_HLSL4,
-    _SKCC_SLANG_HLSL5,
-    _SKCC_SLANG_METAL_MACOS,
-    _SKCC_SLANG_METAL_IOS,
-    _SKCC_SLANG_METAL_SIM,
-    _SKCC_SLANG_WGSL,
-    _SKCC_SLANG_SPIRV_VK,
-    _SKCC_SLANG_NUM,
-} _skcc_slang_t;
+// target: shader language targets ('slangs', the public skcc_slang_t) and families.
 
 // a family shares one front end run (same preprocessor defines)
 typedef enum {
@@ -2285,7 +2270,7 @@ typedef struct {
     skcc_message_t* messages;
     int num_messages;
     const char** prog_names;            // [program]
-    // built on demand, [program * _SKCC_SLANG_NUM + slang]
+    // built on demand, [program * SKCC_SLANG_NUM + slang]
     skcc_shader_t* shaders;
     bool* shader_valid;
 #if defined(SKCC_SOKOL_GLUE)
@@ -2878,7 +2863,7 @@ _SKCC_PRIVATE _skcc_str_t _skcc_diag_format(const _skcc_diag_t* d, const _skcc_d
 }
 
 // >>> base/target.c
-static const char* _skcc_target_slang_names[_SKCC_SLANG_NUM] = {
+static const char* _skcc_target_slang_names[SKCC_SLANG_NUM] = {
     "glsl410", "glsl430", "glsl300es", "glsl310es",
     "hlsl4", "hlsl5",
     "metal_macos", "metal_ios", "metal_sim",
@@ -2886,38 +2871,38 @@ static const char* _skcc_target_slang_names[_SKCC_SLANG_NUM] = {
     "spirv_vk",
 };
 
-_SKCC_PRIVATE const char* _skcc_slang_name(_skcc_slang_t s) {
-    SKCC_ASSERT((s >= 0) && (s < _SKCC_SLANG_NUM));
+_SKCC_PRIVATE const char* _skcc_slang_name(skcc_slang_t s) {
+    SKCC_ASSERT((s >= 0) && (s < SKCC_SLANG_NUM));
     return _skcc_target_slang_names[s];
 }
 
 // returns SLANG_NUM when the name is unknown
-_SKCC_PRIVATE _skcc_slang_t _skcc_slang_from_name(_skcc_str_t name) {
-    for (int i = 0; i < _SKCC_SLANG_NUM; i++) {
+_SKCC_PRIVATE skcc_slang_t _skcc_slang_from_name(_skcc_str_t name) {
+    for (int i = 0; i < SKCC_SLANG_NUM; i++) {
         if (_skcc_str_eq_cstr(name, _skcc_target_slang_names[i])) {
-            return (_skcc_slang_t)i;
+            return (skcc_slang_t)i;
         }
     }
-    return _SKCC_SLANG_NUM;
+    return SKCC_SLANG_NUM;
 }
 
-_SKCC_PRIVATE _skcc_family_t _skcc_slang_family(_skcc_slang_t s) {
+_SKCC_PRIVATE _skcc_family_t _skcc_slang_family(skcc_slang_t s) {
     switch (s) {
-        case _SKCC_SLANG_GLSL410:
-        case _SKCC_SLANG_GLSL430:
-        case _SKCC_SLANG_GLSL300ES:
-        case _SKCC_SLANG_GLSL310ES:
+        case SKCC_SLANG_GLSL410:
+        case SKCC_SLANG_GLSL430:
+        case SKCC_SLANG_GLSL300ES:
+        case SKCC_SLANG_GLSL310ES:
             return _SKCC_FAMILY_GLSL;
-        case _SKCC_SLANG_HLSL4:
-        case _SKCC_SLANG_HLSL5:
+        case SKCC_SLANG_HLSL4:
+        case SKCC_SLANG_HLSL5:
             return _SKCC_FAMILY_HLSL;
-        case _SKCC_SLANG_METAL_MACOS:
-        case _SKCC_SLANG_METAL_IOS:
-        case _SKCC_SLANG_METAL_SIM:
+        case SKCC_SLANG_METAL_MACOS:
+        case SKCC_SLANG_METAL_IOS:
+        case SKCC_SLANG_METAL_SIM:
             return _SKCC_FAMILY_MSL;
-        case _SKCC_SLANG_WGSL:
+        case SKCC_SLANG_WGSL:
             return _SKCC_FAMILY_WGSL;
-        case _SKCC_SLANG_SPIRV_VK:
+        case SKCC_SLANG_SPIRV_VK:
             return _SKCC_FAMILY_SPIRV;
         default:
             SKCC_ASSERT_UNREACHABLE();
@@ -2988,8 +2973,8 @@ _SKCC_PRIVATE _skcc_slang_list_t _skcc_slang_parse_list(_skcc_str_t list) {
     for (int i = 0; i <= list.len; i++) {
         if ((i == list.len) || (list.ptr[i] == ':')) {
             _skcc_str_t name = _skcc_str_sub(list, start, i - start);
-            _skcc_slang_t s = _skcc_slang_from_name(name);
-            if (s == _SKCC_SLANG_NUM) {
+            skcc_slang_t s = _skcc_slang_from_name(name);
+            if (s == SKCC_SLANG_NUM) {
                 return (_skcc_slang_list_t){ .ok = false, .bad = name };
             }
             mask |= _SKCC_SLANG_BIT(s);
@@ -21194,7 +21179,7 @@ _SKCC_PRIVATE _skcc_tg_expr_res_t _skcc_tg_constant(_skcc_tg_t* g, const _skcc_s
 typedef struct {
     _skcc_tg_t g;
     const _skcc_refl_stage_t* refl;
-    _skcc_slang_t slang;
+    skcc_slang_t slang;
     bool es;
     int version;
     uint32_t opts;
@@ -22603,14 +22588,14 @@ _SKCC_PRIVATE void _skcc_glsl_func_signature(_skcc_glsl_gl_t* c, const _skcc_spv
 }
 
 // source of one stage module; opts: INPUT_OPT_* bits of @glsl_options
-_SKCC_PRIVATE _skcc_back_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, skcc_slang_t slang, uint32_t opts) {
     int version = 0;
     bool es = false;
     switch (slang) {
-        case _SKCC_SLANG_GLSL410: version = 410; break;
-        case _SKCC_SLANG_GLSL430: version = 430; break;
-        case _SKCC_SLANG_GLSL300ES: version = 300; es = true; break;
-        case _SKCC_SLANG_GLSL310ES: version = 310; es = true; break;
+        case SKCC_SLANG_GLSL410: version = 410; break;
+        case SKCC_SLANG_GLSL430: version = 430; break;
+        case SKCC_SLANG_GLSL300ES: version = 300; es = true; break;
+        case SKCC_SLANG_GLSL310ES: version = 310; es = true; break;
         default: SKCC_ASSERT_UNREACHABLE(); break;
     }
     _skcc_glsl_gl_t c = {
@@ -22732,7 +22717,7 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_glsl_gen(_skcc_arena_t* a, _skcc_diag_t* d,
 typedef struct {
     _skcc_tg_t g;
     const _skcc_refl_stage_t* refl;
-    _skcc_slang_t slang;
+    skcc_slang_t slang;
     uint32_t opts;
     _skcc_stage_t stage;
     bool sm5;
@@ -23981,13 +23966,13 @@ _SKCC_PRIVATE void _skcc_hlsl_fix_names(_skcc_hlsl_hl_t* c) {
 }
 
 // source of one stage module (one function); opts: INPUT_OPT_* bits of @hlsl_options
-_SKCC_PRIVATE _skcc_back_res_t _skcc_hlsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_hlsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, skcc_slang_t slang, uint32_t opts) {
     _skcc_hlsl_hl_t c = {
         .refl = refl,
         .slang = slang,
         .opts = opts,
         .stage = refl->stage,
-        .sm5 = (slang == _SKCC_SLANG_HLSL5),
+        .sm5 = (slang == SKCC_SLANG_HLSL5),
     };
     _skcc_strbuf_t sb;
     _skcc_sb_init(&sb, a);
@@ -24061,7 +24046,7 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_hlsl_gen(_skcc_arena_t* a, _skcc_diag_t* d,
 typedef struct {
     _skcc_tg_t g;
     const _skcc_refl_stage_t* refl;
-    _skcc_slang_t slang;
+    skcc_slang_t slang;
     uint32_t opts;
     _skcc_stage_t stage;
     // stage IO (msl_io_struct)
@@ -24351,7 +24336,7 @@ _SKCC_PRIVATE _skcc_tg_expr_t _skcc_msl_image_sample(_skcc_msl_ms_t* c, const _s
         if (io.bias && _skcc_tg_is_zero(g, io.bias)) {
             io.bias = 0;
         }
-        if (c->slang == _SKCC_SLANG_METAL_MACOS) {
+        if (c->slang == SKCC_SLANG_METAL_MACOS) {
             _skcc_msl_need(c, "a shadow texture lookup with a bias", !io.bias);
             _skcc_msl_need(c, "a shadow texture lookup with gradients", !io.dx);
             _skcc_msl_need(c, "a shadow texture lookup with a LOD other than 0", !io.lod || _skcc_tg_is_zero(g, io.lod));
@@ -25237,7 +25222,7 @@ _SKCC_PRIVATE void _skcc_msl_fix_names(_skcc_msl_ms_t* c) {
 }
 
 // source of one stage module (one function); opts: INPUT_OPT_* bits of @msl_options
-_SKCC_PRIVATE _skcc_back_res_t _skcc_msl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, uint32_t opts) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_msl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, skcc_slang_t slang, uint32_t opts) {
     _skcc_msl_ms_t c = {
         .refl = refl,
         .slang = slang,
@@ -25416,7 +25401,7 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_spirv_vk_gen(_skcc_arena_t* a, _skcc_diag_t
 typedef struct {
     _skcc_tg_t g;
     const _skcc_refl_stage_t* refl;
-    _skcc_slang_t slang;
+    skcc_slang_t slang;
     _skcc_stage_t stage;
     // stage IO (wgsl_io_struct)
     struct {
@@ -26783,7 +26768,7 @@ _SKCC_PRIVATE void _skcc_wgsl_fix_names(_skcc_wgsl_wg_t* c) {
 }
 
 // source of one stage module (one function)
-_SKCC_PRIVATE _skcc_back_res_t _skcc_wgsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_wgsl_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, skcc_slang_t slang) {
     _skcc_wgsl_wg_t c = {
         .refl = refl,
         .slang = slang,
@@ -26867,7 +26852,7 @@ _SKCC_PRIVATE _skcc_back_res_t _skcc_wgsl_gen(_skcc_arena_t* a, _skcc_diag_t* d,
 
 // source of one stage module (SPIR-V: the binary as bytes); opts: the INPUT_OPT_* bits of
 // each option tag (OPTS_GLSL, OPTS_HLSL, OPTS_MSL)
-_SKCC_PRIVATE _skcc_back_res_t _skcc_back_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, _skcc_slang_t slang, const uint32_t* opts) {
+_SKCC_PRIVATE _skcc_back_res_t _skcc_back_gen(_skcc_arena_t* a, _skcc_diag_t* d, _skcc_src_loc_t loc, const _skcc_spv_module_t* m, const _skcc_refl_stage_t* refl, skcc_slang_t slang, const uint32_t* opts) {
     (void)opts;
     switch (_skcc_slang_family(slang)) {
 #if defined(SKCC_ENABLE_GLSL)
@@ -27028,10 +27013,10 @@ _SKCC_PRIVATE bool _skcc_job_check_defines(_skcc_job_t* job) {
 _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
     // shader languages of backends that are not compiled in
     bool enabled = true;
-    for (int s = 0; s < _SKCC_SLANG_NUM; s++) {
-        const _skcc_family_t f = _skcc_slang_family((_skcc_slang_t)s);
+    for (int s = 0; s < SKCC_SLANG_NUM; s++) {
+        const _skcc_family_t f = _skcc_slang_family((skcc_slang_t)s);
         if ((job->desc.slangs & _SKCC_SLANG_BIT(s)) && !_skcc_family_enabled(f)) {
-            _skcc_diag_error(&job->diag, _skcc_job_no_loc, "shader language '%s' is not enabled (%s)", _skcc_slang_name((_skcc_slang_t)s), _skcc_family_enable_define(f));
+            _skcc_diag_error(&job->diag, _skcc_job_no_loc, "shader language '%s' is not enabled (%s)", _skcc_slang_name((skcc_slang_t)s), _skcc_family_enable_define(f));
             enabled = false;
         }
     }
@@ -27051,11 +27036,11 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
 
     // families of the selected targets; the first one gives the reflection
     bool families[_SKCC_FAMILY_NUM] = { false };
-    for (int s = 0; s < _SKCC_SLANG_NUM; s++) {
+    for (int s = 0; s < SKCC_SLANG_NUM; s++) {
         if (job->desc.slangs & _SKCC_SLANG_BIT(s)) {
-            families[_skcc_slang_family((_skcc_slang_t)s)] = true;
+            families[_skcc_slang_family((skcc_slang_t)s)] = true;
             if (job->res.primary == _SKCC_FAMILY_NUM) {
-                job->res.primary = _skcc_slang_family((_skcc_slang_t)s);
+                job->res.primary = _skcc_slang_family((skcc_slang_t)s);
             }
         }
     }
@@ -27141,14 +27126,14 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
 
     // backends; a message that an earlier language gave already (same text
     // and line, e.g. an error of the shared textgen) is not added again
-    size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1);
+    size_t num_src = (size_t)SKCC_SLANG_NUM * (size_t)_SKCC_MAX(n, 1);
     job->res.sources = _SKCC_ARENA_NEW_N(&job->arena, _skcc_str_t, num_src);
     job->res.stages = _SKCC_ARENA_NEW_N(&job->arena, const _skcc_refl_stage_t*, num_src);
-    for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
+    for (int sl = 0; sl < SKCC_SLANG_NUM; sl++) {
         if (!(job->desc.slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }
-        _skcc_family_t f = _skcc_slang_family((_skcc_slang_t)sl);
+        _skcc_family_t f = _skcc_slang_family((skcc_slang_t)sl);
         _skcc_diag_t scratch;
         _skcc_diag_init(&scratch, &job->arena);
         scratch.files = job->diag.files;
@@ -27160,7 +27145,7 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
             }
             const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
             job->res.stages[sl * n + i] = &so->refl;
-            _skcc_back_res_t r = _skcc_back_gen(&job->arena, &scratch, s->loc, &so->mod, &so->refl, (_skcc_slang_t)sl, s->opts);
+            _skcc_back_res_t r = _skcc_back_gen(&job->arena, &scratch, s->loc, &so->mod, &so->refl, (skcc_slang_t)sl, s->opts);
             job->res.sources[sl * n + i] = r.src;
             ok &= r.ok;
         }
@@ -27173,20 +27158,20 @@ _SKCC_PRIVATE bool _skcc_job_run(_skcc_job_t* job) {
 // shader desc helpers, shared with the command line tool
 
 // D3D11 compile target ("vs_5_0"), NULL for other slangs
-_SKCC_PRIVATE const char* _skcc_hlsl_target(_skcc_slang_t s, _skcc_stage_t st) {
+_SKCC_PRIVATE const char* _skcc_hlsl_target(skcc_slang_t s, _skcc_stage_t st) {
     static const char* t4[_SKCC_STAGE_NUM] = { "vs_4_0", "ps_4_0", "cs_4_0" };
     static const char* t5[_SKCC_STAGE_NUM] = { "vs_5_0", "ps_5_0", "cs_5_0" };
-    return (s == _SKCC_SLANG_HLSL4) ? t4[st] : (s == _SKCC_SLANG_HLSL5) ? t5[st] : 0;
+    return (s == SKCC_SLANG_HLSL4) ? t4[st] : (s == SKCC_SLANG_HLSL5) ? t5[st] : 0;
 }
 
 // entry point name: "main0" for MSL, else "main"
-_SKCC_PRIVATE const char* _skcc_entry_name(_skcc_slang_t s) {
+_SKCC_PRIVATE const char* _skcc_entry_name(skcc_slang_t s) {
     return (_skcc_slang_family(s) == _SKCC_FAMILY_MSL) ? "main0" : "main";
 }
 
 // instance name of a uniform block in the slang's own module (GL uniform names);
 // stages: [slang * num_snippets + snippet], may be NULL
-_SKCC_PRIVATE _skcc_str_t _skcc_ub_inst_name(const _skcc_refl_stage_t* const* stages, int num_snippets, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, _skcc_slang_t sl) {
+_SKCC_PRIVATE _skcc_str_t _skcc_ub_inst_name(const _skcc_refl_stage_t* const* stages, int num_snippets, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, skcc_slang_t sl) {
     const _skcc_refl_stage_t* st = p->stages[ub->stage];
     if (st && stages) {
         const _skcc_refl_stage_t* own = stages[(int)sl * num_snippets + st->snippet];
@@ -27341,22 +27326,21 @@ _SKCC_PRIVATE _skcc_input_read_t _skcc_read_file(void* user, _skcc_arena_t* a, _
 
 // _SKCC_SLANG_BIT() mask of skcc_compile_desc_t.slangs
 _SKCC_PRIVATE uint32_t _skcc_slang_mask(const skcc_slangs_t* s) {
-    SKCC_ASSERT((int)SKCC_SLANG_NUM == (int)_SKCC_SLANG_NUM);
-    const bool on[_SKCC_SLANG_NUM] = {
-        [_SKCC_SLANG_GLSL410] = s->glsl410,
-        [_SKCC_SLANG_GLSL430] = s->glsl430,
-        [_SKCC_SLANG_GLSL300ES] = s->glsl300es,
-        [_SKCC_SLANG_GLSL310ES] = s->glsl310es,
-        [_SKCC_SLANG_HLSL4] = s->hlsl4,
-        [_SKCC_SLANG_HLSL5] = s->hlsl5,
-        [_SKCC_SLANG_METAL_MACOS] = s->metal_macos,
-        [_SKCC_SLANG_METAL_IOS] = s->metal_ios,
-        [_SKCC_SLANG_METAL_SIM] = s->metal_sim,
-        [_SKCC_SLANG_WGSL] = s->wgsl,
-        [_SKCC_SLANG_SPIRV_VK] = s->spirv_vk,
+    const bool on[SKCC_SLANG_NUM] = {
+        [SKCC_SLANG_GLSL410] = s->glsl410,
+        [SKCC_SLANG_GLSL430] = s->glsl430,
+        [SKCC_SLANG_GLSL300ES] = s->glsl300es,
+        [SKCC_SLANG_GLSL310ES] = s->glsl310es,
+        [SKCC_SLANG_HLSL4] = s->hlsl4,
+        [SKCC_SLANG_HLSL5] = s->hlsl5,
+        [SKCC_SLANG_METAL_MACOS] = s->metal_macos,
+        [SKCC_SLANG_METAL_IOS] = s->metal_ios,
+        [SKCC_SLANG_METAL_SIM] = s->metal_sim,
+        [SKCC_SLANG_WGSL] = s->wgsl,
+        [SKCC_SLANG_SPIRV_VK] = s->spirv_vk,
     };
     uint32_t mask = 0;
-    for (int i = 0; i < _SKCC_SLANG_NUM; i++) {
+    for (int i = 0; i < SKCC_SLANG_NUM; i++) {
         if (on[i]) {
             mask |= _SKCC_SLANG_BIT(i);
         }
@@ -27457,7 +27441,7 @@ bool skcc_compile(const skcc_compile_desc_t* desc) {
         return false;
     }
     const int num_progs = job->res.refl.programs.len;
-    const int n = _SKCC_MAX(num_progs, 1) * _SKCC_SLANG_NUM;
+    const int n = _SKCC_MAX(num_progs, 1) * SKCC_SLANG_NUM;
     _skcc.res.prog_names = _SKCC_ARENA_NEW_N(&job->arena, const char*, _SKCC_MAX(num_progs, 1));
     for (int i = 0; i < num_progs; i++) {
         _skcc.res.prog_names[i] = _skcc_cstr(job->res.refl.programs.items[i].name);
@@ -27515,16 +27499,16 @@ _SKCC_PRIVATE int _skcc_find_program(const char* prog_name) {
     return -1;
 }
 
-// slang index of a skcc_slang_t (same order), -1 when out of range or not compiled
+// slang as an index, -1 when out of range or not compiled
 _SKCC_PRIVATE int _skcc_slang_index(skcc_slang_t slang) {
     const int i = (int)slang;
-    if ((i < 0) || (i >= _SKCC_SLANG_NUM) || !(_skcc.job.desc.slangs & _SKCC_SLANG_BIT(i))) {
+    if ((i < 0) || (i >= SKCC_SLANG_NUM) || !(_skcc.job.desc.slangs & _SKCC_SLANG_BIT(i))) {
         return -1;
     }
     return i;
 }
 
-_SKCC_PRIVATE void _skcc_shader_funcs(skcc_shader_t* res, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+_SKCC_PRIVATE void _skcc_shader_funcs(skcc_shader_t* res, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     const _skcc_job_t* job = &_skcc.job;
     skcc_shader_function_t* funcs[_SKCC_STAGE_NUM] = { &res->vertex_func, &res->fragment_func, &res->compute_func };
     for (int s = 0; s < _SKCC_STAGE_NUM; s++) {
@@ -27555,7 +27539,7 @@ _SKCC_PRIVATE void _skcc_shader_funcs(skcc_shader_t* res, const _skcc_refl_progr
     }
 }
 
-_SKCC_PRIVATE void _skcc_shader_attrs(skcc_shader_t* res, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+_SKCC_PRIVATE void _skcc_shader_attrs(skcc_shader_t* res, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     if (!p->stages[_SKCC_STAGE_VS]) {
         return;
     }
@@ -27577,7 +27561,7 @@ _SKCC_PRIVATE void _skcc_shader_attrs(skcc_shader_t* res, const _skcc_refl_progr
     }
 }
 
-_SKCC_PRIVATE void _skcc_shader_ubs(skcc_shader_t* res, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+_SKCC_PRIVATE void _skcc_shader_ubs(skcc_shader_t* res, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     const _skcc_job_t* job = &_skcc.job;
     const _skcc_family_t f = _skcc_slang_family(sl);
     const _skcc_refl_bindings_t* b = &p->bindings;
@@ -27616,7 +27600,7 @@ _SKCC_PRIVATE void _skcc_shader_ubs(skcc_shader_t* res, const _skcc_refl_program
     }
 }
 
-_SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindings_t* b, _skcc_slang_t sl) {
+_SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindings_t* b, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
     for (int i = 0; i < b->textures.len; i++) {
         const _skcc_refl_texture_t* t = &b->textures.items[i];
@@ -27686,7 +27670,7 @@ _SKCC_PRIVATE void _skcc_shader_views(skcc_shader_t* res, const _skcc_refl_bindi
     }
 }
 
-_SKCC_PRIVATE void _skcc_shader_samplers(skcc_shader_t* res, const _skcc_refl_bindings_t* b, _skcc_slang_t sl) {
+_SKCC_PRIVATE void _skcc_shader_samplers(skcc_shader_t* res, const _skcc_refl_bindings_t* b, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
     for (int i = 0; i < b->samplers.len; i++) {
         const _skcc_refl_sampler_t* s = &b->samplers.items[i];
@@ -27731,12 +27715,12 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
         return res;
     }
     // built once: the strings are in the job arena
-    const int i = pi * _SKCC_SLANG_NUM + si;
+    const int i = pi * SKCC_SLANG_NUM + si;
     if (_skcc.res.shader_valid[i]) {
         return _skcc.res.shaders[i];
     }
     const _skcc_refl_program_t* p = &_skcc.job.res.refl.programs.items[pi];
-    _skcc_slang_t sl = (_skcc_slang_t)si;
+    skcc_slang_t sl = (skcc_slang_t)si;
     res.valid = true;
     _skcc_shader_funcs(&res, p, sl);
     _skcc_shader_attrs(&res, p, sl);
@@ -27757,23 +27741,23 @@ skcc_shader_t skcc_shader(const char* prog_name, skcc_slang_t slang) {
 #if defined(SKCC_SOKOL_GLUE)
 // first compiled slang for a backend (as the sokol-shdc header), -1 when none
 _SKCC_PRIVATE int _skcc_backend_slang(sg_backend backend) {
-    for (int i = 0; i < _SKCC_SLANG_NUM; i++) {
+    for (int i = 0; i < SKCC_SLANG_NUM; i++) {
         if (!(_skcc.job.desc.slangs & _SKCC_SLANG_BIT(i))) {
             continue;
         }
         sg_backend b;
-        switch ((_skcc_slang_t)i) {
-            case _SKCC_SLANG_GLSL410:
-            case _SKCC_SLANG_GLSL430: b = SG_BACKEND_GLCORE; break;
-            case _SKCC_SLANG_GLSL300ES:
-            case _SKCC_SLANG_GLSL310ES: b = SG_BACKEND_GLES3; break;
-            case _SKCC_SLANG_HLSL4:
-            case _SKCC_SLANG_HLSL5: b = SG_BACKEND_D3D11; break;
-            case _SKCC_SLANG_METAL_MACOS: b = SG_BACKEND_METAL_MACOS; break;
-            case _SKCC_SLANG_METAL_IOS: b = SG_BACKEND_METAL_IOS; break;
-            case _SKCC_SLANG_METAL_SIM: b = SG_BACKEND_METAL_SIMULATOR; break;
-            case _SKCC_SLANG_WGSL: b = SG_BACKEND_WGPU; break;
-            case _SKCC_SLANG_SPIRV_VK: b = SG_BACKEND_VULKAN; break;
+        switch ((skcc_slang_t)i) {
+            case SKCC_SLANG_GLSL410:
+            case SKCC_SLANG_GLSL430: b = SG_BACKEND_GLCORE; break;
+            case SKCC_SLANG_GLSL300ES:
+            case SKCC_SLANG_GLSL310ES: b = SG_BACKEND_GLES3; break;
+            case SKCC_SLANG_HLSL4:
+            case SKCC_SLANG_HLSL5: b = SG_BACKEND_D3D11; break;
+            case SKCC_SLANG_METAL_MACOS: b = SG_BACKEND_METAL_MACOS; break;
+            case SKCC_SLANG_METAL_IOS: b = SG_BACKEND_METAL_IOS; break;
+            case SKCC_SLANG_METAL_SIM: b = SG_BACKEND_METAL_SIMULATOR; break;
+            case SKCC_SLANG_WGSL: b = SG_BACKEND_WGPU; break;
+            case SKCC_SLANG_SPIRV_VK: b = SG_BACKEND_VULKAN; break;
             default: b = SG_BACKEND_DUMMY; break;
         }
         if (b == backend) {
@@ -27970,7 +27954,7 @@ const sg_shader_desc* skcc_shader_desc(const char* prog_name, sg_backend backend
     if ((pi < 0) || (si < 0) || !_skcc.res.sg_descs) {
         return 0;
     }
-    int i = pi * _SKCC_SLANG_NUM + si;
+    int i = pi * SKCC_SLANG_NUM + si;
     if (!_skcc.res.sg_desc_valid[i]) {
         skcc_shader_t s = skcc_shader(prog_name, (skcc_slang_t)si);
         _skcc.res.sg_descs[i] = _skcc_sg_desc(&s);

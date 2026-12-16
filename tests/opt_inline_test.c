@@ -16,7 +16,7 @@ static _skcc_str_t inline_run(const char* funcs, const char* body) {
     char* src = (char*)_skcc_arena_alloc(t_arena(), size);
     snprintf(src, size, VS "@fs fs\nflat in int mode;\nout vec4 c;\n%s\nvoid main() {\n%s}\n@end\n@program p vs fs\n", funcs, body);
     tp.no_opt = false;
-    return pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL300ES), PIPE_BACKEND);
+    return pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(SKCC_SLANG_GLSL300ES), PIPE_BACKEND);
 }
 
 static bool inline_has(_skcc_str_t s, const char* text) {
@@ -30,7 +30,7 @@ static bool inline_has(_skcc_str_t s, const char* text) {
 }
 
 #define T_HAS(text) do { \
-    _skcc_str_t s_ = pipe_source(&tp, _SKCC_SLANG_GLSL410, "fs"); \
+    _skcc_str_t s_ = pipe_source(&tp, SKCC_SLANG_GLSL410, "fs"); \
     test_state.num_checks++; \
     if (!inline_has(s_, text)) { test_failf(__FILE__, __LINE__, "'%s' not found in:\n%.*s", text, _SKCC_STR_ARG(s_)); return; } \
 } while (0)
@@ -120,7 +120,7 @@ TEST(inline_opaque_params) {
         "flat in int mode;\nout vec4 c;\n"
         "vec4 get(texture2D t, sampler s, vec2 uv) { return texture(sampler2D(t, s), uv); }\n"
         "void main() { c = get(tex, smp, vec2(float(mode))); }\n"
-        "@end\n@program p vs fs\n", _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+        "@end\n@program p vs fs\n", _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
     T_ASSERT(pipe_spirv_valid(pipe_module(&tp, "fs")));
     T_ASSERT(pipe_src_valid(&tp));
     T_HAS("texture(tex_smp, ");
@@ -197,7 +197,7 @@ TEST(inline_big_switch) {
     char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
     memcpy(src, buf, strlen(buf) + 1);
     tp.no_opt = false;
-    T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+    T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
     T_ASSERT(pipe_spirv_valid(pipe_module(&tp, "fs")));
     T_HAS("case 599:");
 }

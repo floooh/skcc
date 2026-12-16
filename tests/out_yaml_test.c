@@ -25,7 +25,7 @@ static const char* yaml_src =
 #define T_YAML_HAS(s, text) T_ASSERT(pipe_has(s, text))
 
 TEST(yaml_keys) {
-    const uint32_t slangs = _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL430) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5) | _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_MACOS);
+    const uint32_t slangs = _SKCC_SLANG_BIT(SKCC_SLANG_GLSL430) | _SKCC_SLANG_BIT(SKCC_SLANG_HLSL5) | _SKCC_SLANG_BIT(SKCC_SLANG_METAL_MACOS);
     T_EQ_CSTR(pipe_run(&tp, yaml_src, slangs, PIPE_BACKEND), "");
     out_desc_t d = pipe_out_desc(&tp, slangs, "x");
     d.reflection = true;
@@ -51,8 +51,8 @@ TEST(yaml_keys) {
 
 // --x-stop-after reflect: no sources and no stage reflection
 TEST(yaml_no_sources) {
-    T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_REFLECT), "");
-    out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), "out");
+    T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(SKCC_SLANG_SPIRV_VK), PIPE_REFLECT), "");
+    out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(SKCC_SLANG_SPIRV_VK), "out");
     d.sources = 0;
     d.stages = 0;
     d.num_snippets = 0;
@@ -61,8 +61,8 @@ TEST(yaml_no_sources) {
 }
 
 TEST(yaml_files) {
-    T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), PIPE_BACKEND), "");
-    out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK), YAML_OUT);
+    T_EQ_CSTR(pipe_run(&tp, yaml_src, _SKCC_SLANG_BIT(SKCC_SLANG_SPIRV_VK), PIPE_BACKEND), "");
+    out_desc_t d = pipe_out_desc(&tp, _SKCC_SLANG_BIT(SKCC_SLANG_SPIRV_VK), YAML_OUT);
     T_ASSERT(out_bare_yaml(t_arena(), &tp.diag, &d));
     _skcc_input_read_t f = fs_read_file(t_arena(), _SKCC_STR(YAML_OUT "_tc_reflection.yaml"));
     T_ASSERT(f.ok);

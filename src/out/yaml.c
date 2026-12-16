@@ -86,7 +86,7 @@ static const char* pixel_format_str(uint32_t format) {
     return n ? (n + strlen("SG_PIXELFORMAT_")) : "INVALID";
 }
 
-static void gen_func(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _skcc_refl_program_t* p, _skcc_slang_t sl, _skcc_stage_t st) {
+static void gen_func(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _skcc_refl_program_t* p, skcc_slang_t sl, _skcc_stage_t st) {
     static const char* keys[_SKCC_STAGE_NUM] = { "vertex_func", "fragment_func", "compute_func" };
     y_open(w, "%s:", keys[st]);
     _skcc_str_t path = out_bare_path(a, d, p, sl, st);
@@ -133,7 +133,7 @@ static void gen_attrs(yw_t* w, const out_desc_t* d, const _skcc_refl_stage_t* vs
     y_close(w);
 }
 
-static void gen_ub(yw_t* w, const out_desc_t* d, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, _skcc_slang_t sl) {
+static void gen_ub(yw_t* w, const out_desc_t* d, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, skcc_slang_t sl) {
     const _skcc_family_t fam = _skcc_slang_family(sl);
     const int size = (ub->layout.size + 15) & ~15;
     y_open(w, "-");
@@ -320,7 +320,7 @@ static void gen_pairs(yw_t* w, const _skcc_refl_bindings_t* b, _skcc_family_t fa
     y_close(w);
 }
 
-static void gen_program(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+static void gen_program(yw_t* w, _skcc_arena_t* a, const out_desc_t* d, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     const _skcc_family_t fam = _skcc_slang_family(sl);
     const _skcc_refl_bindings_t* b = &p->bindings;
     y_open(w, "-");
@@ -358,8 +358,8 @@ _skcc_str_t out_yaml(_skcc_arena_t* a, const out_desc_t* desc) {
     yw_t w = {0};
     _skcc_sb_init(&w.sb, a);
     y_open(&w, "shaders:");
-    for (int si = 0; si < _SKCC_SLANG_NUM; si++) {
-        const _skcc_slang_t sl = (_skcc_slang_t)si;
+    for (int si = 0; si < SKCC_SLANG_NUM; si++) {
+        const skcc_slang_t sl = (skcc_slang_t)si;
         if (!(desc->slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }

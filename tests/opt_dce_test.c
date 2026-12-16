@@ -15,7 +15,7 @@ static _skcc_str_t lower_fs(const char* decls, const char* body) {
     char* src = (char*)_skcc_arena_alloc(t_arena(), strlen(buf) + 1);
     memcpy(src, buf, strlen(buf) + 1);
     tp.no_opt = true;
-    _skcc_str_t err = pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT);
+    _skcc_str_t err = pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_REFLECT);
     tp.no_opt = false;
     return err;
 }
@@ -129,7 +129,7 @@ TEST(dce_many_blocks) {
 // lowered module of a source (no optimizer), "" on success
 static _skcc_str_t lower_src(const char* src) {
     tp.no_opt = true;
-    _skcc_str_t err = pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT);
+    _skcc_str_t err = pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_REFLECT);
     tp.no_opt = false;
     return err;
 }

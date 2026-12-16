@@ -56,9 +56,9 @@ static bool save_spirv(_skcc_job_t* job, const options_t* o) {
             const _skcc_input_snippet_t* s = &job->res.input.snippets.items[i];
             _skcc_spv_words_t words = {0};
             _skcc_spv_write(&so->mod, &job->arena, &words);
-            for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
-                if ((o->slangs & _SKCC_SLANG_BIT(sl)) && (_skcc_slang_family((_skcc_slang_t)sl) == (_skcc_family_t)f)) {
-                    _skcc_str_t path = _skcc_str_fmt(&job->arena, "%.*s_%.*s_%s.spv", _SKCC_STR_ARG(o->output), _SKCC_STR_ARG(s->name), _skcc_slang_name((_skcc_slang_t)sl));
+            for (int sl = 0; sl < SKCC_SLANG_NUM; sl++) {
+                if ((o->slangs & _SKCC_SLANG_BIT(sl)) && (_skcc_slang_family((skcc_slang_t)sl) == (_skcc_family_t)f)) {
+                    _skcc_str_t path = _skcc_str_fmt(&job->arena, "%.*s_%.*s_%s.spv", _SKCC_STR_ARG(o->output), _SKCC_STR_ARG(s->name), _skcc_slang_name((skcc_slang_t)sl));
                     if (!fs_write_file(path, words.items, sizeof(uint32_t) * (size_t)words.len)) {
                         _skcc_diag_error(&job->diag, no_loc, "can't write file '%s'", path.ptr);
                         return false;

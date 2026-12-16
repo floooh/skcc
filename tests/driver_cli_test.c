@@ -15,7 +15,7 @@ TEST(cli_shdc_style) {
     T_ASSERT(cli_test_parse(_SKCC_COUNTOF(argv), argv, &o, &err));
     T_EQ_CSTR(o.input, "a.glsl");
     T_EQ_CSTR(o.output, "a.h");
-    T_EQ_INT(o.slangs, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5));
+    T_EQ_INT(o.slangs, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(SKCC_SLANG_HLSL5));
     T_EQ_INT(o.format, FORMAT_SOKOL_ZIG);
     T_ASSERT(o.ifdef && o.reflection);
     T_EQ_INT(o.defines.len, 2);
@@ -44,7 +44,7 @@ TEST(cli_inline_values) {
     T_ASSERT(cli_test_parse(_SKCC_COUNTOF(argv), argv, &o, &err));
     T_EQ_CSTR(o.input, "x.glsl");
     T_EQ_CSTR(o.output, "out.h");
-    T_EQ_INT(o.slangs, _SKCC_SLANG_BIT(_SKCC_SLANG_WGSL));
+    T_EQ_INT(o.slangs, _SKCC_SLANG_BIT(SKCC_SLANG_WGSL));
 }
 
 TEST(cli_stop_after_defaults) {
@@ -53,7 +53,7 @@ TEST(cli_stop_after_defaults) {
     _skcc_strbuf_t err;
     T_ASSERT(cli_test_parse(_SKCC_COUNTOF(argv), argv, &o, &err));
     T_EQ_INT(o.stop_after, _SKCC_STOP_PP);
-    T_EQ_INT(o.slangs, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410));
+    T_EQ_INT(o.slangs, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410));
     const char* argv2[] = { "skcc", "-i", "x.glsl", "--x-stop-after", "reflect" };
     T_ASSERT(cli_test_parse(_SKCC_COUNTOF(argv2), argv2, &o, &err));
     T_EQ_INT(o.stop_after, _SKCC_STOP_REFLECT);

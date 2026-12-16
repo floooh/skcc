@@ -24,9 +24,9 @@ static const char* bytecode_src =
     "@end\n"
     "@program prog vs fs\n";
 
-static const uint32_t bytecode_slangs = _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_MACOS) | _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_SIM);
+static const uint32_t bytecode_slangs = _SKCC_SLANG_BIT(SKCC_SLANG_METAL_MACOS) | _SKCC_SLANG_BIT(SKCC_SLANG_METAL_SIM);
 
-static _skcc_str_t bc(const _skcc_str_t* b, _skcc_slang_t sl, int snippet) {
+static _skcc_str_t bc(const _skcc_str_t* b, skcc_slang_t sl, int snippet) {
     return b[(int)sl * tp.num_snippets + snippet];
 }
 
@@ -49,10 +49,10 @@ TEST(bytecode_metal) {
     T_ASSERT(ok);
     T_EQ_INT(tp.diag.num_errors, 0);
 #if defined(__APPLE__)
-    T_ASSERT(_skcc_str_starts_with(bc(b, _SKCC_SLANG_METAL_MACOS, 0), _SKCC_STR("MTLB")));
-    T_ASSERT(_skcc_str_starts_with(bc(b, _SKCC_SLANG_METAL_MACOS, 1), _SKCC_STR("MTLB")));
+    T_ASSERT(_skcc_str_starts_with(bc(b, SKCC_SLANG_METAL_MACOS, 0), _SKCC_STR("MTLB")));
+    T_ASSERT(_skcc_str_starts_with(bc(b, SKCC_SLANG_METAL_MACOS, 1), _SKCC_STR("MTLB")));
 #endif
-    T_EQ_INT(bc(b, _SKCC_SLANG_METAL_SIM, 0).len, 0);
+    T_EQ_INT(bc(b, SKCC_SLANG_METAL_SIM, 0).len, 0);
     d.bytecode = b;
     _skcc_str_t h = out_clang(t_arena(), &d);
 #if defined(__APPLE__)
@@ -65,7 +65,7 @@ TEST(bytecode_metal) {
 #if defined(__APPLE__)
     _skcc_input_read_t lib = fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_macos_vertex.metallib"));
     T_ASSERT(lib.ok);
-    T_EQ_INT(lib.text.len, bc(b, _SKCC_SLANG_METAL_MACOS, 0).len);
+    T_EQ_INT(lib.text.len, bc(b, SKCC_SLANG_METAL_MACOS, 0).len);
 #endif
     T_ASSERT(fs_read_file(t_arena(), _SKCC_STR(BC_OUT "_tc_prog_metal_sim_vertex.metal")).ok);
 }
@@ -87,7 +87,7 @@ TEST(bytecode_error_lines) {
 // a compile error of the Metal compiler becomes an skcc error
 TEST(bytecode_metal_error) {
     T_EQ_CSTR(pipe_run(&tp, bytecode_src, bytecode_slangs, PIPE_BACKEND), "");
-    tp.sources[_SKCC_SLANG_METAL_MACOS * tp.num_snippets + 0] = _SKCC_STR("vertex float4 main0() { return undeclared; }\n");
+    tp.sources[SKCC_SLANG_METAL_MACOS * tp.num_snippets + 0] = _SKCC_STR("vertex float4 main0() { return undeclared; }\n");
     out_desc_t d = pipe_out_desc(&tp, bytecode_slangs, BC_OUT);
     _skcc_str_t* b = 0;
     bool ok;
@@ -123,8 +123,8 @@ TEST(bytecode_no_tool) {
         n += (tp.diag.msgs.items[i].kind == _SKCC_DIAG_WARNING) && pipe_has(tp.diag.msgs.items[i].msg, "failed to run Metal tool");
     }
     T_EQ_INT(n, 1);
-    T_EQ_INT(bc(b, _SKCC_SLANG_METAL_MACOS, 0).len, 0);
-    T_EQ_INT(bc(b, _SKCC_SLANG_METAL_MACOS, 1).len, 0);
+    T_EQ_INT(bc(b, SKCC_SLANG_METAL_MACOS, 0).len, 0);
+    T_EQ_INT(bc(b, SKCC_SLANG_METAL_MACOS, 1).len, 0);
 #endif
 }
 

@@ -114,36 +114,36 @@ const char* out_stage_name(_skcc_stage_t s) {
     return names[s];
 }
 
-const char* out_slang_define(_skcc_slang_t s) {
+const char* out_slang_define(skcc_slang_t s) {
     switch (s) {
-        case _SKCC_SLANG_GLSL410:
-        case _SKCC_SLANG_GLSL430: return "SOKOL_GLCORE";
-        case _SKCC_SLANG_GLSL300ES:
-        case _SKCC_SLANG_GLSL310ES: return "SOKOL_GLES3";
-        case _SKCC_SLANG_HLSL4:
-        case _SKCC_SLANG_HLSL5: return "SOKOL_D3D11";
-        case _SKCC_SLANG_METAL_MACOS:
-        case _SKCC_SLANG_METAL_IOS:
-        case _SKCC_SLANG_METAL_SIM: return "SOKOL_METAL";
-        case _SKCC_SLANG_WGSL: return "SOKOL_WGPU";
-        case _SKCC_SLANG_SPIRV_VK: return "SOKOL_VULKAN";
+        case SKCC_SLANG_GLSL410:
+        case SKCC_SLANG_GLSL430: return "SOKOL_GLCORE";
+        case SKCC_SLANG_GLSL300ES:
+        case SKCC_SLANG_GLSL310ES: return "SOKOL_GLES3";
+        case SKCC_SLANG_HLSL4:
+        case SKCC_SLANG_HLSL5: return "SOKOL_D3D11";
+        case SKCC_SLANG_METAL_MACOS:
+        case SKCC_SLANG_METAL_IOS:
+        case SKCC_SLANG_METAL_SIM: return "SOKOL_METAL";
+        case SKCC_SLANG_WGSL: return "SOKOL_WGPU";
+        case SKCC_SLANG_SPIRV_VK: return "SOKOL_VULKAN";
         default: return "<INVALID>";
     }
 }
 
-const char* out_backend_name(_skcc_slang_t s) {
+const char* out_backend_name(skcc_slang_t s) {
     switch (s) {
-        case _SKCC_SLANG_GLSL410:
-        case _SKCC_SLANG_GLSL430: return "SG_BACKEND_GLCORE";
-        case _SKCC_SLANG_GLSL300ES:
-        case _SKCC_SLANG_GLSL310ES: return "SG_BACKEND_GLES3";
-        case _SKCC_SLANG_HLSL4:
-        case _SKCC_SLANG_HLSL5: return "SG_BACKEND_D3D11";
-        case _SKCC_SLANG_METAL_MACOS: return "SG_BACKEND_METAL_MACOS";
-        case _SKCC_SLANG_METAL_IOS: return "SG_BACKEND_METAL_IOS";
-        case _SKCC_SLANG_METAL_SIM: return "SG_BACKEND_METAL_SIMULATOR";
-        case _SKCC_SLANG_WGSL: return "SG_BACKEND_WGPU";
-        case _SKCC_SLANG_SPIRV_VK: return "SG_BACKEND_VULKAN";
+        case SKCC_SLANG_GLSL410:
+        case SKCC_SLANG_GLSL430: return "SG_BACKEND_GLCORE";
+        case SKCC_SLANG_GLSL300ES:
+        case SKCC_SLANG_GLSL310ES: return "SG_BACKEND_GLES3";
+        case SKCC_SLANG_HLSL4:
+        case SKCC_SLANG_HLSL5: return "SG_BACKEND_D3D11";
+        case SKCC_SLANG_METAL_MACOS: return "SG_BACKEND_METAL_MACOS";
+        case SKCC_SLANG_METAL_IOS: return "SG_BACKEND_METAL_IOS";
+        case SKCC_SLANG_METAL_SIM: return "SG_BACKEND_METAL_SIMULATOR";
+        case SKCC_SLANG_WGSL: return "SG_BACKEND_WGPU";
+        case SKCC_SLANG_SPIRV_VK: return "SG_BACKEND_VULKAN";
         default: return "<INVALID>";
     }
 }
@@ -383,7 +383,7 @@ void out_gen_shader_arrays(out_gen_t* g) {
 
 // --- shader desc fields ---
 
-static void stage_funcs(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+static void stage_funcs(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     const bool zig = (g->lang == OUT_LANG_ZIG);
     static const char* funcs[_SKCC_STAGE_NUM] = { "desc.vertex_func", "desc.fragment_func", "desc.compute_func" };
     for (int s = 0; s < _SKCC_STAGE_NUM; s++) {
@@ -407,7 +407,7 @@ static void stage_funcs(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_slang
     }
 }
 
-static void uniform_blocks(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+static void uniform_blocks(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
     const _skcc_refl_bindings_t* b = &p->bindings;
     for (int slot = 0; slot < _SKCC_REFL_MAX_UBS; slot++) {
@@ -448,7 +448,7 @@ static void uniform_blocks(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_sl
     }
 }
 
-static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t sl) {
+static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
     for (int slot = 0; slot < _SKCC_REFL_MAX_VIEWS; slot++) {
         for (int i = 0; i < b->textures.len; i++) {
@@ -521,7 +521,7 @@ static void views(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t sl
     }
 }
 
-static void samplers(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t sl) {
+static void samplers(out_gen_t* g, const _skcc_refl_bindings_t* b, skcc_slang_t sl) {
     const _skcc_family_t f = _skcc_slang_family(sl);
     for (int slot = 0; slot < _SKCC_REFL_MAX_SAMPLERS; slot++) {
         for (int i = 0; i < b->samplers.len; i++) {
@@ -560,7 +560,7 @@ static void samplers(out_gen_t* g, const _skcc_refl_bindings_t* b, _skcc_slang_t
     }
 }
 
-void out_gen_desc_fields(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_slang_t sl) {
+void out_gen_desc_fields(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang_t sl) {
     stage_funcs(g, p, sl);
     if ((_skcc_slang_family(sl) == _SKCC_FAMILY_MSL) && p->stages[_SKCC_STAGE_CS]) {
         const _skcc_refl_stage_t* cs = p->stages[_SKCC_STAGE_CS];

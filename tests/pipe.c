@@ -117,12 +117,12 @@ _skcc_str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t st
     if (stop == PIPE_REFLECT) {
         return first_error(p);
     }
-    size_t num_src = (size_t)_SKCC_SLANG_NUM * (size_t)nn;
+    size_t num_src = (size_t)SKCC_SLANG_NUM * (size_t)nn;
     p->sources = _SKCC_ARENA_NEW_N(a, _skcc_str_t, num_src);
     p->src_stages = _SKCC_ARENA_NEW_N(a, const _skcc_refl_stage_t*, num_src);
     memset(p->sources, 0, sizeof(_skcc_str_t) * num_src);
     memset(p->src_stages, 0, sizeof(void*) * num_src);
-    for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
+    for (int sl = 0; sl < SKCC_SLANG_NUM; sl++) {
         if (!(slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }
@@ -132,7 +132,7 @@ _skcc_str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t st
             }
             const _skcc_input_snippet_t* s = &p->input.snippets.items[i];
             p->src_stages[sl * n + i] = &p->stages[i];
-            _skcc_back_res_t r = _skcc_back_gen(a, &p->diag, s->loc, &p->mods[i], &p->stages[i], (_skcc_slang_t)sl, s->opts);
+            _skcc_back_res_t r = _skcc_back_gen(a, &p->diag, s->loc, &p->mods[i], &p->stages[i], (skcc_slang_t)sl, s->opts);
             p->sources[sl * n + i] = r.src;
             ok &= r.ok;
         }
@@ -140,7 +140,7 @@ _skcc_str_t pipe_run(pipe_t* p, const char* src, uint32_t slangs, pipe_stop_t st
     return first_error(p);
 }
 
-_skcc_str_t pipe_source(const pipe_t* p, _skcc_slang_t slang, const char* snippet) {
+_skcc_str_t pipe_source(const pipe_t* p, skcc_slang_t slang, const char* snippet) {
     int i = _skcc_input_find_snippet(&p->input, _skcc_str_from_cstr(snippet));
     if ((i < 0) || !p->sources) {
         return _SKCC_STR("");
@@ -270,7 +270,7 @@ bool pipe_spirv_valid(const _skcc_spv_module_t* m) {
 #define METAL_WARN "-Wall -Werror=unused-variable -Werror=unused-const-variable"
 
 // oracle command for a source file of a slang, "" when the oracle is missing
-static const char* oracle(_skcc_slang_t sl, const char* st, const char* path, char* cmd, size_t size) {
+static const char* oracle(skcc_slang_t sl, const char* st, const char* path, char* cmd, size_t size) {
     switch (_skcc_slang_family(sl)) {
         case _SKCC_FAMILY_GLSL:
             if (!tool_exists(TOOLS "glslangValidator")) {
@@ -285,11 +285,11 @@ static const char* oracle(_skcc_slang_t sl, const char* st, const char* path, ch
             snprintf(cmd, size, "'" TOOLS "glslangValidator' -D -V -e main -S %s -o /dev/null '%s' > /dev/null", st, path);
             return cmd;
         case _SKCC_FAMILY_MSL:
-            if (!metal_works(sl == _SKCC_SLANG_METAL_MACOS)) {
+            if (!metal_works(sl == SKCC_SLANG_METAL_MACOS)) {
                 return "";
             }
             // MSL 1.2 as SPIRV-Cross; iOS 2.0 for dual-source blending; unused variables are errors
-            if (sl == _SKCC_SLANG_METAL_MACOS) {
+            if (sl == SKCC_SLANG_METAL_MACOS) {
                 snprintf(cmd, size, "xcrun -sdk macosx metal -std=macos-metal1.2 " METAL_WARN " -c '%s' -o /dev/null", path);
             } else {
                 snprintf(cmd, size, "xcrun -sdk iphoneos metal -std=ios-metal2.0 " METAL_WARN " -c '%s' -o /dev/null", path);
@@ -321,7 +321,7 @@ bool pipe_src_valid(const pipe_t* p) {
         return true;
     }
     static const char* exts[_SKCC_FAMILY_NUM] = { "", "hlsl", "metal", "wgsl", "spv" };
-    for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
+    for (int sl = 0; sl < SKCC_SLANG_NUM; sl++) {
         for (int i = 0; i < p->num_snippets; i++) {
             _skcc_str_t src = p->sources[sl * p->num_snippets + i];
             if (src.len == 0) {
@@ -329,11 +329,11 @@ bool pipe_src_valid(const pipe_t* p) {
             }
             const _skcc_input_snippet_t* s = &p->input.snippets.items[i];
             const char* st = (s->kind == _SKCC_SNIPPET_VS) ? "vert" : (s->kind == _SKCC_SNIPPET_FS) ? "frag" : "comp";
-            _skcc_family_t f = _skcc_slang_family((_skcc_slang_t)sl);
+            _skcc_family_t f = _skcc_slang_family((skcc_slang_t)sl);
             char path[512];
             snprintf(path, sizeof(path), SKCC_TEST_DIR "/../.fibs/skcc-pipe-test.%s", (f == _SKCC_FAMILY_GLSL) ? st : exts[f]);
             char cmd[1024];
-            const char* c = oracle((_skcc_slang_t)sl, st, path, cmd, sizeof(cmd));
+            const char* c = oracle((skcc_slang_t)sl, st, path, cmd, sizeof(cmd));
             if (c[0] == 0) {
                 continue;
             }
@@ -342,9 +342,9 @@ bool pipe_src_valid(const pipe_t* p) {
             }
             if (system(c) != 0) {
                 if (f == _SKCC_FAMILY_SPIRV) {
-                    fprintf(stderr, "invalid %s output\n", _skcc_slang_name((_skcc_slang_t)sl));
+                    fprintf(stderr, "invalid %s output\n", _skcc_slang_name((skcc_slang_t)sl));
                 } else {
-                    fprintf(stderr, "invalid %s output:\n%.*s", _skcc_slang_name((_skcc_slang_t)sl), _SKCC_STR_ARG(src));
+                    fprintf(stderr, "invalid %s output:\n%.*s", _skcc_slang_name((skcc_slang_t)sl), _SKCC_STR_ARG(src));
                 }
                 return false;
             }

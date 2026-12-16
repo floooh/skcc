@@ -37,8 +37,8 @@ _skcc_str_t out_camel_case(_skcc_arena_t* a, _skcc_str_t name);
 _skcc_str_t out_struct_name(const out_gen_t* g, _skcc_str_t name);
 // C names: "SG_SHADERSTAGE_VERTEX", "SG_BACKEND_GLCORE", "SOKOL_GLCORE"
 const char* out_stage_name(_skcc_stage_t s);
-const char* out_backend_name(_skcc_slang_t s);
-const char* out_slang_define(_skcc_slang_t s);
+const char* out_backend_name(skcc_slang_t s);
+const char* out_slang_define(skcc_slang_t s);
 // "SG_UNIFORMTYPE_FLOAT4" for float, vec2-4, int, ivec2-4, mat4, else NULL
 const char* out_uniform_type(const _skcc_refl_type_t* t);
 // @ctype mapping of a type, or NULL
@@ -48,4 +48,4 @@ void out_gen_header(out_gen_t* g);
 // per stage snippet and slang: the source as comment, then the byte array
 void out_gen_shader_arrays(out_gen_t* g);
 // the sg_shader_desc fields of one program and slang (not the label)
-void out_gen_desc_fields(out_gen_t* g, const _skcc_refl_program_t* p, _skcc_slang_t sl);
+void out_gen_desc_fields(out_gen_t* g, const _skcc_refl_program_t* p, skcc_slang_t sl);

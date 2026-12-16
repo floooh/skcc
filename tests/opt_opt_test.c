@@ -13,7 +13,7 @@ TEST(opt_one_function) {
         "void main() { gl_Position = b(float(gl_VertexIndex)); }\n"
         "@end\n"
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n",
-        _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), "");
+        _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_REFLECT), "");
     tp.no_opt = false;
     _skcc_spv_module_t* m = pipe_module(&tp, "vs");
     T_EQ_INT(pipe_count_funcs(m), 3);
@@ -39,12 +39,12 @@ TEST(opt_call_chain) {
     }
     _skcc_sb_printf(&sb, "void main() { gl_Position = vec4(f%d(1.0)); }\n@end\n", n - 1);
     _skcc_sb_puts(&sb, "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p vs fs\n");
-    T_EQ_CSTR(pipe_run(&tp, _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb)), _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
+    T_EQ_CSTR(pipe_run(&tp, _skcc_str_cstr(t_arena(), _skcc_sb_str(&sb)), _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_BACKEND), "");
     _skcc_spv_module_t* m = pipe_module(&tp, "vs");
     T_EQ_INT(pipe_count_funcs(m), 1);
     T_EQ_INT(pipe_count_op(m, _SKCC_SPV_OP_FUNCTION_CALL), 0);
     // folded to one constant: 1.5 + 1999
-    T_ASSERT(pipe_has(pipe_source(&tp, _SKCC_SLANG_GLSL410, "vs"), "2000.5"));
+    T_ASSERT(pipe_has(pipe_source(&tp, SKCC_SLANG_GLSL410, "vs"), "2000.5"));
 }
 
 void suite_opt_opt(void) {

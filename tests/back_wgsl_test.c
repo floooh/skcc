@@ -4,7 +4,7 @@
 #include "pipe.h"
 
 
-#define W _SKCC_SLANG_WGSL
+#define W SKCC_SLANG_WGSL
 #define PROG_TAIL "@program p vs fs\n"
 #define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
 #define TRIVIAL_FS "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"

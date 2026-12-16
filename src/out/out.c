@@ -22,7 +22,7 @@ static _skcc_str_t spirv_listing(_skcc_arena_t* a, _skcc_str_t bin) {
     return _skcc_sb_str(&sb);
 }
 
-_skcc_str_t out_binary(const out_desc_t* desc, _skcc_slang_t sl, int snippet) {
+_skcc_str_t out_binary(const out_desc_t* desc, skcc_slang_t sl, int snippet) {
     int i = (int)sl * desc->num_snippets + snippet;
     if (_skcc_slang_family(sl) == _SKCC_FAMILY_SPIRV) {
         // no sources: the reflection dump (--x-stop-after reflect)
@@ -33,20 +33,20 @@ _skcc_str_t out_binary(const out_desc_t* desc, _skcc_slang_t sl, int snippet) {
 
 out_shaders_t out_shaders(_skcc_arena_t* a, const out_desc_t* desc) {
     out_shaders_t res = {0};
-    for (int sl = 0; sl < _SKCC_SLANG_NUM; sl++) {
+    for (int sl = 0; sl < SKCC_SLANG_NUM; sl++) {
         if (!(desc->slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }
-        bool spirv = _skcc_slang_family((_skcc_slang_t)sl) == _SKCC_FAMILY_SPIRV;
+        bool spirv = _skcc_slang_family((skcc_slang_t)sl) == _SKCC_FAMILY_SPIRV;
         for (int sn = 0; sn < desc->inp->snippets.len; sn++) {
             const _skcc_input_snippet_t* s = &desc->inp->snippets.items[sn];
             if (!_skcc_job_is_stage_snippet(s)) {
                 continue;
             }
             _skcc_str_t src = desc->sources[sl * desc->num_snippets + sn];
-            _skcc_str_t bin = out_binary(desc, (_skcc_slang_t)sl, sn);
+            _skcc_str_t bin = out_binary(desc, (skcc_slang_t)sl, sn);
             out_shader_t sh = {
-                .slang = (_skcc_slang_t)sl,
+                .slang = (skcc_slang_t)sl,
                 .snippet = s->name,
                 .kind = (bin.len > 0) ? "bytecode" : "source",
                 .text = src,
@@ -93,6 +93,6 @@ bool out_next_line(_skcc_str_t* rest, _skcc_str_t* line) {
     return true;
 }
 
-_skcc_str_t out_ub_inst_name(const out_desc_t* desc, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, _skcc_slang_t sl) {
+_skcc_str_t out_ub_inst_name(const out_desc_t* desc, const _skcc_refl_program_t* p, const _skcc_refl_ub_t* ub, skcc_slang_t sl) {
     return _skcc_ub_inst_name(desc->stages, desc->num_snippets, p, ub, sl);
 }

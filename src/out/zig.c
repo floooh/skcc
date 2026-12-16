@@ -175,8 +175,8 @@ static void zig_gen_desc_func(zig_gen_t* g, const _skcc_refl_program_t* p) {
     l(g, "var desc: sg.ShaderDesc = .{};\n");
     l(g, "desc.label = \"%.*s_shader\";\n", _SKCC_STR_ARG(p->name));
     l_open(g, "switch (backend) {\n");
-    for (int si = 0; si < _SKCC_SLANG_NUM; si++) {
-        _skcc_slang_t sl = (_skcc_slang_t)si;
+    for (int si = 0; si < SKCC_SLANG_NUM; si++) {
+        skcc_slang_t sl = (skcc_slang_t)si;
         if (!(d->slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }

@@ -4,8 +4,8 @@
 #include "pipe.h"
 
 
-#define REFLECT(src) T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), "")
-#define REFLECT_ERR(src, err) T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), err)
+#define REFLECT(src) T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_REFLECT), "")
+#define REFLECT_ERR(src, err) T_EQ_CSTR(pipe_run(&tp, src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_REFLECT), err)
 
 static const char* reflect_texcube_src =
     "@vs vs\n"
@@ -379,7 +379,7 @@ TEST(reflect_merge_as_shdc) {
         "@vs vs1\nlayout(binding=0) uniform params { vec4 a; };\nvoid main() { gl_Position = a; }\n@end\n"
         "@vs vs2\nlayout(binding=0) uniform params { ivec4 a; };\nvoid main() { gl_Position = vec4(a); }\n@end\n"
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n@program p1 vs1 fs\n@program p2 vs2 fs\n",
-        _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), PIPE_REFLECT), "conflicting uniform block definitions found for 'params'");
+        _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), PIPE_REFLECT), "conflicting uniform block definitions found for 'params'");
 }
 
 TEST(reflect_program_order) {

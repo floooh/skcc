@@ -36,7 +36,7 @@ TEST(out_byte_rows) {
 }
 
 TEST(out_shader_list) {
-    uint32_t slangs = _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_SPIRV_VK);
+    uint32_t slangs = _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(SKCC_SLANG_SPIRV_VK);
     T_EQ_CSTR(pipe_run(&tp,
         "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
         "@fs fs\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n@end\n"
@@ -45,9 +45,9 @@ TEST(out_shader_list) {
     out_shaders_t sh = out_shaders(t_arena(), &d);
     // slang order, then snippet order
     T_EQ_INT(sh.len, 4);
-    T_ASSERT((sh.items[0].slang == _SKCC_SLANG_GLSL410) && _skcc_str_eq_cstr(sh.items[0].snippet, "vs"));
-    T_ASSERT((sh.items[1].slang == _SKCC_SLANG_GLSL410) && _skcc_str_eq_cstr(sh.items[1].snippet, "fs"));
-    T_ASSERT((sh.items[2].slang == _SKCC_SLANG_SPIRV_VK) && _skcc_str_eq_cstr(sh.items[2].snippet, "vs"));
+    T_ASSERT((sh.items[0].slang == SKCC_SLANG_GLSL410) && _skcc_str_eq_cstr(sh.items[0].snippet, "vs"));
+    T_ASSERT((sh.items[1].slang == SKCC_SLANG_GLSL410) && _skcc_str_eq_cstr(sh.items[1].snippet, "fs"));
+    T_ASSERT((sh.items[2].slang == SKCC_SLANG_SPIRV_VK) && _skcc_str_eq_cstr(sh.items[2].snippet, "vs"));
     // text: the source plus a trailing 0
     const out_shader_t* t = &sh.items[0];
     T_EQ_CSTR(_skcc_str_from_cstr(t->kind), "source");
@@ -56,7 +56,7 @@ TEST(out_shader_list) {
     T_ASSERT(_skcc_str_starts_with(t->text, _SKCC_STR("#version 410\n")));
     // SPIR-V: the binary, a listing as text
     const out_shader_t* b = &sh.items[2];
-    _skcc_str_t bin = pipe_source(&tp, _SKCC_SLANG_SPIRV_VK, "vs");
+    _skcc_str_t bin = pipe_source(&tp, SKCC_SLANG_SPIRV_VK, "vs");
     T_EQ_CSTR(_skcc_str_from_cstr(b->kind), "bytecode");
     T_EQ_INT(b->data.len, bin.len);
     T_ASSERT(b->data.ptr == bin.ptr);

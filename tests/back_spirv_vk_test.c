@@ -4,7 +4,7 @@
 #include "pipe.h"
 
 
-#define V _SKCC_SLANG_SPIRV_VK
+#define V SKCC_SLANG_SPIRV_VK
 
 static _skcc_str_t spirv_vk_gen(const char* src) {
     return pipe_run(&tp, src, _SKCC_SLANG_BIT(V), PIPE_BACKEND);

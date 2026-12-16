@@ -217,8 +217,8 @@ static void gen_sbuf_decl(gen_t* g, const _skcc_refl_type_t* st) {
 static void gen_desc_func(gen_t* g, const _skcc_refl_program_t* p) {
     const out_desc_t* d = g->d;
     l_open(g, "%sconst sg_shader_desc* %.*s%.*s_shader_desc(sg_backend backend) {\n", g->func_prefix, _SKCC_STR_ARG(g->prefix), _SKCC_STR_ARG(p->name));
-    for (int si = 0; si < _SKCC_SLANG_NUM; si++) {
-        _skcc_slang_t sl = (_skcc_slang_t)si;
+    for (int si = 0; si < SKCC_SLANG_NUM; si++) {
+        skcc_slang_t sl = (skcc_slang_t)si;
         if (!(d->slangs & _SKCC_SLANG_BIT(sl))) {
             continue;
         }

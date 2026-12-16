@@ -47,7 +47,7 @@ static _skcc_str_t module(const char* s, uint32_t slangs, bool reflection) {
 }
 
 TEST(zig_sections) {
-    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_METAL_MACOS), false);
+    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(SKCC_SLANG_METAL_MACOS), false);
     T_ASSERT(_skcc_str_starts_with(z, _SKCC_STR("const sg = @import(\"sokol\").gfx;\nconst std = @import(\"std\");\nconst m = @import(\"math.zig\");\n//\n//    #version:1#")));
     T_HAS(z, "//        Get shader desc: shd.texCubeShaderDesc(sg.queryBackend());\n");
     T_HAS(z, "//            Zig struct: VsParams\n");
@@ -73,7 +73,7 @@ TEST(zig_sections) {
 }
 
 TEST(zig_structs) {
-    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), false);
+    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), false);
     // uniform block: first item aligned to the block, the rest align(1)
     T_HAS(z, "pub const VsParams = extern struct {\n"
              "    mvp: m.Mat4 align(16),\n"
@@ -89,7 +89,7 @@ TEST(zig_structs) {
 }
 
 TEST(zig_reflection) {
-    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410), true);
+    _skcc_str_t z = module(zig_src, _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410), true);
     T_HAS(z, "pub fn texCubeAttrSlot(attr_name: []const u8) ?usize {\n"
              "    if (std.mem.eql(u8, attr_name, \"pos\")) {\n"
              "        return 0;\n"

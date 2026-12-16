@@ -4,7 +4,7 @@
 #include "pipe.h"
 
 
-#define H5 _SKCC_SLANG_HLSL5
+#define H5 SKCC_SLANG_HLSL5
 #define PROG_TAIL "@program p vs fs\n"
 #define TRIVIAL_VS "@vs vs\nvoid main() { gl_Position = vec4(0.0); }\n@end\n"
 
@@ -23,7 +23,7 @@ TEST(hlsl_texcube) {
         "layout(binding=0) uniform texture2D tex;\nlayout(binding=0) uniform sampler smp;\n"
         "in vec4 color;\nin vec2 uv;\nout vec4 frag_color;\n"
         "void main() { frag_color = texture(sampler2D(tex, smp), uv) * color; }\n"
-        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4) | _SKCC_SLANG_BIT(H5)), "");
+        "@end\n" PROG_TAIL, _SKCC_SLANG_BIT(SKCC_SLANG_HLSL4) | _SKCC_SLANG_BIT(H5)), "");
     T_SRC_HAS(H5, "vs", "cbuffer vs_params : register(b0)\n{\n    row_major float4x4 ");
     T_SRC_HAS(H5, "vs", "_mvp : packoffset(c0);\n");
     T_SRC_HAS(H5, "vs", "    float4 pos : TEXCOORD0;\n    float4 color0 : TEXCOORD1;\n    float2 texcoord0 : TEXCOORD2;\n");
@@ -34,7 +34,7 @@ TEST(hlsl_texcube) {
     T_SRC_HAS(H5, "fs", "Texture2D<float4> tex : register(t0);\nSamplerState smp : register(s0);\n");
     T_SRC_HAS(H5, "fs", "    float4 frag_color : SV_Target0;\n");
     T_SRC_HAS(H5, "fs", "tex.Sample(smp, stage_input.uv) * stage_input.color;\n");
-    T_SRC_HAS(_SKCC_SLANG_HLSL4, "fs", "tex.Sample(smp, stage_input.uv)");
+    T_SRC_HAS(SKCC_SLANG_HLSL4, "fs", "tex.Sample(smp, stage_input.uv)");
     T_ASSERT(pipe_src_valid(&tp));
 }
 
@@ -82,9 +82,9 @@ TEST(hlsl_storage_buffers) {
     T_SRC_HAS(H5, "cs", ".GetDimensions(");
     T_ASSERT(pipe_src_valid(&tp));
     // hlsl4 has no compute shaders: a warning, the code is written (as sokol-shdc)
-    T_EQ_CSTR(hlsl_gen("@cs cs\nlayout(local_size_x=64) in;\nvoid main() {}\n@end\n@program p cs\n", _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4)), "");
+    T_EQ_CSTR(hlsl_gen("@cs cs\nlayout(local_size_x=64) in;\nvoid main() {}\n@end\n@program p cs\n", _SKCC_SLANG_BIT(SKCC_SLANG_HLSL4)), "");
     T_ASSERT(pipe_has_warning(&tp, "compute shaders is not supported by hlsl4"));
-    T_SRC_HAS(_SKCC_SLANG_HLSL4, "cs", "[numthreads(64, 1, 1)]");
+    T_SRC_HAS(SKCC_SLANG_HLSL4, "cs", "[numthreads(64, 1, 1)]");
 }
 
 TEST(hlsl_vertex_pull) {
@@ -270,7 +270,7 @@ TEST(hlsl4_sample_mask) {
     // SV_Coverage needs shader model 5
     T_EQ_CSTR(hlsl_gen(
         TRIVIAL_VS "@fs fs\nout vec4 frag_color;\nvoid main() { frag_color = vec4(1.0); gl_SampleMask[0] = gl_SampleMaskIn[0] & 1; }\n@end\n" PROG_TAIL,
-        _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4)), "gl_SampleMaskIn is not supported by hlsl4");
+        _SKCC_SLANG_BIT(SKCC_SLANG_HLSL4)), "gl_SampleMaskIn is not supported by hlsl4");
 }
 
 TEST(hlsl_scalar_geometric) {

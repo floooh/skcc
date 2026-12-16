@@ -239,8 +239,8 @@ bool cli_parse(_skcc_arena_t* a, int argc, const char* const* argv, options_t* o
         return true;
     }
     // as sokol-shdc: one HLSL and one desktop GLSL version at most
-    const uint32_t hlsl = out->slangs & (_SKCC_SLANG_BIT(_SKCC_SLANG_HLSL4) | _SKCC_SLANG_BIT(_SKCC_SLANG_HLSL5));
-    const uint32_t glsl = out->slangs & (_SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL430));
+    const uint32_t hlsl = out->slangs & (_SKCC_SLANG_BIT(SKCC_SLANG_HLSL4) | _SKCC_SLANG_BIT(SKCC_SLANG_HLSL5));
+    const uint32_t glsl = out->slangs & (_SKCC_SLANG_BIT(SKCC_SLANG_GLSL410) | _SKCC_SLANG_BIT(SKCC_SLANG_GLSL430));
     if (hlsl & (hlsl - 1)) {
         _skcc_sb_puts(err, "only one of hlsl4 or hlsl5 output can be selected");
         return false;
@@ -263,7 +263,7 @@ bool cli_parse(_skcc_arena_t* a, int argc, const char* const* argv, options_t* o
             return false;
         }
     } else if (out->slangs == 0) {
-        out->slangs = _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410);
+        out->slangs = _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410);
     }
     return true;
 }

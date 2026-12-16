@@ -30,7 +30,7 @@ static options_t drv_opts(const char* src, format_t format) {
     fs_write_file(_SKCC_STR(DRV_INPUT), src, strlen(src));
     o.input = _SKCC_STR(DRV_INPUT);
     o.output = _SKCC_STR(DRV_OUT);
-    o.slangs = _SKCC_SLANG_BIT(_SKCC_SLANG_GLSL410);
+    o.slangs = _SKCC_SLANG_BIT(SKCC_SLANG_GLSL410);
     o.format = format;
     o.genver = 1;
     o.no_log_cmdline = true;
