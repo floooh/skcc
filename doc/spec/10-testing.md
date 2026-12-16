@@ -162,7 +162,9 @@ examples run without sokol_gfx validation errors on Metal.
 Homebrew llvm clang when it exists) over the translation units
 `src/app/main.c`, `tests/main.c` and `skcc.h` alone (with `SKCC_SOKOL_GLUE`
 when a `sokol_gfx.h` is found). It prints the warnings and exits with 1
-when there are any. The result must be 0 warnings. `_skcc_assert_failed()`
+when there are any. It also exits with 1 when a clang run fails (a crash
+or a broken toolchain), so that no output does not count as 0 warnings.
+The result must be 0 warnings. `_skcc_assert_failed()`
 is noreturn (GCC, clang and MSVC), so the analyzer does not follow paths
 past a failed assert. A false positive gets an `SKCC_ASSERT()` for the
 invariant.
