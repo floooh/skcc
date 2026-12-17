@@ -52,8 +52,10 @@ The language check (`front/sema`) and the sokol-shdc rules are separate:
   gives `a b` for `F(, b)` (not `ab`); an empty right operand leaves the
   left one, two empty operands give nothing (glslang rejects an empty
   left operand: "'##' : unexpected location").
-- `#version`: error, because skcc sets the version (same as sokol-shdc,
-  where glslang rejects a `#version` that is not first).
+- `#version`: error "#version is not allowed (skcc sets the GLSL version
+  of the output)" (same as sokol-shdc, where glslang rejects a `#version`
+  that is not first).
+- `#include`: error "#include is not allowed (use @include)".
 - `#line N` and `#line N S`: change the line number of the next line and
   the source string number (`__FILE__`). Diagnostics use the new line number.
   N and S are at most 2^30 (error "#line number is too large (max

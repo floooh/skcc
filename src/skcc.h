@@ -5090,8 +5090,12 @@ _SKCC_PRIVATE bool _skcc_pp_handle_directive(_skcc_pp_t* pp, const _skcc_token_t
         pp->line.file_number = (int)file_number.value;
         return true;
     }
-    if (_skcc_str_eq_cstr(name, "version") || _skcc_str_eq_cstr(name, "include")) {
-        _skcc_diag_error(pp->d, loc, "#%.*s is not allowed (skcc sets the version, use @include for includes)", _SKCC_STR_ARG(name));
+    if (_skcc_str_eq_cstr(name, "version")) {
+        _skcc_diag_error(pp->d, loc, "#version is not allowed (skcc sets the GLSL version of the output)");
+        return false;
+    }
+    if (_skcc_str_eq_cstr(name, "include")) {
+        _skcc_diag_error(pp->d, loc, "#include is not allowed (use @include)");
         return false;
     }
     _skcc_diag_error(pp->d, loc, "unknown preprocessor directive '#%.*s'", _SKCC_STR_ARG(name));
